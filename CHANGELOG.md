@@ -25,7 +25,9 @@ setup without asking.
   on screen, in the first second after the page comes up, or while the
   plugin is not running arrives with the page's own dials, and the strip
   takes the highest revision among them. The same holds when the plugin
-  restarts or the deck reconnects within about a second of the paste.
+  restarts, the deck reconnects, or you leave the page and come back
+  within about a second of the paste, and when the pasted dial replaces
+  the only dial of the strip that is on screen.
   Switching to a page or profile that shows another copy of the strip is
   not a paste: its dials settle on the highest revision among them,
   whichever page the app reports first.

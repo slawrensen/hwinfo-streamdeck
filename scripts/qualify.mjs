@@ -42,6 +42,14 @@
 // exact devDependency, which packs and validates from node_modules), and
 // the MSVC toolset node-gyp expects. The record lands under release/
 // (gitignored) and is never read by any build step.
+//
+// The record (schema 1, scripts/lib/qualification.mjs) says which stages
+// were selected, whether that was every stage in order (`complete`), the
+// arguments, a sha256 of every stage log, and `releaseEligible`: true only
+// for a complete run in which every stage passed on a clean tree. A subset
+// keeps its PASS verdict and exit code (CI gates on them) and is never
+// release eligible. scripts/check-qualification.mjs holds a candidate
+// archive and its approvals to a record.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -52,6 +60,7 @@ import { elgatoCli, pinnedElgatoCliVersion } from "./lib/elgato-cli.mjs";
 import { peLayout } from "./lib/authenticode.mjs";
 import { NATIVE_BINARIES } from "./lib/native-binaries.mjs";
 import { NATIVE_MEMBERS, PLUGIN_ROOT, SHIPPED_MEMBERS } from "./lib/pack-contract.mjs";
+import { RECORD_SCHEMA, STAGE_IDS, canonicalJson, isCompleteSelection } from "./lib/qualification.mjs";
 import { listZip, readZipEntry } from "./lib/zip.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -66,7 +75,6 @@ const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf
 const archivePath = path.join(repoRoot, "release", "com.lawrensen.hwinfo.streamDeckPlugin");
 const stagingDir = path.join(repoRoot, PLUGIN_ROOT);
 
-const STAGE_IDS = ["prerequisites", "lint", "typecheck", "build:native", "toolchain", "build", "native-identity", "bundle", "unit", "native", "pack", "archive", "abi", "recovery", "native-gate", "cli-validate", "copy", "tree"];
 if (args.includes("--list")) {
 	console.log(STAGE_IDS.join("\n"));
 	process.exit(0);
@@ -145,6 +153,7 @@ function exec(line, { env = {}, node = false } = {}) {
 }
 
 const record = {
+	schema: RECORD_SCHEMA,
 	version: pkg.version,
 	sourceSha,
 	dirtyBefore: dirtyBefore.split("\n").filter(Boolean),
@@ -154,6 +163,9 @@ const record = {
 	os: `${os.platform()} ${os.release()}`,
 	tools,
 	note: option("--note") ?? "",
+	selected,
+	complete: isCompleteSelection(selected),
+	argv: args,
 	stages: [],
 	artifact: null,
 	payload: null,
@@ -163,11 +175,6 @@ const record = {
 	bundle: null,
 	abi: [],
 	recovery: []
-};
-
-const canonicalJson = (text) => {
-	const sort = (v) => (Array.isArray(v) ? v.map(sort) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sort(v[k])])) : v);
-	return JSON.stringify(sort(JSON.parse(text)));
 };
 
 const stages = {
@@ -232,6 +239,16 @@ const stages = {
 		}
 		record.native = { source: releaseNative === null ? "local-build" : "vendored", manifest: releaseNative === null ? null : path.relative(repoRoot, releaseNative.manifestPath) || releaseNative.manifestPath, binaries };
 		if (releaseNative === null) lines.push("These are local native bytes, not a release's files; --native <dir> --native-manifest <json> qualifies a release's exact binaries.");
+		else {
+			// The manifest the native bytes were held to travels with the
+			// record, hashed, so a reader needs nothing outside this directory.
+			const manifestBytes = fs.readFileSync(releaseNative.manifestPath);
+			const copy = path.join(outDir, "release-native-manifest.json");
+			if (path.resolve(copy) !== releaseNative.manifestPath) fs.writeFileSync(copy, manifestBytes);
+			record.native.manifestCopy = path.basename(copy);
+			record.native.manifestSha256 = sha256(manifestBytes);
+			lines.push(`held to ${record.native.manifest} (sha256 ${record.native.manifestSha256}), copied into the record as ${record.native.manifestCopy}`);
+		}
 		return { ok: problems.length === 0, output: [...lines, ...problems].join("\n") };
 	},
 	bundle() {
@@ -267,9 +284,10 @@ const stages = {
 			fs.mkdirSync(path.dirname(target), { recursive: true });
 			fs.writeFileSync(target, data);
 			const staged = fs.readFileSync(path.join(repoRoot, entry.name));
-			const same = entry.name === `${PLUGIN_ROOT}/manifest.json` ? canonicalJson(data.toString("utf8")) === canonicalJson(staged.toString("utf8")) : data.equals(staged);
+			const isManifest = entry.name === `${PLUGIN_ROOT}/manifest.json`;
+			const same = isManifest ? canonicalJson(data.toString("utf8")) === canonicalJson(staged.toString("utf8")) : data.equals(staged);
 			if (!same) drift.push(entry.name);
-			record.members.push({ name: entry.name, bytes: data.length, sha256: sha256(data) });
+			record.members.push({ name: entry.name, bytes: data.length, sha256: sha256(data), ...(isManifest ? { canonicalSha256: sha256(canonicalJson(data.toString("utf8"))) } : {}) });
 		}
 		record.members.sort((a, b) => a.name.localeCompare(b.name));
 		const expected = SHIPPED_MEMBERS.map((m) => `${PLUGIN_ROOT}/${m}`).sort();
@@ -330,8 +348,9 @@ STAGE_IDS.forEach((id, index) => {
 	const result = stages[id]();
 	const seconds = Number(((Date.now() - t0) / 1000).toFixed(1));
 	const status = result.unavailable ? "UNAVAILABLE" : result.ok ? "PASS" : "FAIL";
-	fs.writeFileSync(logFile, result.output ?? `${status}: ${result.unavailable ?? ""}\n`);
-	record.stages.push({ id, status, seconds, log: path.basename(logFile), ...(result.unavailable ? { missing: result.unavailable } : {}) });
+	const logBytes = Buffer.from(result.output ?? `${status}: ${result.unavailable ?? ""}\n`, "utf8");
+	fs.writeFileSync(logFile, logBytes);
+	record.stages.push({ id, status, seconds, log: path.basename(logFile), logSha256: sha256(logBytes), ...(result.unavailable ? { missing: result.unavailable } : {}) });
 	console.log(`${status.padEnd(11)} ${id} (${seconds}s)${result.unavailable ? `: ${result.unavailable} is not installed` : ""}`);
 	if (status === "FAIL") {
 		failed = true;
@@ -342,11 +361,20 @@ STAGE_IDS.forEach((id, index) => {
 
 record.finishedAt = new Date().toISOString();
 record.verdict = failed ? "FAIL" : unavailable ? "UNAVAILABLE" : "PASS";
+// A PASS verdict over a subset is still a PASS for the CI gates that read
+// the exit code; it is never a release qualification.
+record.releaseEligible = record.complete && record.verdict === "PASS" && record.attributable && record.stages.every((s) => s.status === "PASS");
+const notEligible = [
+	record.complete ? null : `a subset: ${selected.length} of ${STAGE_IDS.length} stages selected`,
+	record.verdict === "PASS" ? null : `verdict ${record.verdict}`,
+	record.attributable ? null : "tree dirty before the run"
+].filter((reason) => reason !== null);
 fs.writeFileSync(path.join(outDir, "record.json"), `${JSON.stringify(record, null, "\t")}\n`);
 const md = [
 	`# Software qualification ${pkg.version} at ${sourceSha}`,
 	"",
 	`Verdict **${record.verdict}**, ${record.startedAt} to ${record.finishedAt}, ${record.node} on ${record.os}. Command: \`node scripts/qualify.mjs${option("--stages") ? ` --stages ${option("--stages")}` : ""}${releaseNative !== null ? ` --native ${option("--native")} --native-manifest ${option("--native-manifest")}` : ""}\`.`,
+	record.releaseEligible ? "Release eligible: **yes** (every stage, in order, passed on a clean tree)." : `Release eligible: **no** (${notEligible.join("; ")}).`,
 	record.attributable ? "Tree clean before the run." : `**Tree dirty before the run** (${record.dirtyBefore.length} paths); this record is not attributable to the SHA alone.`,
 	record.note ? `Note: ${record.note}` : "",
 	"",

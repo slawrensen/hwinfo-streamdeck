@@ -150,6 +150,39 @@ describe("dwell, recovery and snooze through the key path", () => {
 		assert.deepEqual(alerts.view("k").face, { level: "crit", snoozed: null }, "expiry lands on the first valid reading after its end");
 	});
 
+	it("a data gap keeps the latched level and the snooze: live data after it resumes the level at once, still snoozed until its end", () => {
+		// The gap rule of src/alerts/engine.ts on the key surface: nothing
+		// shows while data is not current, a level that still holds comes
+		// back without a new Alert after wait, and the gap neither ends nor
+		// restarts a snooze.
+		const held = (value: number): PollerStatus => ({ state: "stale", snapshot: ok(reading("a", value)).snapshot, source: "shared-memory", staleForMs: 20_000 });
+		const dwell: ReadingSettings = { readingKey: "a", warnValue: "80", alertDwellMs: "5000" };
+		const latched = fresh();
+		latched.appear("k", dwell, ok(reading("a", 85)), 0);
+		latched.tick(ok(reading("a", 85)), 5000);
+		assert.deepEqual(latched.view("k").face, { level: "warn", snoozed: null }, "85 has stood past 80 for 5 s");
+		latched.tick(held(85), 6000);
+		assert.deepEqual(latched.view("k").face, { level: "normal", snoozed: null }, "a held value draws no alarm");
+		latched.tick(STALE, 7000);
+		latched.tick(ok(reading("a", 85)), 8000);
+		assert.deepEqual(latched.view("k").face, { level: "warn", snoozed: null }, "still past the limit: back at once, no new 5 s wait");
+		assert.ok(compose(dwell, ok(reading("a", 85)), false, undefined, latched.view("k")).includes(`fill="${WARN_BG}"`), "the key face is drawn on the warn palette again");
+
+		const snoozing: ReadingSettings = { readingKey: "a", warnValue: "80", alertSnoozeMs: "300000" };
+		const snoozed = fresh();
+		snoozed.appear("k", snoozing, ok(reading("a", 85)), 0);
+		assert.equal(snoozed.snooze("k", 1000), 1, "snoozed until 301 s");
+		snoozed.tick(STALE, 2000);
+		snoozed.tick(held(85), 3000);
+		snoozed.tick(ok(reading("a", 85)), 4000);
+		assert.deepEqual(snoozed.view("k").face, { level: "normal", snoozed: "warn" }, "the gap neither ended nor restarted the snooze");
+		const quiet = compose(snoozing, ok(reading("a", 85)), false, undefined, snoozed.view("k"));
+		assert.match(quiet, BAND, "the face says the warning is snoozed");
+		assert.ok(!quiet.includes(`fill="${WARN_BG}"`), "silenced: the face keeps its theme");
+		snoozed.tick(ok(reading("a", 85)), 301_000);
+		assert.deepEqual(snoozed.view("k").face, { level: "warn", snoozed: null }, "it ends at its own end time, on a live reading");
+	});
+
 	it("a key without a snooze length never arms a snooze", () => {
 		const alerts = fresh();
 		alerts.appear("k", { readingKey: "a", warnValue: "80", alertSnoozeMs: "123" }, ok(reading("a", 85)), 0);

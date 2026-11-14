@@ -175,6 +175,23 @@ describe("one dial's alert generation (stepDialAlerts)", () => {
 		assert.equal(fresh.size().tracks, 0);
 	});
 
+	it("an outage keeps the latched level and a snooze still in force: live data after it resumes the level at once, still snoozed until its end", () => {
+		const store = new AlertStore();
+		const settings: DialSettings = { ...legacy, alertDwellMs: "5000" };
+		const live = ok({ [T1]: 85, [T2]: 50, [T3]: 50 });
+		const shownT1 = (status: PollerStatus, n: number): ShownAlert | undefined => stepDialAlerts(store, "g5c", settings, status, at(n)).get(T1);
+		assert.deepEqual(shownT1(live, 0), NORMAL);
+		assert.deepEqual(shownT1(live, 3), WARN, "85 has stood past 80 for 6 s");
+		assert.equal(shownT1(STALE, 4), undefined, "the frozen 99 shows nothing");
+		assert.equal(shownT1(UNAVAILABLE, 5), undefined);
+		assert.deepEqual(shownT1(live, 6), WARN, "still past the limit: back at once, no new 5 s wait");
+		assert.equal(store.snoozeContext("g5c", at(6), 300_000), 1, "snoozed until at(6) + 300 s, which is at(156)");
+		assert.equal(shownT1(STALE, 7), undefined);
+		assert.deepEqual(shownT1(live, 8), { level: "normal", snoozed: "warn" }, "the outage neither ended nor restarted the snooze");
+		assert.deepEqual(shownT1(live, 155), { level: "normal", snoozed: "warn" });
+		assert.deepEqual(shownT1(live, 156), WARN, "it ends at its own end time, on a live reading");
+	});
+
 	it("a withheld reading takes a gap: nothing shows for it, and its latched level resumes without a new dwell", () => {
 		const store = new AlertStore();
 		const settings: DialSettings = { ...legacy, alertDwellMs: "2000" };

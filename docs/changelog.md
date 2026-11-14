@@ -33,7 +33,8 @@ setup without asking.
   some cases stay as they were. A dial pasted while the strip's page is not
   on screen, in the first second after the page comes up, or while the
   plugin is not running arrives with the page's own dials, and the strip
-  takes the highest revision among them.
+  takes the highest revision among them. The same holds when the plugin
+  restarts or the deck reconnects within about a second of the paste.
   [Copies and other decks](https://docs.slawrensen.com/hwinfo-streamdeck/strip-display.html#copies-and-other-decks)
   lists them.
 - One case asks now where 1.8.0 did not. A dial of the strip itself that

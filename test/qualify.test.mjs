@@ -164,7 +164,7 @@ describe("qualification of a release's native binaries", () => {
 		assert.deepEqual(record.argv, argv);
 		assert.equal(record.verdict, "PASS", "the subset's verdict and exit code stay what CI gates on");
 		assert.equal(record.softwareQualified, false);
-		assert.equal("releaseEligible" in record, false, "B3: the record must not call a qualification release eligible");
+		assert.equal("releaseEligible" in record, false, "the record must not call a qualification release eligible");
 		const ran = record.stages.find((s) => s.id === "native-identity");
 		assert.equal(ran.logSha256, sha256(fs.readFileSync(path.join(out, ran.log))));
 		assert.equal(record.stages.filter((s) => s.logSha256 !== undefined).length, 1, "a skipped stage has no log to hash");
@@ -174,19 +174,19 @@ describe("qualification of a release's native binaries", () => {
 		assert.ok(fs.readFileSync(path.join(out, "release-native-manifest.json")).equals(manifestBytes));
 		const page = fs.readFileSync(path.join(out, fs.readdirSync(out).find((f) => f.startsWith("QUALIFICATION-"))), "utf8");
 		assert.match(page, /^Software qualification complete: \*\*no\*\* \(a subset: 1 of 18 stages selected[;)]/m);
-		assert.doesNotMatch(page, /release eligible/i, "B3: the page must not call a qualification release eligible");
-		assert.match(page, /Release eligibility is decided by `scripts\/check-qualification\.mjs`/, "B3: the page must say who decides release eligibility");
-		assert.match(page, /It guards against mistakes/, "B3: the page must carry the checker's limit");
+		assert.doesNotMatch(page, /release eligible/i, "the page must not call a qualification release eligible");
+		assert.match(page, /Release eligibility is not decided by this record: `scripts\/check-qualification\.mjs` holds the file that ships to it/, "the page must say the record does not decide release eligibility");
+		assert.match(page, /It guards against mistakes/, "the page must carry the checker's limit");
 	});
 
-	it("B3: a complete qualification is called that, never release eligible, and the page names the checker, the approvals and its limit", async () => {
-		const rule = "B3: the page must call a complete run a software qualification and leave release eligibility to the checker";
+	it("a complete qualification is called that, never release eligible, and the page names the checker, the manual steps and its limit", async () => {
+		const rule = "the page must call a complete run a software qualification and say release eligibility is not decided by it";
 		const lib = await import("../scripts/lib/qualification.mjs");
 		assert.equal(typeof lib.qualificationStatement, "function", rule);
 		const yes = lib.qualificationStatement(true, []).join("\n");
 		assert.match(yes, /^Software qualification complete: \*\*yes\*\* \(every stage, in order, passed on a clean tree\)\.$/m, rule);
 		assert.doesNotMatch(yes, /release eligible: \*\*yes\*\*/i, rule);
-		assert.match(yes, /Release eligibility is decided by `scripts\/check-qualification\.mjs` for the file that ships, with the owner's validation and the VirusTotal reanalyses of that file\./, rule);
+		assert.match(yes, /Release eligibility is not decided by this record: `scripts\/check-qualification\.mjs` holds the file that ships to it, and the owner's validation and the VirusTotal reanalyses of that file are done by hand\./, rule);
 		for (const line of lib.CANNOT_PROVE) assert.ok(yes.includes(line), `${rule}: the checker's limit line is missing: ${line}`);
 		const no = lib.qualificationStatement(false, ["verdict FAIL"]).join("\n");
 		assert.match(no, /^Software qualification complete: \*\*no\*\* \(verdict FAIL\)\./m, rule);
@@ -210,8 +210,8 @@ describe("qualification of a release's native binaries", () => {
 		assert.match(fs.readFileSync(path.join(out, fs.readdirSync(out).find((f) => f.startsWith("QUALIFICATION-"))), "utf8"), /^Software qualification complete: \*\*no\*\* \(verdict FAIL[;)]/m);
 	});
 
-	it("B10: an empty stage selection, an unknown flag or a repeated one is a usage error, with no PASS line and no record", (t) => {
-		const rule = "B10: an empty or unknown selection or flag must be a usage error";
+	it("an empty stage selection, an unknown flag or a repeated one is a usage error, with no PASS line and no record", (t) => {
+		const rule = "an empty or unknown selection or flag must be a usage error";
 		const { root, out } = stage(t);
 		for (const args of [["--stages", ""], ["--stages", ",,"], ["--stages"], ["--skip", "copy"], ["--stages=pack"], ["tree"], ["--stages", "tree", "--stages", "lint"], ["--note"]]) {
 			const r = run(root, ...args, "--out", out);
@@ -223,9 +223,9 @@ describe("qualification of a release's native binaries", () => {
 		// A flag given last, with nothing at all after it.
 		for (const args of [["--out", out, "--stages"], ["--out", out, "--note"]]) {
 			const r = run(root, ...args);
-			assert.equal(r.status, 3, `B10: a flag without its value must be a usage error: ${JSON.stringify(args)}\n${r.stdout}${r.stderr}`);
+			assert.equal(r.status, 3, `a flag without its value must be a usage error: ${JSON.stringify(args)}\n${r.stdout}${r.stderr}`);
 			assert.match(r.stderr, /needs a value/);
-			assert.equal(fs.existsSync(path.join(out, "record.json")), false, `B10: a flag without its value must write no record: ${JSON.stringify(args)}`);
+			assert.equal(fs.existsSync(path.join(out, "record.json")), false, `a flag without its value must write no record: ${JSON.stringify(args)}`);
 		}
 		// The forms the workflows and the runbook use still run.
 		const listed = run(root, "--list");
@@ -235,8 +235,8 @@ describe("qualification of a release's native binaries", () => {
 		assert.equal(JSON.parse(fs.readFileSync(path.join(out, "record.json"), "utf8")).note, "a note");
 	});
 
-	it("B11: the tree stage fails when HEAD moved during the run, and passes when it did not", (t) => {
-		const rule = "B11: a HEAD move during the run must fail the tree stage";
+	it("the tree stage fails when HEAD moved during the run, and passes when it did not", (t) => {
+		const rule = "a HEAD move during the run must fail the tree stage";
 		const { root } = stage(t);
 		const out = fs.mkdtempSync(path.join(os.tmpdir(), "hwinfo-qualify-head-"));
 		t.after(() => fs.rmSync(out, { recursive: true, force: true }));

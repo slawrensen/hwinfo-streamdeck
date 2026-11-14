@@ -50,14 +50,15 @@
 // one commit (the tree stage fails when HEAD moved during the run). A
 // subset keeps its PASS verdict and exit code (CI gates on them) and is
 // never a complete software qualification. Neither is release eligibility:
-// scripts/check-qualification.mjs decides that for the file that ships,
-// with the owner's validation and the VirusTotal reanalyses of that file.
+// scripts/check-qualification.mjs holds the file that ships to the record,
+// and the owner's validation and the VirusTotal reanalyses of that file are
+// done by hand.
 //
 // Exit 0 PASS (or only SKIPPED), 1 FAIL, 2 UNAVAILABLE (not a
-// qualification; the checker's exit 2 means something else, and neither is
-// a pass), 3 a malformed command line: an unknown or repeated flag, a flag
-// without its value, or a --stages list that names no stage or an unknown
-// one. A malformed command line runs nothing and writes no record.
+// qualification and not a pass), 3 a malformed command line: an unknown or
+// repeated flag, a flag without its value, or a --stages list that names no
+// stage or an unknown one. A malformed command line runs nothing and writes
+// no record.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -390,7 +391,7 @@ record.finishedAt = new Date().toISOString();
 record.verdict = failed ? "FAIL" : unavailable ? "UNAVAILABLE" : "PASS";
 // A PASS verdict over a subset is still a PASS for the CI gates that read
 // the exit code; it is never a complete software qualification, and no
-// record is release eligibility (scripts/check-qualification.mjs).
+// record is release eligibility.
 record.softwareQualified = record.complete && record.verdict === "PASS" && record.attributable && record.stages.every((s) => s.status === "PASS");
 const notQualified = [
 	record.complete ? null : `a subset: ${selected.length} of ${STAGE_IDS.length} stages selected`,

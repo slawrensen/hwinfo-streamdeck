@@ -1,9 +1,7 @@
-// Answers one question: is THIS archive covered by THAT complete
-// qualification of THAT commit, and are the human approvals for exactly
-// this file present?
+// Answers one question: is THIS archive the software THAT complete
+// qualification of THAT commit covers?
 //
-//   node scripts/check-qualification.mjs --record <dir> --candidate <archive> --sha <commit>
-//        [--approvals <json>] [--require <id,...>] [--signer <subject>]
+//   node scripts/check-qualification.mjs --record <dir> --candidate <archive> --sha <commit> [--signer <subject>]
 //
 // <dir> is a scripts/qualify.mjs record directory (record.json and the
 // stage logs beside it). The record must be schema 2 (scripts/lib/
@@ -26,36 +24,14 @@
 // record's native binaries must be signed by exactly that subject, and a
 // record that says signed needs it.
 //
-// Approvals bind to the candidate FILE. <json> is
-//   { "schema": 1, "approvals": [ { "id", "sha256" (of the candidate file),
-//     "member" and "memberSha256" (a per-member scan only), "status":
-//     "completed", "identifier", "reviewer", "disposition", "completedAt"
-//     (ISO 8601 with a zone), "note" (optional) } ] }
-// Required always: owner-validation and virustotal-package, naming the
-// candidate's sha256, and virustotal-member for every native member, naming
-// the candidate's and the member's sha256. --require adds ids (a Defender
-// scan, an install through the Stream Deck app, a physical check), each
-// naming the candidate's sha256; nothing removes a default. An entry
-// approves only when it is completed, names those hashes, carries an
-// identifier, a reviewer and an approving disposition (approved, clean or
-// accepted), and is dated after the record finished and not after the
-// moment of the check. Any other entry that names this file's sha256, or
-// one of its members by memberSha256 with a disposition that does not
-// approve, blocks the release whatever its id, even beside an approving
-// entry: a recorded negative or unfinished result for these bytes is never
-// passed over. So does an entry whose sha256 is a member's own hash (a scan
-// of the bare file) unless it is complete and approving in the same sense
-// (it then fills no slot and is listed), and an entry whose sha256 is not
-// 64 hex digits, which cannot be told apart from an entry for this file.
-// Every entry the decision did not use (another file, an id or member this
-// check does not require, a bare member's approval, not an entry) is listed
-// with why.
+// It does not decide release eligibility. The VirusTotal reanalyses of the
+// file that ships and of its native members, and the owner's own validation
+// of that file, are done by hand: the report prints the candidate's sha256
+// to hold them to.
 //
-// Exit 0 RELEASE_ELIGIBLE. Exit 2 SOFTWARE_QUALIFIED_RELEASE_BLOCKED: the
-// software evidence holds, and each missing or stale approval is listed.
-// Exit 1 REJECTED, with every reason. Exit 3: the command line itself is
-// malformed. Exit 2 here is not scripts/qualify.mjs's exit 2 (a stage was
-// UNAVAILABLE): neither tool's 2 is a pass. Read-only, builtins only.
+// Exit 0 SOFTWARE_QUALIFIED: the candidate's members are the ones the
+// record qualified at that commit. Exit 1 REJECTED, with every reason.
+// Exit 3: the command line itself is malformed. Read-only, builtins only.
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -65,60 +41,21 @@ import { CANNOT_PROVE, RECORD_SCHEMA, STAGE_IDS, canonicalJson, isCompleteSelect
 import { listZip, readZipEntry } from "./lib/zip.mjs";
 
 export { CANNOT_PROVE };
-export const APPROVALS_SCHEMA = 1;
-export const DEFAULT_APPROVALS = Object.freeze(["owner-validation", "virustotal-package"]);
-export const MEMBER_APPROVAL = "virustotal-member";
-export const APPROVING_DISPOSITIONS = Object.freeze(["approved", "clean", "accepted"]);
 
 const HEX64 = /^[0-9a-f]{64}$/;
-const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const short = (hex) => (typeof hex === "string" ? hex.slice(0, 12) : String(hex));
-const instant = (text) => (typeof text === "string" && ISO_INSTANT.test(text) ? Date.parse(text) : Number.NaN);
 const plainName = (name) => typeof name === "string" && name !== "" && name !== "." && name !== ".." && name === path.basename(name);
 
-/** The approvals a candidate needs: the defaults plus `extra`, one per
- * native member for the member scan. */
-export function requiredApprovals(extra = []) {
-	return [...new Set([...DEFAULT_APPROVALS, ...extra])].map((id) => ({ id, member: null })).concat(NATIVE_MEMBERS.map((member) => ({ id: MEMBER_APPROVAL, member })));
-}
-
-/** Hex case is not identity (Get-FileHash prints upper case). */
-const hex = (value) => (typeof value === "string" ? value.toLowerCase() : value);
-
-/** Why one approval entry does not hold for this file, or null. */
-function approvalProblem(entry, { candidateSha, member, memberSha, finishedAt, finishedText, now, nowText }) {
-	if (entry.status !== "completed") return `status ${JSON.stringify(entry.status ?? null)}, not completed`;
-	if (candidateSha === null || hex(entry.sha256) !== candidateSha) return `names the package ${short(entry.sha256)}, not this candidate's ${short(candidateSha)}`;
-	if (member !== null && memberSha === null) return `names ${member}, which this candidate does not carry`;
-	if (member !== null && hex(entry.memberSha256) !== memberSha) return `names ${member} ${short(entry.memberSha256)}, not this candidate's ${short(memberSha)}`;
-	if (typeof entry.identifier !== "string" || entry.identifier.trim() === "") return "no identifier";
-	if (typeof entry.reviewer !== "string" || entry.reviewer.trim() === "") return "no reviewer";
-	if (typeof entry.disposition !== "string" || entry.disposition.trim() === "") return "no disposition";
-	const at = instant(entry.completedAt);
-	if (Number.isNaN(at)) return "undated (completedAt is not an ISO 8601 time with a zone)";
-	if (!(at > finishedAt)) return `dated ${entry.completedAt}, not after the record finished (${finishedText})`;
-	if (at > now) return `dated ${entry.completedAt}, after the moment of this check (${nowText})`;
-	return null;
-}
-
 /**
- * Holds `candidate` (a path) to the record in `recordDir` and the approvals
- * file `approvals` (a path, or null), at the moment `now` (epoch ms, a
- * finite number; anything else throws a TypeError).
- * Returns { outcome, reasons, missing, unused, facts }: `reasons` rejects,
- * `missing` lists approvals that do not hold and entries that block,
- * `unused` lists the entries the decision did not use.
+ * Holds `candidate` (a path) to the record in `recordDir`.
+ * Returns { outcome, reasons, facts }: `reasons` rejects.
  */
-export function checkQualification({ recordDir, candidate, sha, approvals = null, requireIds = [], signer = null, now = Date.now() }) {
-	// A moment that is not a number would switch the future-date rule off.
-	if (!Number.isFinite(now)) throw new TypeError(`checkQualification: now must be a finite number of milliseconds since the epoch, not ${typeof now === "string" ? JSON.stringify(now) : String(now)}`);
+export function checkQualification({ recordDir, candidate, sha, signer = null }) {
 	const reasons = [];
-	const missing = [];
-	const unused = [];
 	const facts = [];
 	const reject = (code, message) => reasons.push(`[${code}] ${message}`);
-	const done = () => ({ outcome: reasons.length > 0 ? "REJECTED" : missing.length > 0 ? "SOFTWARE_QUALIFIED_RELEASE_BLOCKED" : "RELEASE_ELIGIBLE", reasons, missing, unused, facts });
+	const done = () => ({ outcome: reasons.length > 0 ? "REJECTED" : "SOFTWARE_QUALIFIED", reasons, facts });
 	const manifestName = `${PLUGIN_ROOT}/manifest.json`;
 	const expectedNames = SHIPPED_MEMBERS.map((rel) => `${PLUGIN_ROOT}/${rel}`);
 
@@ -208,8 +145,6 @@ export function checkQualification({ recordDir, candidate, sha, approvals = null
 	if (record.sourceSha !== sha) reject("source", `the record qualified ${record.sourceSha || "no commit"}, not ${sha}`);
 	const dirty = Array.isArray(record.dirtyBefore) ? record.dirtyBefore : null;
 	if (record.attributable !== true || dirty === null || dirty.length > 0) reject("dirty", `the tree was not clean before the run (${dirty === null ? "no record of it" : `${dirty.length} changed paths`}), so the record is not attributable to the commit alone`);
-	const finishedAt = instant(record.finishedAt);
-	if (Number.isNaN(finishedAt)) reject("record", "the record has no finishedAt time, so no approval can be dated after it");
 
 	// Raw execution evidence: every stage's log beside the record, unaltered.
 	const logs = new Map();
@@ -365,73 +300,6 @@ export function checkQualification({ recordDir, candidate, sha, approvals = null
 	if (sameMembers && candidateSha !== null && HEX64.test(String(record.artifact?.sha256))) {
 		facts.push(candidateSha === record.artifact.sha256 ? `container: the very file the record qualified (${candidateSha})` : `container: a repack with identical members (the record qualified ${record.artifact.sha256}; this file is ${candidateSha})`);
 	}
-
-	// Approvals for exactly this file.
-	let entries = [];
-	if (approvals !== null) {
-		let parsed = null;
-		try {
-			parsed = JSON.parse(fs.readFileSync(approvals, "utf8").replace(/^\uFEFF/, ""));
-		} catch (err) {
-			reject("approvals", `${approvals} cannot be read as JSON: ${err.message}`);
-		}
-		if (parsed !== null && (parsed?.schema !== APPROVALS_SCHEMA || !Array.isArray(parsed.approvals))) reject("approvals", `${approvals} is not an approvals file (schema ${APPROVALS_SCHEMA} with an approvals list)`);
-		else if (parsed !== null) entries = parsed.approvals;
-	}
-	// Every entry is read: it approves a required slot, blocks, or is listed
-	// as unused with why. Entries are numbered as they stand in the file.
-	const slots = requiredApprovals(requireIds).map((slot) => ({ ...slot, label: slot.member === null ? slot.id : `${slot.id} ${slot.member}`, approving: [], blocking: [], problems: [] }));
-	const memberBySha = new Map([...candidateMembers].map(([name, data]) => [sha256(data), name.slice(PLUGIN_ROOT.length + 1)]));
-	const nowText = new Date(now).toISOString();
-	const when = { finishedAt, finishedText: record.finishedAt, now, nowText };
-	const blockingElsewhere = [];
-	entries.forEach((entry, index) => {
-		const n = index + 1;
-		if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
-			unused.push(`entry ${n}: not an approval entry (an object)`);
-			return;
-		}
-		const entryMember = typeof entry.member === "string" ? entry.member : null;
-		const label = `${typeof entry.id === "string" ? entry.id : "(no id)"}${entryMember === null ? "" : ` ${entryMember}`}`;
-		const slot = slots.find((s) => s.id === entry.id && (s.member === null ? entry.member === undefined || entry.member === null : entry.member === s.member)) ?? null;
-		const member = slot?.member ?? entryMember;
-		const problem = approvalProblem(entry, { ...when, candidateSha, member, memberSha: member === null ? null : candidateSha256Of(`${PLUGIN_ROOT}/${member}`) });
-		const approves = APPROVING_DISPOSITIONS.includes(entry.disposition);
-		// A hash that is not 64 hex digits names no file this check can tell.
-		const fileHash = typeof entry.sha256 === "string" && HEX64.test(entry.sha256.toLowerCase()) ? entry.sha256.toLowerCase() : null;
-		const forFile = candidateSha !== null && fileHash === candidateSha;
-		// A scan of a bare member names these bytes by the member's own hash;
-		// it is judged as an approval of that file, and fills no slot.
-		const ownMember = forFile || fileHash === null ? null : memberBySha.get(fileHash) ?? null;
-		const ownProblem = ownMember === null ? null : approvalProblem(entry, { ...when, candidateSha: fileHash, member: null, memberSha: null }) ?? (approves ? null : `disposition ${JSON.stringify(entry.disposition)}`);
-		const namedMember = forFile || typeof entry.memberSha256 !== "string" ? null : memberBySha.get(hex(entry.memberSha256)) ?? null;
-		const withholds = typeof entry.disposition === "string" && entry.disposition.trim() !== "" && !approves;
-		let block = null;
-		if (forFile && problem !== null) block = `entry ${n} for this file is not a complete approval: ${problem}`;
-		else if (forFile && !approves) block = `entry ${n} for this file has disposition ${JSON.stringify(entry.disposition)}`;
-		else if (ownProblem !== null) block = `entry ${n} names ${ownMember} of this file by its own sha256 ${short(fileHash)} and is not a complete approval: ${ownProblem}`;
-		else if (namedMember !== null && withholds) block = `entry ${n} names ${namedMember} ${short(hex(entry.memberSha256))}, a member of this file, with disposition ${JSON.stringify(entry.disposition)} (${fileHash === null ? "its sha256 cannot be read" : `in the package ${short(fileHash)}`})`;
-		else if (fileHash === null) block = `entry ${n} has a sha256 that cannot be read as a hash (${entry.sha256 === undefined ? "none given" : JSON.stringify(entry.sha256).slice(0, 80)}; a hash is 64 hex digits), so this check cannot tell which file it names`;
-		if (block !== null) {
-			if (slot !== null) slot.blocking.push(block);
-			else blockingElsewhere.push(`${label}: ${block}`);
-		} else if (forFile && slot !== null) slot.approving.push(entry);
-		else if (forFile) unused.push(`entry ${n} (${label}): approves this file, and this check does not require ${label}${entryMember === null && /^[a-z0-9][a-z0-9-]*$/.test(String(entry.id)) && entry.id !== MEMBER_APPROVAL ? ` (--require ${entry.id} adds it)` : ""}`);
-		else if (ownMember !== null) {
-			unused.push(`entry ${n} (${label}): approves ${ownMember} of this file by its own sha256 ${short(fileHash)}, which fills no slot: an approval names this candidate's sha256 ${short(candidateSha)}`);
-			if (slot !== null) slot.problems.push(`entry ${n} names ${ownMember} of this file by its own sha256 ${short(fileHash)}, not this candidate's ${short(candidateSha)}`);
-		} else {
-			unused.push(`entry ${n} (${label}): names another file ${short(fileHash)}, not this candidate ${short(candidateSha)}`);
-			if (slot !== null) slot.problems.push(problem);
-		}
-	});
-	for (const slot of slots) {
-		const [first] = slot.approving;
-		if (slot.blocking.length > 0) missing.push(`${slot.label}: ${slot.blocking.join("; ")}`);
-		else if (first === undefined) missing.push(`${slot.label}: ${slot.problems.length === 0 ? "no entry" : slot.problems.join("; ")}`);
-		else facts.push(`approval ${slot.label}: ${first.disposition} by ${first.reviewer}, ${first.identifier}, ${first.completedAt}`);
-	}
-	missing.push(...blockingElsewhere);
 	return done();
 }
 
@@ -439,24 +307,22 @@ export function checkQualification({ recordDir, candidate, sha, approvals = null
 export function renderReport(result) {
 	const lines = [`QUALIFICATION CHECK: ${result.outcome}`, ...result.facts.map((fact) => `  ${fact}`)];
 	if (result.reasons.length > 0) lines.push("  rejected because:", ...result.reasons.map((reason) => `    ${reason}`));
-	if (result.missing.length > 0) lines.push(result.reasons.length > 0 ? "  approvals that do not hold (moot until the rejection is fixed):" : "  missing or stale approvals, and entries that block (release blocked):", ...result.missing.map((line) => `    ${line}`));
-	if (result.unused.length > 0) lines.push("  approval entries this check did not use:", ...result.unused.map((line) => `    ${line}`));
 	lines.push("", ...CANNOT_PROVE);
 	return `${lines.join("\n")}\n`;
 }
 
-export const EXIT = Object.freeze({ RELEASE_ELIGIBLE: 0, REJECTED: 1, SOFTWARE_QUALIFIED_RELEASE_BLOCKED: 2, USAGE: 3 });
+export const EXIT = Object.freeze({ SOFTWARE_QUALIFIED: 0, REJECTED: 1, USAGE: 3 });
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
 	const usage = (message) => {
 		console.error(`check-qualification: ${message}`);
-		console.error("usage: node scripts/check-qualification.mjs --record <dir> --candidate <archive> --sha <commit> [--approvals <json>] [--require <id,...>] [--signer <subject>]");
+		console.error("usage: node scripts/check-qualification.mjs --record <dir> --candidate <archive> --sha <commit> [--signer <subject>]");
 		process.exit(EXIT.USAGE);
 	};
 	const args = process.argv.slice(2);
 	const options = new Map();
 	for (let i = 0; i < args.length; i += 2) {
-		if (!["--record", "--candidate", "--sha", "--approvals", "--require", "--signer"].includes(args[i])) usage(`unknown argument ${JSON.stringify(args[i])}`);
+		if (!["--record", "--candidate", "--sha", "--signer"].includes(args[i])) usage(`unknown argument ${JSON.stringify(args[i])}`);
 		if (options.has(args[i])) usage(`${args[i]} is given twice`);
 		if (args[i + 1] === undefined || args[i + 1].startsWith("--")) usage(`${args[i]} needs a value`);
 		options.set(args[i], args[i + 1]);
@@ -464,12 +330,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
 	for (const name of ["--record", "--candidate", "--sha"]) if (!options.has(name)) usage(`${name} is required`);
 	const sha = options.get("--sha");
 	if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(sha)) usage("--sha must be the full commit id, lowercase hex");
-	const requireIds = options.has("--require") ? options.get("--require").split(",").map((id) => id.trim()) : [];
-	for (const id of requireIds) {
-		if (!/^[a-z0-9][a-z0-9-]*$/.test(id)) usage(`--require id ${JSON.stringify(id)} is not lowercase letters, digits and hyphens`);
-		if (id === MEMBER_APPROVAL) usage(`${MEMBER_APPROVAL} is already required for every native member`);
-	}
-	const result = checkQualification({ recordDir: path.resolve(options.get("--record")), candidate: path.resolve(options.get("--candidate")), sha, approvals: options.has("--approvals") ? path.resolve(options.get("--approvals")) : null, requireIds, signer: options.get("--signer") ?? null });
+	const result = checkQualification({ recordDir: path.resolve(options.get("--record")), candidate: path.resolve(options.get("--candidate")), sha, signer: options.get("--signer") ?? null });
 	process.stdout.write(renderReport(result));
 	process.exit(EXIT[result.outcome]);
 }

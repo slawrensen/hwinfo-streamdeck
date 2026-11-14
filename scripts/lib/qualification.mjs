@@ -19,10 +19,11 @@ export const RECORD_SCHEMA = 2;
 /** What scripts/check-qualification.mjs cannot prove, printed with every
  * outcome and carried on the record's page. */
 export const CANNOT_PROVE = Object.freeze([
-	"This check binds a candidate to a record and to approvals by hashes and dates. It cannot prove that the logged commands ran, or ran honestly:",
-	"a record, its logs and their hashes can be fabricated together, nothing here is signed, and an approval entry is a claim by whoever wrote it.",
-	"It guards against mistakes: a subset run, a stale or changed pack, a changed member, an approval for other bytes or an older run.",
-	"It reads an archive by its central directory: bytes that no directory entry points to are not examined, and manifest.json is compared as parsed JSON, where a key written twice keeps its last value."
+	"This check binds a candidate to a record by hashes. It cannot prove that the logged commands ran, or ran honestly:",
+	"a record, its logs and their hashes can be fabricated together, and nothing here is signed.",
+	"It guards against mistakes: a subset run, a stale or changed pack, a changed member.",
+	"It reads an archive by its central directory: bytes that no directory entry points to are not examined, and manifest.json is compared as parsed JSON, where a key written twice keeps its last value.",
+	"It does not decide release eligibility: the VirusTotal reanalyses of the file that ships and of its native members, and the owner's validation of that file, are done by hand."
 ]);
 
 /** The record page's lines on what the record is (a software
@@ -30,7 +31,7 @@ export const CANNOT_PROVE = Object.freeze([
 export function qualificationStatement(qualified, reasons) {
 	return [
 		qualified ? "Software qualification complete: **yes** (every stage, in order, passed on a clean tree)." : `Software qualification complete: **no** (${reasons.join("; ")}).`,
-		"Release eligibility is decided by `scripts/check-qualification.mjs` for the file that ships, with the owner's validation and the VirusTotal reanalyses of that file.",
+		"Release eligibility is not decided by this record: `scripts/check-qualification.mjs` holds the file that ships to it, and the owner's validation and the VirusTotal reanalyses of that file are done by hand.",
 		`What the checker prints with every result holds for this record too: ${CANNOT_PROVE.join(" ")}`
 	];
 }

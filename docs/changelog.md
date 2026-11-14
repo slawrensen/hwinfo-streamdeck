@@ -13,6 +13,49 @@ One entry per version. A tagged version is built and staged as a draft GitHub
 release by the workflow; I publish the draft by hand. The Elgato Marketplace
 listing is a separate track.
 
+## 1.8.1.0 - 2026-11-14
+
+A fix for the gap 1.8.0 listed: a pasted Sensor Dial could replace a strip's
+setup without asking.
+
+- A Sensor Dial that appears with a different copy of a strip already on
+  screen no longer changes the strip. The strip keeps its setup and shows
+  **Pasted strip setup differs, see dial settings**, and the dial's settings
+  ask **Keep the strip's setup** or **Use this dial's copy**. In 1.8.0 a
+  dial pasted from a second copy of the strip's profile brought that copy's
+  setup to the whole strip, and a copy that kept its own **Background** or
+  **Words in the accent color** from before the last **Use it everywhere**
+  was saved as soon as the dial appeared.
+- About a second after the dial appears I save the pasted copy apart in
+  that dial's own settings, so the question is still there after a restart.
+  The strip's other dials are not written.
+- The Stream Deck app does not say where a dial's settings came from, so
+  some cases stay as they were. A dial pasted while the strip's page is not
+  on screen, in the first second after the page comes up, or while the
+  plugin is not running arrives with the page's own dials, and the strip
+  takes the highest revision among them.
+  [Copies and other decks](https://docs.slawrensen.com/hwinfo-streamdeck/strip-display.html#copies-and-other-decks)
+  lists them.
+- One case asks now where 1.8.0 did not. A dial of the strip itself that
+  first shows more than a second after the others and holds a newer setup
+  than they do gets the same question, for example a dial stack turned to
+  its strip face after a restart. **Use this dial's copy** brings its setup
+  to the strip.
+
+Compatibility:
+
+- 1.8.1 adds no settings. 1.8.0 reads what 1.8.1 saves, a pasted copy kept
+  apart included.
+- Requirements are unchanged.
+
+Checked so far:
+
+- The fix ran on a simulated deck only: the built plugin under a mock
+  Stream Deck app, and the settings panel in headless Chromium. I have not
+  pasted a dial on a real deck with this build, and the one second is a
+  chosen figure, not a measurement of how fast a real page's dials arrive.
+- `hwsm.node` is the 1.8.0 file, byte for byte.
+
 ## 1.8.0.0 - 2026-11-13
 
 Sensor Dials can join into one graph across the touch strip.

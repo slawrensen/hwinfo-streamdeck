@@ -279,6 +279,140 @@ describe("settings from outside the plugin", () => {
 	});
 });
 
+describe("a copy that appears on a strip already on screen", () => {
+	const KEY = stripGroupKey("xl", ID);
+	/** A registry on a hand clock, with a strip of two dials at revision 2
+	 * (5 min) that came into view at 0 and has stood for a minute. */
+	function standing(): { r: StripRegistry; at: (ms: number) => void } {
+		let t = 0;
+		const r = new StripRegistry(caps, () => t);
+		r.appear({ context: "a", deviceId: "xl", column: 0, settings: doc(copy(2)) });
+		r.appear({ context: "b", deviceId: "xl", column: 1, settings: doc(copy(2)) });
+		t = 60_000;
+		return { r, at: (ms) => (t = ms) };
+	}
+	const strip = (r: StripRegistry): unknown[] => {
+		const g = r.group(KEY);
+		return [g?.authority?.rev, g?.authority?.config.window, g?.conflict];
+	};
+
+	it("a dial new to the plugin with a higher revision is a question, never the strip's setup", () => {
+		const { r } = standing();
+		const pasted = doc(copy(9, { window: "15m" }));
+		r.appear({ context: "z", deviceId: "xl", column: 2, settings: pasted });
+		assert.deepEqual(strip(r), [2, "5m", { kind: "foreign", contexts: ["z"] }]);
+		assert.equal(r.claims("z"), false, "it is not in the strip");
+		assert.equal(r.member("z")?.copy, undefined, "it has no copy of its own the plugin accepted");
+		assert.equal(r.member("z")?.foreign?.rev, 9, "its copy waits for a choice");
+		assert.equal(r.memberStatus("z"), "independent");
+	});
+
+	it("the same revision with another setup is a question too, never a tie the leftmost copy wins", () => {
+		const { r } = standing();
+		// Column 0 would be the leftmost top copy of a tie.
+		r.disappear("a", 0);
+		r.appear({ context: "z", deviceId: "xl", column: 0, settings: doc(copy(2, { window: "15m" })) });
+		assert.deepEqual(strip(r), [2, "5m", { kind: "foreign", contexts: ["z"] }]);
+		assert.equal(r.claims("z"), false);
+	});
+
+	it("an older copy, the same copy and a left copy join or wait as before, with no question", () => {
+		const { r } = standing();
+		r.appear({ context: "old", deviceId: "xl", column: 2, settings: doc(copy(1, { window: "1m" })) });
+		r.appear({ context: "same", deviceId: "xl", column: 3, settings: doc(copy(2)) });
+		r.appear({ context: "left", deviceId: "xl", column: 4, settings: doc(copy(9, { joined: false, window: "15m" })) });
+		assert.deepEqual(strip(r), [2, "5m", null]);
+		assert.deepEqual([r.memberStatus("old"), r.memberStatus("same"), r.memberStatus("left")], ["joined", "joined", "dormant"]);
+		assert.equal(r.member("old")?.foreign, undefined);
+	});
+
+	it("the same group id on another deck is that deck's own strip", () => {
+		const { r } = standing();
+		r.appear({ context: "z", deviceId: "xl2", column: 0, settings: doc(copy(9, { window: "15m" })) });
+		assert.deepEqual(strip(r), [2, "5m", null]);
+		assert.equal(r.group(stripGroupKey("xl2", ID))?.authority?.rev, 9);
+		assert.equal(r.claims("z"), true);
+	});
+
+	it("a strip coming into view takes its dials' copies by revision until a second passes with no new one", () => {
+		let t = 0;
+		const r = new StripRegistry(caps, () => t);
+		r.appear({ context: "a", deviceId: "xl", column: 0, settings: doc(copy(2)) });
+		t = 600;
+		r.appear({ context: "b", deviceId: "xl", column: 1, settings: doc(copy(2)) });
+		// 999 ms after the last dial it took: still the page arriving.
+		t = 1599;
+		r.appear({ context: "c", deviceId: "xl", column: 2, settings: doc(copy(5, { window: "15m" })) });
+		assert.deepEqual(strip(r), [5, "15m", null], "the newest copy among a page's dials, as before");
+		assert.equal(r.claims("c"), true);
+		// A full second after it: the strip stands.
+		t = 2599;
+		r.appear({ context: "d", deviceId: "xl", column: 3, settings: doc(copy(9, { window: "1m" })) });
+		assert.deepEqual(strip(r), [5, "15m", { kind: "foreign", contexts: ["d"] }]);
+	});
+
+	it("a dial that joined a standing strip with an older copy does not open it to a paste", () => {
+		const { r, at } = standing();
+		r.appear({ context: "old", deviceId: "xl", column: 2, settings: doc(copy(1)) });
+		at(60_010);
+		r.appear({ context: "z", deviceId: "xl", column: 3, settings: doc(copy(9, { window: "15m" })) });
+		assert.deepEqual(strip(r), [2, "5m", { kind: "foreign", contexts: ["z"] }]);
+	});
+
+	it("a strip the plugin made itself stands at once", () => {
+		const r = new StripRegistry(caps, () => 0);
+		r.appear({ context: "a", deviceId: "xl", column: 0, settings: doc(undefined) });
+		r.appear({ context: "b", deviceId: "xl", column: 1, settings: doc(undefined) });
+		r.noteWritten("a", doc(copy(1)));
+		r.noteWritten("b", doc(copy(1)));
+		r.appear({ context: "z", deviceId: "xl", column: 2, settings: doc(copy(9, { window: "15m" })) });
+		assert.deepEqual(strip(r), [1, "5m", { kind: "foreign", contexts: ["z"] }]);
+	});
+
+	it("a dial that comes back with the document it left with is taken as before, even above the copy left on screen", () => {
+		let t = 0;
+		const r = new StripRegistry(caps, () => t);
+		r.appear({ context: "stale", deviceId: "xl", column: 0, settings: doc(copy(2)) });
+		r.appear({ context: "newer", deviceId: "xl", column: 1, settings: doc(copy(5, { window: "15m" })) });
+		t = 60_000;
+		// The newer dial is hidden (its dial stack turned): the older copy is all that is on screen.
+		r.disappear("newer", 1);
+		assert.deepEqual(strip(r), [2, "5m", null]);
+		t = 120_000;
+		r.appear({ context: "newer", deviceId: "xl", column: 1, settings: doc(copy(5, { window: "15m" })) });
+		assert.deepEqual(strip(r), [5, "15m", null], "its own dial, its own document: no question");
+		// The same dial back with another document is new to the plugin.
+		r.disappear("newer", 1);
+		t = 180_000;
+		r.appear({ context: "newer", deviceId: "xl", column: 1, settings: doc(copy(9, { window: "1m" })) });
+		assert.deepEqual(strip(r), [2, "5m", { kind: "foreign", contexts: ["newer"] }]);
+	});
+
+	it("a replayed appear that brings another setup to the only dial of a strip keeps the dial in its strip", () => {
+		let t = 0;
+		const r = new StripRegistry(caps, () => t);
+		r.appear({ context: "a", deviceId: "xl", column: 0, settings: doc(copy(2)) });
+		t = 60_000;
+		r.appear({ context: "a", deviceId: "xl", column: 0, settings: doc(copy(9, { window: "15m" })) });
+		assert.deepEqual(strip(r), [2, "5m", { kind: "foreign", contexts: ["a"] }]);
+		assert.equal(r.claims("a"), true, "still a dial of its strip");
+		assert.equal(r.member("a")?.foreign?.rev, 9);
+	});
+
+	it("a copy kept apart in its own field is a question at a cold start too, wherever its dial arrives", () => {
+		for (const order of [
+			["a", "b", "z"],
+			["z", "a", "b"]
+		]) {
+			const r = new StripRegistry(caps, () => 0);
+			const docs: Record<string, Record<string, unknown>> = { a: doc(copy(2)), b: doc(copy(2)), z: { readingKey: "a:0:1", stripGroupPasted: stripGroupToJson(copy(9, { window: "15m" })) } };
+			for (const [i, ctx] of order.entries()) r.appear({ context: ctx, deviceId: "xl", column: i, settings: docs[ctx] });
+			assert.deepEqual(strip(r), [2, "5m", { kind: "foreign", contexts: ["z"] }], order.join());
+			assert.equal(r.claims("z"), false);
+		}
+	});
+});
+
 describe("independent dials", () => {
 	it("absent stripGroup: independent, never claimed, no group", () => {
 		const r = registryWith([{ ctx: "a", column: 0 }]);

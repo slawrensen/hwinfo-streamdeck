@@ -741,6 +741,357 @@ describe("strip runtime: copies and devices", () => {
 	});
 });
 
+describe("strip runtime: a dial that appears with another copy of a strip already on screen", () => {
+	const own = (s: Record<string, unknown>): Record<string, unknown> | undefined => staleLooksReset(s, "dial");
+	/** The strip's dial at `context` as a second copy of the profile holds
+	 * it: the same group id, a setup changed there (15 min, Area), a higher
+	 * revision, and fields a later version may add at every level. */
+	function fromSecondCopy(t: Rig, context: string, rev: number, config: Record<string, unknown> = {}): Record<string, unknown> {
+		const doc = structuredClone(t.settings.get(context) as Record<string, unknown>);
+		const group = doc.stripGroup as Record<string, unknown>;
+		const stored = group.config as Record<string, unknown>;
+		const panes = (stored.panes as Record<string, unknown>[]).map((pane, i) => (i === 0 ? { ...pane, style: "area" } : pane));
+		return { ...doc, label: "From the copy", laterField: { kept: [1, 2] }, stripGroup: { ...group, rev, laterGroupField: "kept", config: { ...stored, window: "15m", panes, laterConfigField: 7, ...config } } };
+	}
+	/** What a strip's panel says about it: revision, window, first style, conflict. */
+	function stripOf(t: Rig, context: string): unknown[] {
+		const group = t.request(context, { event: "stripGet" }).group as JsonObject;
+		const config = group.config as JsonObject;
+		return [group.rev, config.window, (config.panes as JsonObject[])[0]?.style, group.conflict];
+	}
+	const storedCopy = (t: Rig, context: string): unknown[] => {
+		const copy = stripGroupOf(t.settings.get(context)?.stripGroup);
+		return [context, copy?.rev, copy?.joined, copy?.config.window, copy?.config.panes[0].style];
+	};
+	/** A strip of four dials that has stood for a minute, dial 3 gone and a
+	 * dial from a second copy of the profile (revision 3) pasted there. */
+	function pastedOnto(t: Rig): { a: FakeDial[]; rest: FakeDial[]; z: FakeDial; id: string; pasted: Record<string, unknown> } {
+		const a = plusRow(t);
+		const made = created(t, a[0] as FakeDial, "whole");
+		t.tick(51, 41);
+		t.flush();
+		const pasted = fromSecondCopy(t, "a2", 3);
+		t.clock.advance(60_000);
+		t.ctl.disappear("a2", 2);
+		const z = new FakeDial("z2", "devA", 2);
+		t.appear(z, structuredClone(pasted));
+		t.flush();
+		return { a, rest: [a[0], a[1], a[3]] as FakeDial[], z, id: made.groupId as string, pasted };
+	}
+	/**
+	 * What the same strip's dials 1, 2 and 4 draw with their own setup while
+	 * a dial at 3 holds another copy, built the way that already worked: the
+	 * same strip at the same times, dial 3 gone, an independent dial there,
+	 * and the copy written over that dial's document (didReceiveSettings).
+	 * Also the three dials' documents as the strip was made.
+	 */
+	function ownSetupWithACopyWaiting(): { frames: (string | undefined)[]; docs: unknown[] } {
+		const v = rig();
+		const a = plusRow(v);
+		created(v, a[0] as FakeDial, "whole");
+		const docs = ["a0", "a1", "a3"].map((c) => structuredClone(v.settings.get(c)));
+		v.tick(51, 41);
+		v.flush();
+		const pasted = fromSecondCopy(v, "a2", 3);
+		v.clock.advance(60_000);
+		v.ctl.disappear("a2", 2);
+		v.appear(new FakeDial("w2", "devA", 2), individual(2));
+		v.settings.set("w2", structuredClone(pasted));
+		assert.equal(v.ctl.settingsChanged("w2", structuredClone(pasted)), "foreign");
+		v.flush();
+		return { frames: [a[0], a[1], a[3]].map((d) => d?.last), docs };
+	}
+
+	it("the strip keeps its setup on screen, in every document, through the next edit and a restart, until the person chooses", () => {
+		const t = rig();
+		const expected = ownSetupWithACopyWaiting();
+		const stripDocs = expected.docs;
+		const { rest, z, id, pasted } = pastedOnto(t);
+		// On screen: the strip's own setup, the gap where dial 3 was, and the
+		// line that says a dial holds another copy.
+		assert.deepEqual(rest.map((d) => d.last), expected.frames, "the strip's dials draw the strip's own setup");
+		assert.match(frameOf(rest), />Pasted strip setup differs, see dial settings</);
+		assert.match(frameOf(rest), /Dial 3 missing/);
+		assert.deepEqual(stripOf(t, "a0"), [1, "5m", "trend", { kind: "foreign", columns: [2] }], "the strip's setup, and a dial that holds another copy");
+		assert.equal(t.ctl.claims("z2"), false, "the pasted dial is not in the strip until the person says so");
+		assert.deepEqual((t.request("z2", { event: "stripGet" }).self as JsonObject).foreign, { groupId: id, rev: 3 }, "its panel asks");
+		assert.deepEqual(z.feedback, [], "the strip paints nothing on it");
+		assert.equal(t.allWrites(), 4, "the four writes that made the strip; appearing wrote nothing");
+		// One second on: the one write, to the pasted dial. Its copy is kept
+		// apart as pasted, it has no strip copy of its own, every other field
+		// is as pasted.
+		t.clock.advance(1000);
+		assert.equal(z.writes.length, 1, "one write, to the pasted dial");
+		const apart = z.writes[0] as JsonObject;
+		assert.equal("stripGroup" in apart, false, "no strip copy of its own");
+		assert.deepEqual(apart.stripGroupPasted, pasted.stripGroup, "the pasted copy as pasted, later fields included");
+		const { stripGroupPasted: _apart, ...others } = apart;
+		void _apart;
+		assert.deepEqual(others, withoutStrip(pasted), "every other field as pasted, later fields included");
+		assert.deepEqual(["a0", "a1", "a3"].map((c) => t.settings.get(c)), stripDocs, "the strip's documents are as the strip was made");
+		assert.equal(t.allWrites(), 5);
+		// The next edit of the strip is the strip's own.
+		const edit = t.request("a0", { event: "stripEdit", opId: "e1", groupId: id, baseRev: 1, patch: [{ op: "set", path: "decimals", value: "2" }] });
+		assert.equal(edit.ok, true, JSON.stringify(edit));
+		assert.equal(edit.rev, 2);
+		t.flush();
+		assert.deepEqual(["a0", "a1", "a3"].map((c) => [...storedCopy(t, c), stripGroupOf(t.settings.get(c)?.stripGroup)?.config.decimals]), ["a0", "a1", "a3"].map((c) => [c, 2, true, "5m", "trend", "2"]));
+		assert.equal(z.writes.length, 1, "the edit does not reach the pasted dial");
+		assert.equal(t.allWrites(), 8, "the edit: one write per dial of the strip");
+		assert.deepEqual(t.settings.get("z2")?.stripGroupPasted, pasted.stripGroup, "both setups are still there");
+		assert.match(frameOf(rest), />Pasted strip setup differs, see dial settings</, "the strip goes on saying so");
+		// A restart, the pasted dial arriving last or first.
+		for (const order of [
+			["a0", "a1", "a3", "z2"],
+			["z2", "a0", "a1", "a3"]
+		]) {
+			const t2 = rig();
+			for (const c of order) t2.appear(new FakeDial(c, "devA", c === "z2" ? 2 : Number(c.slice(1))), structuredClone(t.settings.get(c) as Record<string, unknown>));
+			t2.flush();
+			t2.clock.advance(5000);
+			assert.deepEqual(stripOf(t2, "a0"), [2, "5m", "trend", { kind: "foreign", columns: [2] }], `after a restart the strip's setup stands and the copy is still a question (${order.join()})`);
+			assert.equal(t2.ctl.claims("z2"), false);
+			assert.equal(t2.allWrites(), 0, "a restart writes nothing");
+			// Use this dial's copy: the choice brings it to every dial, above both.
+			const use = t2.request("z2", { event: "stripResolve", opId: "r1", use: "thisDial" });
+			assert.equal(use.ok, true, JSON.stringify(use));
+			assert.equal(use.rev, 4, "above the strip's 2 and the copy's 3");
+			assert.deepEqual(["a0", "a1", "a3", "z2"].map((c) => storedCopy(t2, c)), ["a0", "a1", "a3", "z2"].map((c) => [c, 4, true, "15m", "area"]));
+			assert.equal("stripGroupPasted" in (t2.settings.get("z2") ?? {}), false, "the choice ends the question");
+			assert.deepEqual(t2.settings.get("z2")?.laterField, { kept: [1, 2] });
+			assert.equal(t2.ctl.claims("z2"), true);
+			assert.equal(t2.allWrites(), 4, "one write per dial");
+		}
+	});
+
+	it("a pasted copy that keeps its own Background from before Use it everywhere saves nothing to the strip when its dial appears", () => {
+		const t = rig();
+		try {
+			const a = plusRow(t);
+			created(t, a[0] as FakeDial, "whole");
+			// Use it everywhere, with this page on screen: the dials' own looks go.
+			setSharedLooks({ ...NO_SHARED_LOOKS, resetGen: 1 });
+			t.ctl.resetLooks(1, undefined, own);
+			t.flush();
+			// The second copy of the profile was not on screen then: its strip
+			// keeps its own Clear and its dial its own Glass, both from before.
+			const pasted = { ...fromSecondCopy(t, "a2", 3, { background: "clear" }), dialBackground: "glass" } as Record<string, unknown>;
+			delete pasted.looksGen;
+			t.clock.advance(60_000);
+			const stripDocs = ["a0", "a1", "a3"].map((c) => structuredClone(t.settings.get(c)));
+			const stripWrites = [a[0], a[1], a[3]].map((d) => (d as FakeDial).writes.length);
+			t.ctl.disappear("a2", 2);
+			const z = new FakeDial("z2", "devA", 2);
+			t.appear(z, structuredClone(pasted));
+			// The dial action sweeps a dial that appears (sensor-dial.ts onWillAppear).
+			t.ctl.resetLooks(1, ["z2"], own);
+			t.flush();
+			const rest = [a[0], a[1], a[3]] as FakeDial[];
+			assert.deepEqual(rest.map((d) => d.writes.length), stripWrites, "no write to the strip's dials when the dial appears");
+			assert.deepEqual(["a0", "a1", "a3"].map((c) => t.settings.get(c)), stripDocs);
+			assert.deepEqual(stripOf(t, "a0"), [1, "5m", "trend", { kind: "foreign", columns: [2] }]);
+			assert.match(frameOf(rest), />Pasted strip setup differs, see dial settings</);
+			// The pasted dial's own stale Background goes as any appearing
+			// dial's does: one write of its own fields, its strip copy as it was.
+			assert.equal(z.writes.length, 1);
+			const { dialBackground: _look, ...swept } = pasted;
+			void _look;
+			assert.deepEqual(z.writes[0], { ...swept, looksGen: 1 });
+			// One second on, the copy is kept apart: one more write.
+			t.clock.advance(1000);
+			assert.equal(z.writes.length, 2);
+			const { stripGroup: _own, ...apart } = swept;
+			void _own;
+			assert.deepEqual(z.writes[1], { ...apart, looksGen: 1, stripGroupPasted: pasted.stripGroup }, "the copy as pasted, its Clear included: nothing of it was reset");
+			assert.deepEqual(rest.map((d) => d.writes.length), stripWrites);
+			// Keep the strip's setup: the pasted copy goes, the dial stays a dial.
+			const keep = t.request("z2", { event: "stripResolve", opId: "r1", use: "group" });
+			assert.equal(keep.ok, true, JSON.stringify(keep));
+			assert.equal(z.writes.length, 3);
+			assert.deepEqual(z.writes[2], { ...apart, looksGen: 1 }, "no strip copy, no pasted copy, every other field kept");
+			assert.equal(t.ctl.claims("z2"), false);
+			assert.deepEqual(stripOf(t, "a0"), [1, "5m", "trend", null], "the question is over");
+			assert.deepEqual(["a0", "a1", "a3"].map((c) => t.settings.get(c)), stripDocs, "the strip was never written");
+		} finally {
+			setSharedLooks(NO_SHARED_LOOKS);
+		}
+	});
+
+	it("with no strip on screen yet, dials that hold different revisions settle on the newest with no question and no write, whichever arrives first", () => {
+		// The documents the plugin itself left: dial 3 was hidden through an
+		// edit, so it holds revision 1 and the others revision 2 (15 min).
+		const first = rig();
+		const a = plusRow(first);
+		const made = created(first, a[0] as FakeDial, "whole");
+		first.ctl.disappear("a2", 2);
+		assert.equal(first.request("a0", { event: "stripEdit", opId: "e1", groupId: made.groupId, baseRev: 1, patch: [{ op: "set", path: "window", value: "15m" }] }).ok, true);
+		assert.deepEqual(["a0", "a1", "a2", "a3"].map((c) => stripGroupOf(first.settings.get(c)?.stripGroup)?.rev), [2, 2, 1, 2]);
+		for (const order of [
+			["a2", "a0", "a1", "a3"],
+			["a0", "a2", "a3", "a1"],
+			["a0", "a1", "a3", "a2"]
+		]) {
+			// A page's dials arrive together; a slow host still brings them
+			// well inside a second of each other.
+			for (const gapMs of [0, 400]) {
+				const t = rig();
+				const dials = order.map((c) => new FakeDial(c, "devA", Number(c.slice(1))));
+				for (const d of dials) {
+					t.appear(d, structuredClone(first.settings.get(d.id) as Record<string, unknown>));
+					t.clock.advance(gapMs);
+				}
+				t.flush();
+				t.clock.advance(5000);
+				assert.deepEqual(stripOf(t, "a0"), [2, "15m", "trend", null], `${order.join()} ${gapMs} ms apart`);
+				assert.ok(dials.every((d) => t.ctl.claims(d.id)));
+				assert.match(frameOf(dials), />15 min</);
+				assert.equal(t.allWrites(), 0);
+			}
+		}
+	});
+
+	it("dials that come back with the documents they left with are taken as before, however long the strip stood", () => {
+		const t = rig();
+		const a = plusRow(t);
+		const made = created(t, a[0] as FakeDial, "whole");
+		t.ctl.disappear("a2", 2);
+		assert.equal(t.request("a0", { event: "stripEdit", opId: "e1", groupId: made.groupId, baseRev: 1, patch: [{ op: "set", path: "window", value: "15m" }] }).ok, true);
+		t.appear(a[2] as FakeDial, t.settings.get("a2") as Record<string, unknown>);
+		t.flush();
+		assert.deepEqual(stripOf(t, "a0"), [2, "15m", "trend", null], "the dial that was hidden runs the strip's newer copy");
+		const writes = t.allWrites();
+		// The three newer dials are hidden (their dial stacks turned): the
+		// older copy is all that is on screen, for a minute.
+		t.clock.advance(60_000);
+		for (const c of [0, 1, 3]) t.ctl.disappear(`a${c}`, c);
+		t.flush();
+		t.clock.advance(60_000);
+		assert.deepEqual(stripOf(t, "a2"), [1, "5m", "trend", null]);
+		// They come back one by one, a minute apart.
+		for (const c of [0, 1, 3]) {
+			t.appear(a[c] as FakeDial, t.settings.get(`a${c}`) as Record<string, unknown>);
+			t.flush();
+			assert.deepEqual(stripOf(t, "a2"), [2, "15m", "trend", null], `dial ${c + 1} is back with its own document`);
+			t.clock.advance(60_000);
+		}
+		// A page swipe and back, the older copy first and the rest slowly.
+		for (const d of a) t.ctl.disappear(d.id, d.coordinates.column);
+		t.clock.advance(60_000);
+		for (const c of [2, 0, 1, 3]) {
+			t.appear(a[c] as FakeDial, t.settings.get(`a${c}`) as Record<string, unknown>);
+			t.clock.advance(1500);
+		}
+		t.flush();
+		assert.deepEqual(stripOf(t, "a0"), [2, "15m", "trend", null]);
+		assert.ok(a.every((d) => t.ctl.claims(d.id)));
+		assert.equal(t.allWrites(), writes, "none of it writes");
+	});
+
+	it("the write that keeps a pasted copy apart goes once per appear that shows the document as pasted, and never to another dial", () => {
+		const t = rig();
+		const { a, rest, z, pasted } = pastedOnto(t);
+		const stripDocs = ["a0", "a1", "a3"].map((c) => structuredClone(t.settings.get(c)));
+		t.clock.advance(1000);
+		assert.equal(z.writes.length, 1);
+		// The app shows the dial again with the document as pasted: it never
+		// stored the plugin's write. Kept apart again, written once more.
+		t.appear(z, structuredClone(pasted));
+		t.flush();
+		assert.deepEqual(stripOf(t, "a0"), [1, "5m", "trend", { kind: "foreign", columns: [2] }]);
+		assert.equal(z.writes.length, 2, "one more write, at once: the plugin had decided");
+		assert.deepEqual(z.writes[1], z.writes[0]);
+		// The same after a page swipe, the pasted dial in the middle of the
+		// page's dials arriving together.
+		for (const d of [...rest, z]) t.ctl.disappear(d.id, d.coordinates.column);
+		t.clock.advance(5000);
+		t.appear(a[0] as FakeDial, t.settings.get("a0") as Record<string, unknown>);
+		t.appear(z, structuredClone(pasted));
+		t.appear(a[1] as FakeDial, t.settings.get("a1") as Record<string, unknown>);
+		t.appear(a[3] as FakeDial, t.settings.get("a3") as Record<string, unknown>);
+		t.flush();
+		assert.deepEqual(stripOf(t, "a0"), [1, "5m", "trend", { kind: "foreign", columns: [2] }]);
+		assert.equal(t.ctl.claims("z2"), false);
+		assert.equal(z.writes.length, 3);
+		// A replay with the written document writes nothing.
+		t.appear(z, structuredClone(z.writes[0] as Record<string, unknown>));
+		t.flush();
+		t.clock.advance(5000);
+		assert.equal(z.writes.length, 3);
+		assert.deepEqual(["a0", "a1", "a3"].map((c) => t.settings.get(c)), stripDocs, "the strip was never written");
+		assert.equal(t.allWrites(), 7);
+	});
+
+	it("a pasted dial that goes within the second is not written, and neither is one answered within it", () => {
+		const t = rig();
+		const { z } = pastedOnto(t);
+		t.clock.advance(400);
+		t.ctl.disappear("z2", 2);
+		t.clock.advance(5000);
+		assert.equal(z.writes.length, 0, "it left: nothing to keep apart");
+		assert.deepEqual(stripOf(t, "a0"), [1, "5m", "trend", null]);
+		// An answer within the second: the copy is kept apart first (a request
+		// that may write never waits on it), then the answer's own write.
+		const u = rig();
+		const answered = pastedOnto(u);
+		u.clock.advance(400);
+		const keep = u.request("z2", { event: "stripResolve", opId: "r1", use: "group" });
+		assert.equal(keep.ok, true, JSON.stringify(keep));
+		u.clock.advance(5000);
+		assert.equal(answered.z.writes.length, 2, "kept apart, then the answer: nothing after it");
+		assert.deepEqual((answered.z.writes[0] as JsonObject).stripGroupPasted, answered.pasted.stripGroup);
+		assert.equal("stripGroup" in (answered.z.writes[1] as JsonObject) || "stripGroupPasted" in (answered.z.writes[1] as JsonObject), false);
+		assert.deepEqual(stripOf(u, "a0"), [1, "5m", "trend", null]);
+	});
+
+	it("a pasted dial added to the strip from another dial's panel within the second joins with the strip's setup, its copy still waiting", () => {
+		const t = rig();
+		const { rest, z, id, pasted } = pastedOnto(t);
+		const stripDocs = ["a0", "a1", "a3"].map((c) => structuredClone(t.settings.get(c)));
+		t.clock.advance(400);
+		const join = t.request("a0", { event: "stripJoin", opId: "j1", groupId: id, columns: [2] });
+		assert.equal(join.ok, true, JSON.stringify(join));
+		assert.equal(join.rev, 1, "the strip's revision does not move: nothing about the strip changed");
+		t.flush();
+		assert.deepEqual(["a0", "a1", "a3"].map((c) => t.settings.get(c)), stripDocs, "the strip's dials are not written");
+		assert.deepEqual(storedCopy(t, "z2"), ["z2", 1, true, "5m", "trend"], "the dial joins with the strip's setup");
+		assert.deepEqual(t.settings.get("z2")?.stripGroupPasted, pasted.stripGroup, "its own copy still waits for a choice");
+		assert.deepEqual(stripOf(t, "a0"), [1, "5m", "trend", { kind: "foreign", columns: [2] }]);
+		assert.equal(t.ctl.claims("z2"), true);
+		assert.equal(z.writes.length, 2, "kept apart, then joined");
+		assert.ok(rest.every((d) => !/Dial 3 missing/.test(d.last ?? "")), "the strip is whole again");
+		t.clock.advance(5000);
+		assert.equal(z.writes.length, 2);
+	});
+
+	it("a page whose dials arrive before the page it replaces has left is not taken for a paste: nothing is written and its strip forms", () => {
+		const t = rig();
+		const a = plusRow(t);
+		created(t, a[0] as FakeDial, "whole");
+		t.tick(51, 41);
+		t.flush();
+		t.clock.advance(60_000);
+		const writes = t.allWrites();
+		// A second copy of the profile, edited there (revision 3, 15 min),
+		// comes into view: its dials' appears reach the plugin first.
+		const docs = [0, 1, 2, 3].map((c) => fromSecondCopy(t, `a${c}`, 3));
+		const b = docs.map((doc, c) => {
+			const d = new FakeDial(`b${c}`, "devA", c);
+			t.appear(d, structuredClone(doc));
+			return d;
+		});
+		for (const d of a) t.ctl.disappear(d.id, d.coordinates.column);
+		t.flush();
+		t.clock.advance(1000);
+		t.flush();
+		t.clock.advance(5000);
+		assert.equal(t.allWrites(), writes, "nothing is written");
+		assert.deepEqual(b.map((d) => t.settings.get(d.id)), docs, "the copy's documents are untouched");
+		assert.ok(b.every((d) => t.ctl.claims(d.id)), "its dials are its strip");
+		assert.deepEqual(stripOf(t, "b0"), [3, "15m", "area", null]);
+		assert.match(frameOf(b), />15 min</);
+	});
+});
+
 describe("strip runtime: input and Control commands", () => {
 	it("rotation changes the window for this session only", () => {
 		const t = rig();

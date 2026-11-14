@@ -136,6 +136,22 @@ describe("qualification of a release's native binaries", () => {
 		});
 	});
 
+	it("names the release's manifest to the gates that read it, and not to the unit and native suites", (t) => {
+		// The suites build their own fixtures and must run in the environment
+		// of an ordinary run: the native suite's packaging-gate tests read
+		// HWSM_NATIVE_MANIFEST, so a run that leaked it there could not pass.
+		const { root, release, manifestPath, out } = stage(t);
+		fs.writeFileSync(path.join(root, "scripts", "record-env.mjs"), "import fs from \"node:fs\";\nfs.writeFileSync(process.argv[2], JSON.stringify(Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith(\"HWSM_\")))));\n");
+		fs.writeFileSync(path.join(root, "scripts", "validate-native.mjs"), fs.readFileSync(path.join(root, "scripts", "record-env.mjs"), "utf8").replace("process.argv[2]", "\"gate-env.json\""));
+		fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ version: "1.8.0", scripts: { test: "node scripts/record-env.mjs unit-env.json", "test:native": "node scripts/record-env.mjs native-env.json" } }));
+		const r = run(root, "--stages", "unit,native,native-gate", "--native", release, "--native-manifest", manifestPath, "--out", out);
+		assert.equal(r.status, 0, r.stdout + r.stderr);
+		const seen = (file) => JSON.parse(fs.readFileSync(path.join(root, file), "utf8"));
+		assert.equal(seen("unit-env.json").HWSM_NATIVE_MANIFEST, undefined, "npm test ran with the release's manifest named");
+		assert.equal(seen("native-env.json").HWSM_NATIVE_MANIFEST, undefined, "npm run test:native ran with the release's manifest named");
+		assert.equal(seen("gate-env.json").HWSM_NATIVE_MANIFEST, manifestPath);
+	});
+
 	it("records the selection, the arguments, each log's hash and the native manifest; a subset is never release eligible", (t) => {
 		const { root, release, manifestPath, out } = stage(t);
 		const argv = ["--stages", "native-identity", "--native", release, "--native-manifest", manifestPath, "--out", out];

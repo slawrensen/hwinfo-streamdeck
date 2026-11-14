@@ -114,8 +114,13 @@ if (option("--native") !== undefined || option("--native-manifest") !== undefine
 		return { binary, file, record: entry };
 	});
 	releaseNative = { manifestPath, binaries, signed: binaries.some(({ record: entry }) => entry.signature !== null && entry.signature !== undefined) };
-	process.env.HWSM_NATIVE_MANIFEST = manifestPath;
 }
+// HWSM_NATIVE_MANIFEST goes to the steps that hold the native bytes to the
+// manifest (pack, the archive check, the native gate) and to the build, never
+// into this process's own environment: the unit and native suites build
+// their own fixtures, and the native suite's packaging-gate tests read that
+// variable, so inheriting it would hold their fixtures to the release.
+const manifestEnv = releaseNative === null ? {} : { HWSM_NATIVE_MANIFEST: releaseNative.manifestPath };
 
 const git = (...a) => {
 	const r = spawnSync("git", a, { cwd: repoRoot, encoding: "utf8" });
@@ -205,7 +210,7 @@ const stages = {
 		}
 		return r;
 	},
-	build: () => exec("npm run -s build", { env: releaseNative === null ? {} : Object.fromEntries(releaseNative.binaries.flatMap(({ binary, file, record: entry }) => [[`${binary.macroPrefix}_VENDOR`, file], [`${binary.macroPrefix}_VENDOR_SHA256`, entry.sha256]])) }),
+	build: () => exec("npm run -s build", { env: releaseNative === null ? {} : { ...manifestEnv, ...Object.fromEntries(releaseNative.binaries.flatMap(({ binary, file, record: entry }) => [[`${binary.macroPrefix}_VENDOR`, file], [`${binary.macroPrefix}_VENDOR_SHA256`, entry.sha256]])) } }),
 	"native-identity"() {
 		// Which native bytes everything after this stage qualifies. With
 		// --native they must be the release's files, as its manifest records
@@ -262,12 +267,12 @@ const stages = {
 	},
 	unit: () => exec("npm test"),
 	native: () => exec("npm run -s test:native"),
-	pack: () => (tools.streamdeck ? exec("npm run -s pack") : { unavailable: "streamdeck CLI" }),
+	pack: () => (tools.streamdeck ? exec("npm run -s pack", { env: manifestEnv }) : { unavailable: "streamdeck CLI" }),
 	archive() {
 		// Explicit validation of the file that exists NOW (not the pack's own
 		// pass): a missing archive fails here with the remedy, a stale one
 		// fails on payload drift, and only a validated archive is extracted.
-		const validated = exec(["scripts/validate-pack.mjs", archivePath], { node: true });
+		const validated = exec(["scripts/validate-pack.mjs", archivePath], { node: true, env: manifestEnv });
 		if (!validated.ok) return validated;
 		const bytes = fs.readFileSync(archivePath);
 		record.artifact = { path: path.relative(repoRoot, archivePath), bytes: bytes.length, sha256: sha256(bytes) };
@@ -313,7 +318,7 @@ const stages = {
 		return r;
 	},
 	copy: () => (tools.privateDocs ? exec(["scripts/validate-release-copy.mjs"], { node: true }) : { unavailable: "private release docs" }),
-	"native-gate": () => exec(["scripts/validate-native.mjs"], { node: true, env: releaseNative?.signed ? { HWSM_REQUIRE_SIGNED: "1" } : {} }),
+	"native-gate": () => exec(["scripts/validate-native.mjs"], { node: true, env: { ...manifestEnv, ...(releaseNative?.signed ? { HWSM_REQUIRE_SIGNED: "1" } : {}) } }),
 	"cli-validate": () => (tools.streamdeck ? exec([cli.entry, "validate", stagingDir], { node: true }) : { unavailable: "streamdeck CLI" }),
 	tree() {
 		// The record directory is this run's own output; when it sits inside

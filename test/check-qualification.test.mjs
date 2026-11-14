@@ -511,6 +511,7 @@ describe("approvals bind to this exact file", () => {
 		blocks(pending, "virustotal-file", /entry 4 names bin\/plugin\.js .* not a complete approval: status "pending", not completed/);
 		// Complete means what it means for this file's own entries: dated after the record too.
 		const stale = fixture(t, { approvals: (list, { approval, memberSha }) => { list.push(approval("virustotal-file", { sha256: memberSha("bin/plugin.js"), completedAt: BEFORE })); } }).check();
+		assert.equal(stale.outcome, "SOFTWARE_QUALIFIED_RELEASE_BLOCKED", `${rule} (one dated before the record finished)`);
 		blocks(stale, "virustotal-file", /entry 4 names bin\/plugin\.js .* not a complete approval: dated .*, not after the record finished/);
 		// A complete approval of that shape is listed, does not block, and fills no slot.
 		const clean = fixture(t, { approvals: (list, { approval, memberSha }) => { list.push(approval("virustotal-file", { sha256: memberSha("bin/plugin.js") })); } }).check();

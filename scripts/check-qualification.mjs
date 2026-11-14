@@ -6,8 +6,9 @@
 //        [--approvals <json>] [--require <id,...>] [--signer <subject>]
 //
 // <dir> is a scripts/qualify.mjs record directory (record.json and the
-// stage logs beside it). The record must be schema 1 (scripts/lib/
-// qualification.mjs), a run of every stage in order, each listed exactly
+// stage logs beside it). The record must be schema 2 (scripts/lib/
+// qualification.mjs), say softwareQualified, be a run of every stage in
+// order, each listed exactly
 // once and PASS, on a clean tree at <commit>, with every stage log present
 // and hashing to the recorded value, and the ABI and recovery evidence
 // lines in their logs naming the qualified native and plugin bytes.
@@ -55,18 +56,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { NATIVE_MEMBERS, PLUGIN_ROOT, SHIPPED_MEMBERS } from "./lib/pack-contract.mjs";
-import { RECORD_SCHEMA, STAGE_IDS, canonicalJson, isCompleteSelection } from "./lib/qualification.mjs";
+import { CANNOT_PROVE, RECORD_SCHEMA, STAGE_IDS, canonicalJson, isCompleteSelection } from "./lib/qualification.mjs";
 import { listZip, readZipEntry } from "./lib/zip.mjs";
 
+export { CANNOT_PROVE };
 export const APPROVALS_SCHEMA = 1;
 export const DEFAULT_APPROVALS = Object.freeze(["owner-validation", "virustotal-package"]);
 export const MEMBER_APPROVAL = "virustotal-member";
 export const APPROVING_DISPOSITIONS = Object.freeze(["approved", "clean", "accepted"]);
-export const CANNOT_PROVE = Object.freeze([
-	"This check binds a candidate to a record and to approvals by hashes and dates. It cannot prove that the logged commands ran, or ran honestly:",
-	"a record, its logs and their hashes can be fabricated together, nothing here is signed, and an approval entry is a claim by whoever wrote it.",
-	"It guards against mistakes: a subset run, a stale or changed pack, a changed member, an approval for other bytes or an older run."
-]);
 
 const HEX64 = /^[0-9a-f]{64}$/;
 const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
@@ -197,7 +194,7 @@ export function checkQualification({ recordDir, candidate, sha, approvals = null
 		reject("subset", `the run selected ${Array.isArray(record.selected) ? `${record.selected.length} of ${STAGE_IDS.length} stages (${record.selected.join(", ")})` : "no stage list"} and calls itself ${record.complete === true ? "complete" : "not complete"}; only a run of every stage, in order, qualifies a release`);
 	}
 	if (record.verdict !== "PASS") reject("verdict", `the record's verdict is ${record.verdict}`);
-	if (record.releaseEligible !== true) reject("eligible", "the record says it is not release eligible");
+	if (record.softwareQualified !== true) reject("qualified", "the record says its software qualification is not complete");
 
 	// The source.
 	if (record.sourceSha !== sha) reject("source", `the record qualified ${record.sourceSha || "no commit"}, not ${sha}`);

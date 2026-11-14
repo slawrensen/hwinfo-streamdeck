@@ -43,13 +43,21 @@
 // the MSVC toolset node-gyp expects. The record lands under release/
 // (gitignored) and is never read by any build step.
 //
-// The record (schema 1, scripts/lib/qualification.mjs) says which stages
+// The record (schema 2, scripts/lib/qualification.mjs) says which stages
 // were selected, whether that was every stage in order (`complete`), the
-// arguments, a sha256 of every stage log, and `releaseEligible`: true only
-// for a complete run in which every stage passed on a clean tree. A subset
-// keeps its PASS verdict and exit code (CI gates on them) and is never
-// release eligible. scripts/check-qualification.mjs holds a candidate
-// archive and its approvals to a record.
+// arguments, a sha256 of every stage log, and `softwareQualified`: true
+// only for a complete run in which every stage passed on a clean tree at
+// one commit (the tree stage fails when HEAD moved during the run). A
+// subset keeps its PASS verdict and exit code (CI gates on them) and is
+// never a complete software qualification. Neither is release eligibility:
+// scripts/check-qualification.mjs decides that for the file that ships,
+// with the owner's validation and the VirusTotal reanalyses of that file.
+//
+// Exit 0 PASS (or only SKIPPED), 1 FAIL, 2 UNAVAILABLE (not a
+// qualification; the checker's exit 2 means something else, and neither is
+// a pass), 3 a malformed command line: an unknown or repeated flag, a flag
+// without its value, or a --stages list that names no stage or an unknown
+// one. A malformed command line runs nothing and writes no record.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -60,15 +68,26 @@ import { elgatoCli, pinnedElgatoCliVersion } from "./lib/elgato-cli.mjs";
 import { peLayout } from "./lib/authenticode.mjs";
 import { NATIVE_BINARIES } from "./lib/native-binaries.mjs";
 import { NATIVE_MEMBERS, PLUGIN_ROOT, SHIPPED_MEMBERS } from "./lib/pack-contract.mjs";
-import { RECORD_SCHEMA, STAGE_IDS, canonicalJson, isCompleteSelection } from "./lib/qualification.mjs";
+import { RECORD_SCHEMA, STAGE_IDS, canonicalJson, isCompleteSelection, qualificationStatement } from "./lib/qualification.mjs";
 import { listZip, readZipEntry } from "./lib/zip.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const args = process.argv.slice(2);
-const option = (name) => {
-	const at = args.indexOf(name);
-	return at >= 0 ? args[at + 1] : undefined;
+const usage = (message) => {
+	console.error(`qualify: ${message}`);
+	console.error("usage: node scripts/qualify.mjs [--stages <id,...>] [--out <dir>] [--note <text>] [--native <dir> --native-manifest <json>] | --list");
+	process.exit(3);
 };
+const options = new Map();
+for (let i = 0; i < args.length; i += 1) {
+	if (args[i] === "--list") continue;
+	if (!["--stages", "--out", "--note", "--native", "--native-manifest"].includes(args[i])) usage(`unknown argument ${JSON.stringify(args[i])}`);
+	if (options.has(args[i])) usage(`${args[i]} is given twice`);
+	if (args[i + 1] === undefined || args[i + 1].startsWith("--")) usage(`${args[i]} needs a value`);
+	options.set(args[i], args[i + 1]);
+	i += 1;
+}
+const option = (name) => options.get(name);
 const isWin = process.platform === "win32";
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8"));
@@ -79,13 +98,9 @@ if (args.includes("--list")) {
 	console.log(STAGE_IDS.join("\n"));
 	process.exit(0);
 }
-const selected = option("--stages")?.split(",").map((s) => s.trim()).filter(Boolean) ?? STAGE_IDS;
-for (const id of selected) {
-	if (!STAGE_IDS.includes(id)) {
-		console.error(`qualify: unknown stage "${id}"; stages are ${STAGE_IDS.join(", ")}`);
-		process.exit(3);
-	}
-}
+const selected = option("--stages") === undefined ? STAGE_IDS : option("--stages").split(",").map((s) => s.trim()).filter(Boolean);
+if (selected.length === 0) usage(`--stages names no stage; stages are ${STAGE_IDS.join(", ")}`);
+for (const id of selected) if (!STAGE_IDS.includes(id)) usage(`unknown stage "${id}"; stages are ${STAGE_IDS.join(", ")}`);
 
 // --native <dir> --native-manifest <json>: the release's exact binaries,
 // checked before anything runs.
@@ -331,7 +346,14 @@ const stages = {
 		};
 		const after = git("status", "--porcelain");
 		const changed = after.split("\n").filter((line) => line && !dirtyBefore.split("\n").includes(line) && !ownRecord(line));
-		return { ok: changed.length === 0, output: changed.length === 0 ? "tracked inputs unchanged" : `the run changed tracked inputs:\n${changed.join("\n")}` };
+		// A commit, merge or checkout during the run leaves a clean status,
+		// and the record would attribute the later stages to the first commit.
+		const head = git("rev-parse", "HEAD");
+		const problems = [
+			...(head === sourceSha ? [] : [`HEAD moved during the run: it started at ${sourceSha}, it is now ${head || "unreadable"}; the stages after the move did not run on ${sourceSha}`]),
+			...(changed.length === 0 ? [] : [`the run changed tracked inputs:\n${changed.join("\n")}`])
+		];
+		return { ok: problems.length === 0, output: problems.length === 0 ? `tracked inputs unchanged, HEAD still ${sourceSha}` : problems.join("\n") };
 	}
 };
 
@@ -367,9 +389,10 @@ STAGE_IDS.forEach((id, index) => {
 record.finishedAt = new Date().toISOString();
 record.verdict = failed ? "FAIL" : unavailable ? "UNAVAILABLE" : "PASS";
 // A PASS verdict over a subset is still a PASS for the CI gates that read
-// the exit code; it is never a release qualification.
-record.releaseEligible = record.complete && record.verdict === "PASS" && record.attributable && record.stages.every((s) => s.status === "PASS");
-const notEligible = [
+// the exit code; it is never a complete software qualification, and no
+// record is release eligibility (scripts/check-qualification.mjs).
+record.softwareQualified = record.complete && record.verdict === "PASS" && record.attributable && record.stages.every((s) => s.status === "PASS");
+const notQualified = [
 	record.complete ? null : `a subset: ${selected.length} of ${STAGE_IDS.length} stages selected`,
 	record.verdict === "PASS" ? null : `verdict ${record.verdict}`,
 	record.attributable ? null : "tree dirty before the run"
@@ -379,10 +402,10 @@ const md = [
 	`# Software qualification ${pkg.version} at ${sourceSha}`,
 	"",
 	`Verdict **${record.verdict}**, ${record.startedAt} to ${record.finishedAt}, ${record.node} on ${record.os}. Command: \`node scripts/qualify.mjs${option("--stages") ? ` --stages ${option("--stages")}` : ""}${releaseNative !== null ? ` --native ${option("--native")} --native-manifest ${option("--native-manifest")}` : ""}\`.`,
-	record.releaseEligible ? "Release eligible: **yes** (every stage, in order, passed on a clean tree)." : `Release eligible: **no** (${notEligible.join("; ")}).`,
 	record.attributable ? "Tree clean before the run." : `**Tree dirty before the run** (${record.dirtyBefore.length} paths); this record is not attributable to the SHA alone.`,
 	record.note ? `Note: ${record.note}` : "",
 	"",
+	...qualificationStatement(record.softwareQualified, notQualified).flatMap((line) => [line, ""]),
 	"| Stage | Status | Seconds | Log |",
 	"|---|---|---|---|",
 	...record.stages.map((s) => `| ${s.id} | ${s.status}${s.missing ? ` (${s.missing})` : ""}${s.reason ? ` (${s.reason})` : ""} | ${s.seconds ?? ""} | ${s.log ?? ""} |`),

@@ -1,4 +1,4 @@
-// The release-eligibility checker (scripts/check-qualification.mjs) against
+// The release gate's checker (scripts/check-qualification.mjs) against
 // synthetic evidence. Every fixture starts from one honestly complete record
 // (every stage once, PASS, in order, logs hashed, ABI and recovery lines in
 // their logs, the archive's members, a vendored native manifest) over an
@@ -75,7 +75,7 @@ function fixture(t, edits = {}) {
 	const nativeManifest = Buffer.from(JSON.stringify({ manifestVersion: 2, sha256: hwsm, binaries: [{ file: "hwsm.node", sha256: hwsm, unsignedSha256: hwsm, signature: null }] }, null, "\t"));
 	fs.writeFileSync(path.join(recordDir, "release-native-manifest.json"), nativeManifest);
 	const record = {
-		schema: 1,
+		schema: 2,
 		version: FIXTURE_VERSION,
 		sourceSha: SHA,
 		dirtyBefore: [],
@@ -99,7 +99,7 @@ function fixture(t, edits = {}) {
 		recovery: recoveryLines,
 		finishedAt: FINISHED,
 		verdict: "PASS",
-		releaseEligible: true
+		softwareQualified: true
 	};
 	edits.record?.(record, recordDir);
 	fs.writeFileSync(path.join(recordDir, "record.json"), `${JSON.stringify(record, null, "\t")}\n`);
@@ -193,12 +193,12 @@ describe("the record", () => {
 		const result = fixture(t, { record: (r) => {
 			r.selected = ran;
 			r.complete = false;
-			r.releaseEligible = false;
+			r.softwareQualified = false;
 			r.stages = r.stages.map((s) => (ran.includes(s.id) ? s : { id: s.id, status: "SKIPPED", reason: "not selected" }));
 		} }).check();
 		rejects(result, "subset", /selected 5 of 18 stages \(pack, archive, abi, recovery, tree\)/);
 		rejects(result, "stage-not-pass", /stage lint is SKIPPED \(not selected\)/);
-		rejects(result, "eligible", /not release eligible/);
+		rejects(result, "qualified", /software qualification is not complete/);
 		assert.ok(!result.reasons.some((reason) => reason.startsWith("[verdict]")), "the subset's verdict is PASS; that is not enough");
 	});
 
@@ -228,16 +228,24 @@ describe("the record", () => {
 	it("R4: rejects a record of another commit, and a dirty tree", (t) => {
 		const f = fixture(t);
 		rejects(f.check({ sha: OTHER_SHA }), "source", new RegExp(`qualified ${SHA}, not ${OTHER_SHA}`));
-		const dirty = fixture(t, { record: (r) => { r.dirtyBefore = [" M src/plugin.ts"]; r.attributable = false; r.releaseEligible = false; } }).check();
+		const dirty = fixture(t, { record: (r) => { r.dirtyBefore = [" M src/plugin.ts"]; r.attributable = false; r.softwareQualified = false; } }).check();
 		rejects(dirty, "dirty", /not clean before the run \(1 changed paths\)/);
 	});
 
 	it("R8: rejects an unsupported schema, and a record from before schemas", (t) => {
-		const two = fixture(t, { record: (r) => { r.schema = 2; } }).check();
-		rejects(two, "schema", /record schema 2 is not supported/);
+		const two = fixture(t, { record: (r) => { r.schema = 3; } }).check();
+		rejects(two, "schema", /record schema 3 is not supported/);
 		assert.equal(two.reasons.length, 1, "another layout is not read field by field");
 		const none = fixture(t, { record: (r) => { delete r.schema; } }).check();
 		rejects(none, "schema", /carries no schema number/);
+	});
+
+	it("B3: a record that says releaseEligible (schema 1, from before the rename) is refused with that one reason, and a complete qualification is called that", (t) => {
+		const old = fixture(t, { record: (r) => { r.schema = 1; delete r.softwareQualified; r.releaseEligible = true; } }).check();
+		rejects(old, "schema", /record schema 1 is not supported; this checker reads schema 2/);
+		assert.equal(old.reasons.length, 1, "B3: a record from before the rename is refused on its schema alone");
+		const notComplete = fixture(t, { record: (r) => { r.softwareQualified = false; } }).check();
+		rejects(notComplete, "qualified", /the record says its software qualification is not complete/);
 	});
 
 	it("R9: rejects a missing stage log, an altered one, and one without a recorded hash", (t) => {
@@ -259,11 +267,11 @@ describe("the record", () => {
 		const unavailable = fixture(t, { record: (r) => {
 			Object.assign(r.stages.find((s) => s.id === "copy"), { status: "UNAVAILABLE", missing: "private release docs" });
 			r.verdict = "UNAVAILABLE";
-			r.releaseEligible = false;
+			r.softwareQualified = false;
 		} }).check();
 		rejects(unavailable, "stage-not-pass", /stage copy is UNAVAILABLE \(private release docs missing\)/);
 		rejects(unavailable, "verdict", /verdict is UNAVAILABLE/);
-		const failed = fixture(t, { record: (r) => { r.stages.find((s) => s.id === "recovery").status = "FAIL"; r.verdict = "FAIL"; r.releaseEligible = false; } }).check();
+		const failed = fixture(t, { record: (r) => { r.stages.find((s) => s.id === "recovery").status = "FAIL"; r.verdict = "FAIL"; r.softwareQualified = false; } }).check();
 		rejects(failed, "stage-not-pass", /stage recovery is FAIL/);
 	});
 

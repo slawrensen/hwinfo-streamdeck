@@ -152,18 +152,19 @@ describe("qualification of a release's native binaries", () => {
 		assert.equal(seen("gate-env.json").HWSM_NATIVE_MANIFEST, manifestPath);
 	});
 
-	it("records the selection, the arguments, each log's hash and the native manifest; a subset is never release eligible", (t) => {
+	it("records the selection, the arguments, each log's hash and the native manifest; a subset is never a complete software qualification", (t) => {
 		const { root, release, manifestPath, out } = stage(t);
 		const argv = ["--stages", "native-identity", "--native", release, "--native-manifest", manifestPath, "--out", out];
 		const r = run(root, ...argv);
 		assert.equal(r.status, 0, r.stdout + r.stderr);
 		const record = JSON.parse(fs.readFileSync(path.join(out, "record.json"), "utf8"));
-		assert.equal(record.schema, 1);
+		assert.equal(record.schema, 2);
 		assert.deepEqual(record.selected, ["native-identity"]);
 		assert.equal(record.complete, false);
 		assert.deepEqual(record.argv, argv);
 		assert.equal(record.verdict, "PASS", "the subset's verdict and exit code stay what CI gates on");
-		assert.equal(record.releaseEligible, false);
+		assert.equal(record.softwareQualified, false);
+		assert.equal("releaseEligible" in record, false, "B3: the record must not call a qualification release eligible");
 		const ran = record.stages.find((s) => s.id === "native-identity");
 		assert.equal(ran.logSha256, sha256(fs.readFileSync(path.join(out, ran.log))));
 		assert.equal(record.stages.filter((s) => s.logSha256 !== undefined).length, 1, "a skipped stage has no log to hash");
@@ -171,10 +172,27 @@ describe("qualification of a release's native binaries", () => {
 		assert.equal(record.native.manifestCopy, "release-native-manifest.json");
 		assert.equal(record.native.manifestSha256, sha256(manifestBytes));
 		assert.ok(fs.readFileSync(path.join(out, "release-native-manifest.json")).equals(manifestBytes));
-		assert.match(fs.readFileSync(path.join(out, fs.readdirSync(out).find((f) => f.startsWith("QUALIFICATION-"))), "utf8"), /^Release eligible: \*\*no\*\* \(a subset: 1 of 18 stages selected[;)]/m);
+		const page = fs.readFileSync(path.join(out, fs.readdirSync(out).find((f) => f.startsWith("QUALIFICATION-"))), "utf8");
+		assert.match(page, /^Software qualification complete: \*\*no\*\* \(a subset: 1 of 18 stages selected[;)]/m);
+		assert.doesNotMatch(page, /release eligible/i, "B3: the page must not call a qualification release eligible");
+		assert.match(page, /Release eligibility is decided by `scripts\/check-qualification\.mjs`/, "B3: the page must say who decides release eligibility");
+		assert.match(page, /It guards against mistakes/, "B3: the page must carry the checker's limit");
 	});
 
-	it("a run of every stage is complete, and still not release eligible when a stage fails", (t) => {
+	it("B3: a complete qualification is called that, never release eligible, and the page names the checker, the approvals and its limit", async () => {
+		const rule = "B3: the page must call a complete run a software qualification and leave release eligibility to the checker";
+		const lib = await import("../scripts/lib/qualification.mjs");
+		assert.equal(typeof lib.qualificationStatement, "function", rule);
+		const yes = lib.qualificationStatement(true, []).join("\n");
+		assert.match(yes, /^Software qualification complete: \*\*yes\*\* \(every stage, in order, passed on a clean tree\)\.$/m, rule);
+		assert.doesNotMatch(yes, /release eligible: \*\*yes\*\*/i, rule);
+		assert.match(yes, /Release eligibility is decided by `scripts\/check-qualification\.mjs` for the file that ships, with the owner's validation and the VirusTotal reanalyses of that file\./, rule);
+		for (const line of lib.CANNOT_PROVE) assert.ok(yes.includes(line), `${rule}: the checker's limit line is missing: ${line}`);
+		const no = lib.qualificationStatement(false, ["verdict FAIL"]).join("\n");
+		assert.match(no, /^Software qualification complete: \*\*no\*\* \(verdict FAIL\)\./m, rule);
+	});
+
+	it("a run of every stage is complete, and still not a software qualification when a stage fails", (t) => {
 		// The staged tree is no npm install and no git checkout, so the first
 		// stage fails and the rest are skipped; the selection was complete.
 		const { root, out } = stage(t);
@@ -185,11 +203,56 @@ describe("qualification of a release's native binaries", () => {
 		assert.equal(record.selected.length, 18);
 		assert.deepEqual(record.argv, ["--out", out]);
 		assert.equal(record.verdict, "FAIL");
-		assert.equal(record.releaseEligible, false);
+		assert.equal(record.softwareQualified, false);
 		const failed = record.stages.find((s) => s.id === "prerequisites");
 		assert.equal(failed.status, "FAIL");
 		assert.equal(failed.logSha256, sha256(fs.readFileSync(path.join(out, failed.log))));
-		assert.match(fs.readFileSync(path.join(out, fs.readdirSync(out).find((f) => f.startsWith("QUALIFICATION-"))), "utf8"), /^Release eligible: \*\*no\*\* \(verdict FAIL[;)]/m);
+		assert.match(fs.readFileSync(path.join(out, fs.readdirSync(out).find((f) => f.startsWith("QUALIFICATION-"))), "utf8"), /^Software qualification complete: \*\*no\*\* \(verdict FAIL[;)]/m);
+	});
+
+	it("B10: an empty stage selection, an unknown flag or a repeated one is a usage error, with no PASS line and no record", (t) => {
+		const rule = "B10: an empty or unknown selection or flag must be a usage error";
+		const { root, out } = stage(t);
+		for (const args of [["--stages", ""], ["--stages", ",,"], ["--stages"], ["--skip", "copy"], ["--stages=pack"], ["tree"], ["--stages", "tree", "--stages", "lint"], ["--note"]]) {
+			const r = run(root, ...args, "--out", out);
+			assert.equal(r.status, 3, `${rule}: ${JSON.stringify(args)}\n${r.stdout}${r.stderr}`);
+			assert.doesNotMatch(r.stdout, /QUALIFICATION/, `${rule}: ${JSON.stringify(args)} printed a verdict`);
+			assert.match(r.stderr, /usage: node scripts\/qualify\.mjs/);
+			assert.equal(fs.existsSync(path.join(out, "record.json")), false, `${rule}: ${JSON.stringify(args)} wrote a record`);
+		}
+		// The forms the workflows and the runbook use still run.
+		const listed = run(root, "--list");
+		assert.equal(listed.status, 0, listed.stderr);
+		const noted = run(root, "--stages", "native-identity", "--note", "a note", "--out", out);
+		assert.equal(noted.status, 0, noted.stdout + noted.stderr);
+		assert.equal(JSON.parse(fs.readFileSync(path.join(out, "record.json"), "utf8")).note, "a note");
+	});
+
+	it("B11: the tree stage fails when HEAD moved during the run, and passes when it did not", (t) => {
+		const rule = "B11: a HEAD move during the run must fail the tree stage";
+		const { root } = stage(t);
+		const out = fs.mkdtempSync(path.join(os.tmpdir(), "hwinfo-qualify-head-"));
+		t.after(() => fs.rmSync(out, { recursive: true, force: true }));
+		const git = (...args) => {
+			const r = spawnSync("git", ["-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd: root, encoding: "utf8" });
+			assert.equal(r.status, 0, r.stderr);
+			return r.stdout.trim();
+		};
+		// The build stage commits, as another session in the same worktree might.
+		fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ version: "1.8.0", scripts: { build: "git -c user.name=fixture -c user.email=fixture@example.invalid -c commit.gpgsign=false commit -q --allow-empty -m moved" } }));
+		git("init", "-q");
+		git("add", "-A");
+		git("commit", "-q", "-m", "fixture");
+		const started = git("rev-parse", "HEAD");
+		const still = run(root, "--stages", "tree", "--out", path.join(out, "still"));
+		assert.equal(still.status, 0, still.stdout + still.stderr);
+		const moved = run(root, "--stages", "build,tree", "--out", path.join(out, "moved"));
+		const now = git("rev-parse", "HEAD");
+		assert.notEqual(now, started, "the fixture's build stage did not commit");
+		assert.equal(moved.status, 1, `${rule}\n${moved.stdout}${moved.stderr}`);
+		const record = JSON.parse(fs.readFileSync(path.join(out, "moved", "record.json"), "utf8"));
+		assert.equal(record.stages.find((s) => s.id === "tree").status, "FAIL", rule);
+		assert.match(fs.readFileSync(path.join(out, "moved", "18-tree.log"), "utf8"), new RegExp(`HEAD moved during the run: it started at ${started}, it is now ${now}`));
 	});
 
 	it("refuses a half-given or unusable release before running anything", (t) => {

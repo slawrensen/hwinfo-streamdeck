@@ -753,9 +753,11 @@ describe("strip runtime: a dial that appears with another copy of a strip alread
 		const panes = (stored.panes as Record<string, unknown>[]).map((pane, i) => (i === 0 ? { ...pane, style: "area" } : pane));
 		return { ...doc, label: "From the copy", laterField: { kept: [1, 2] }, stripGroup: { ...group, rev, laterGroupField: "kept", config: { ...stored, window: "15m", panes, laterConfigField: 7, ...config } } };
 	}
-	/** What a strip's panel says about it: revision, window, first style, conflict. */
+	/** What a strip's panel says about it: revision, window, first style,
+	 * conflict (all null for a dial that is in no strip). */
 	function stripOf(t: Rig, context: string): unknown[] {
-		const group = t.request(context, { event: "stripGet" }).group as JsonObject;
+		const group = t.request(context, { event: "stripGet" }).group as JsonObject | null;
+		if (group === null) return [null, null, null, null];
 		const config = group.config as JsonObject;
 		return [group.rev, config.window, (config.panes as JsonObject[])[0]?.style, group.conflict];
 	}
@@ -1089,6 +1091,33 @@ describe("strip runtime: a dial that appears with another copy of a strip alread
 		assert.ok(b.every((d) => t.ctl.claims(d.id)), "its dials are its strip");
 		assert.deepEqual(stripOf(t, "b0"), [3, "15m", "area", null]);
 		assert.match(frameOf(b), />15 min</);
+	});
+
+	it("a page that left while its dials were still held apart is its own strip at once when it comes back", () => {
+		const t = rig();
+		const a = plusRow(t);
+		created(t, a[0] as FakeDial, "whole");
+		t.tick(51, 41);
+		t.flush();
+		t.clock.advance(60_000);
+		const writes = t.allWrites();
+		const docs = [0, 1, 2, 3].map((c) => fromSecondCopy(t, `a${c}`, 3));
+		const b = docs.map((doc, c) => {
+			const d = new FakeDial(`b${c}`, "devA", c);
+			t.appear(d, structuredClone(doc));
+			return d;
+		});
+		for (const d of a) t.ctl.disappear(d.id, d.coordinates.column);
+		// The copied page goes again before the second is up.
+		t.clock.advance(400);
+		for (const d of b) t.ctl.disappear(d.id, d.coordinates.column);
+		t.clock.advance(5000);
+		for (const d of b) t.appear(d, structuredClone(docs[d.coordinates.column] as Record<string, unknown>));
+		t.flush();
+		assert.ok(b.every((d) => t.ctl.claims(d.id)), "its dials are its strip as they arrive");
+		assert.deepEqual(stripOf(t, "b0"), [3, "15m", "area", null]);
+		t.clock.advance(5000);
+		assert.equal(t.allWrites(), writes, "nothing is written");
 	});
 });
 

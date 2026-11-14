@@ -4,7 +4,10 @@
 // is the production preview builder and renderers. Checks, by area:
 //
 //   observe   opening, expanding, collapsing, tabbing, searching and
-//             browsing every panel and fixture writes nothing
+//             browsing every panel and fixture writes nothing and asks
+//             the plugin for no change (a link, a calculated reading, a
+//             strip edit); rows pointed at and an outline moved with the
+//             arrows, then focus lost, choose nothing
 //   edits     each deliberate edit changes exactly its declared fields
 //   sky       on the art looks, Stars and Sky color are one label-over pair
 //             in Background's width, Default value first; the line under
@@ -90,6 +93,8 @@ async function open(fixture, overrides) {
 	await b.evaluate("new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
 }
 const writes = () => ({ settings: sim.writes.length, globals: sim.globalWrites.length });
+/** Panel requests the plugin answers with a write of its own. */
+const CHANGE_REQUESTS = new Set(["applyLink", "applyCalculated", "stripCreate", "stripEdit", "stripJoin", "stripLeave", "stripRestore", "stripResolve", "stripReid"]);
 const noWrites = (name) => check(`${name}: no writes`, sim.writes.length === 0 && sim.globalWrites.length === 0, JSON.stringify(writes()));
 const lastWrite = () => sim.writes.at(-1);
 /** The rotation editor the way a person works it: click a member (by
@@ -145,6 +150,11 @@ try {
 		await sleep(200);
 		noWrites(`observe ${fixture}`);
 		check(`observe ${fixture}: panel counted no saves`, (await b.evaluate(`(window.__hwPanel?.writes ?? 0) + (window.__hwPanel?.globalWrites ?? 0)`)) === 0);
+		// A change the plugin writes for the panel (a link, a calculated
+		// reading, a strip edit) is a write too, though no setSettings frame
+		// leaves the panel.
+		const asked = sim.piMessages.filter((m) => m.event === "sendToPlugin" && CHANGE_REQUESTS.has(m.payload?.event)).map((m) => m.payload.event);
+		check(`observe ${fixture}: asks the plugin for no change`, asked.length === 0, JSON.stringify(asked));
 	}
 	check("observe: no page errors", pageErrors.length === 0, pageErrors.slice(0, 3).join(" | "));
 
@@ -1157,6 +1167,23 @@ try {
 	await b.click("#hw-head");
 	await sleep(150);
 	check("pointer: a click anywhere else in the panel closes it and puts the saved reading back", (await listHidden()) && (await b.evaluate(`document.getElementById("picker-search").value`)) === saved);
+	// Looking is not choosing: the pointer over other readings, then the
+	// outline moved with the arrows, then the panel losing focus.
+	await b.click("#picker-search");
+	await sleep(150);
+	const pointed = await b.evaluate(`Array.from(document.querySelectorAll("#picker-list .hw-row:not([hidden]):not(.selected)"), (r) => r.dataset.key).slice(0, 3)`);
+	for (const key of pointed) {
+		await b.hover(`#picker-list .hw-row[data-key="${key}"]`);
+		await sleep(60);
+	}
+	await b.key("ArrowDown");
+	await b.key("ArrowDown");
+	await sleep(80);
+	const outlined = await b.evaluate(`document.getElementById("picker-search").getAttribute("aria-activedescendant")`);
+	await b.evaluate(`window.dispatchEvent(new Event("blur"))`);
+	await sleep(150);
+	const afterLook = { pointed: pointed.length, outlined, hidden: await listHidden(), box: await b.evaluate(`document.getElementById("picker-search").value`), ...writes() };
+	check("pointer: rows pointed at and an outline moved with the arrows, then the panel losing focus, choose nothing: the list closes on the saved reading", afterLook.pointed === 3 && afterLook.outlined !== null && afterLook.hidden && afterLook.box === saved && afterLook.settings === 0 && afterLook.globals === 0, JSON.stringify({ ...afterLook, saved }));
 	await b.click("#picker-search");
 	await sleep(150);
 	await b.type("drive");

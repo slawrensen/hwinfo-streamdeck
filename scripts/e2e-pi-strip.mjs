@@ -189,6 +189,14 @@
 //             the deck and nothing is remembered; with a pasted
 //             copy on the dial the reason names the choice that shows
 //             instead of Rejoin
+//   pasted    a dial that appears with another copy of a standing strip (one
+//             the plugin never saw, or the one that was there): its panel
+//             asks, and opening, pointing, Tab, a reload and a 320 px panel in
+//             forced colors write nothing; a held Enter on Use this dial's
+//             copy and a double click on Keep the strip's setup each go once,
+//             with the writes the strip runtime's contract names; a late
+//             answer after the person selected another dial shows nowhere
+//             but settles the dial that asked
 //   one press a held Enter presses once and a double click presses once:
 //             Build screens and its Cancel add no screen, the screen tools'
 //             Later moves once and Remove only arms, Every dial leaves stays
@@ -198,6 +206,8 @@
 //             it; a single press 300 ms after Use or Build screens, where it
 //             was, presses nothing in the question or the list that took
 //             its place
+//   arrows    three quick presses on Show the screen after go three screens
+//             on (stripShowScreen each, no edit, no write)
 //   moved     three quick presses on the screen tools' Earlier or Later move
 //             the same screen three places, the first screen of a strip
 //             never moved to another included, and a double click there
@@ -3452,6 +3462,183 @@ try {
 		check("pasted on appear: the strip's own dial was never written", same(sim.strip.settings.get(`ctx-${sim.fixture}`), mine));
 	}
 
+	// ---- pasted on appear, in the pasted dial's panel: looking writes nothing, each answer goes once, a late answer stays with its dial ----
+	// Lane 01's contract: a dial that appears with another copy of a strip
+	// that stands is kept apart. A second later one write, to that dial
+	// alone, moves the copy to stripGroupPasted and gives stripGroup back
+	// to the copy the plugin accepted for that context: none for a dial it
+	// never saw, and none for a dial that left the screen and came back
+	// with another copy (as the leg above has it). Its panel asks. Opening
+	// it, pointing, focus, Tab and a reload write nothing. Use this dial's
+	// copy brings the copy to every dial of the strip on screen at a
+	// revision above both copies, one write each; Keep the strip's setup
+	// writes the pasted dial alone. The expected documents are built here
+	// from the stored copies, never by the planner.
+	{
+		const member = sim.fixtures["dial-strip-member"].strip;
+		const FRESH = "pasted-fresh-dial";
+		const SETTLED = "Settled. The strip runs from the setup you chose.";
+		const mutating = () => sentEvents().filter((e) => !allowedSent.has(e));
+		const resolvesSent = () => sim.piMessages.filter((m) => m.event === "sendToPlugin" && m.payload?.event === "stripResolve").map((m) => m.payload.use);
+		const writesTo = (from) => sim.strip.pluginWrites.slice(from).map((w) => w.context);
+		const counters = () => ({ panel: sim.writes.length, globals: sim.globalWrites.length, plugin: pluginWrites(), mutating: mutating().length });
+		const without = (doc, ...keys) => Object.fromEntries(Object.entries(doc).filter(([k]) => !keys.includes(k)));
+		/** A fresh strip stands, then a dial appears at column 4 with another
+		 * copy of it (its window 15m, its revision 50 above). `fresh`: a
+		 * context the plugin never saw; else the dial that was there. */
+		const paste = async (fresh) => {
+			await open("dial-strip-member");
+			await sleep(1100);
+			const strip = structuredClone(sim.strip.settings.get(sim.context));
+			const was = structuredClone(sim.strip.settings.get(sim.strip.contextAt(3)));
+			const copy = { ...was.stripGroup, rev: was.stripGroup.rev + 50, config: { ...was.stripGroup.config, window: "15m" } };
+			const doc = { ...was, label: "From the copy", stripGroup: copy };
+			const w0 = pluginWrites();
+			sim.strip.hide(3);
+			let at = sim.strip.contextAt(3);
+			if (fresh) {
+				const Dial = sim.strip.dials.get(sim.context).constructor;
+				const dial = new Dial(sim.strip, FRESH, 3);
+				sim.strip.dials.set(FRESH, dial);
+				sim.strip.settings.set(FRESH, structuredClone(doc));
+				sim.strip.ctl.appear(dial, structuredClone(doc));
+				at = FRESH;
+			} else sim.strip.place(3, doc);
+			await waitFor("the pasted copy kept apart", () => pluginWrites() > w0, 4000).catch(() => {});
+			await sleep(300);
+			const want = { ...without(doc, "stripGroup"), stripGroupPasted: copy };
+			return { strip, copy, at, kept: sim.strip.pluginWrites.slice(w0), want };
+		};
+		/** The person selects the pasted dial: its panel opens. */
+		const openPasted = async (at) => {
+			sim.strip.openMember(3);
+			sim.context = at;
+			sim.settings = structuredClone(sim.strip.settings.get(at) ?? {});
+			await open("dial-strip-member", undefined, { keep: true });
+			await waitFor("the pasted copy's choice", () => visible("strip-resolve"), 3000).catch(() => {});
+		};
+		/** Looking: the pointer over the question, focus on its buttons, Tab and back. */
+		const look = async () => {
+			for (const id of ["strip-resolve-text", "strip-keep-group", "strip-use-dial"]) {
+				await b.hover(`#${id}`);
+				await sleep(60);
+			}
+			await b.evaluate(`document.getElementById("strip-keep-group").focus()`);
+			await b.key("Tab");
+			const tabbed = await b.evaluate(`document.activeElement?.id ?? null`);
+			await b.key("Tab", { shift: true });
+			const back = await b.evaluate(`document.activeElement?.id ?? null`);
+			await b.evaluate(`document.activeElement?.blur()`);
+			await sleep(400);
+			return { tabbed, back };
+		};
+		/** The question's words and buttons against the panel's width: inside
+		 * it, each whole, the button the one hit at its middle, its edge style. */
+		const fit = () =>
+			b.evaluate(`(() => { const W = document.documentElement.clientWidth; const out = { W, sideways: document.documentElement.scrollWidth > W + 0.5 }; for (const id of ["strip-resolve-text", "strip-keep-group", "strip-use-dial"]) { const e = document.getElementById(id); e.scrollIntoView({ block: "center" }); const r = e.getBoundingClientRect(); const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); out[id] = { inside: r.left >= 0 && r.right <= W + 0.5 && r.width > 0, whole: e.scrollWidth <= e.clientWidth + 0.5, hit: e === hit || e.contains(hit), edge: getComputedStyle(e).borderTopStyle + " " + getComputedStyle(e).borderTopColor }; } return out; })()`);
+		const fits = (f) => !f.sideways && ["strip-resolve-text", "strip-keep-group", "strip-use-dial"].every((id) => f[id].inside && f[id].whole && f[id].hit);
+		const askedNow = async () => ({ shown: await visible("strip-resolve"), keep: await visible("strip-keep-group"), use: await visible("strip-use-dial"), rejoin: await visible("strip-rejoin") });
+
+		for (const fresh of [true, false]) {
+			const kind = fresh ? "a dial the plugin never saw" : "the dial that was there, back with another copy";
+			const p = await paste(fresh);
+			check(`pasted panel (${kind}): a second after it appears, one write to that dial alone keeps its copy apart in stripGroupPasted, no stripGroup, its own fields as pasted`, p.kept.length === 1 && p.kept[0].context === p.at && sameContent(p.kept[0].doc, p.want), JSON.stringify(p.kept.map((w) => [w.context, Object.keys(w.doc).sort()])));
+			const before = counters();
+			await openPasted(p.at);
+			const asked = await askedNow();
+			const keys = await look();
+			check(`pasted panel (${kind}): its panel asks Keep the strip's setup or Use this dial's copy (no Rejoin); opening, pointing, focus and Tab write nothing and ask the plugin for no change`, asked.shown && asked.keep && asked.use && !asked.rejoin && same(counters(), before), JSON.stringify({ asked, before, after: counters(), bad: mutating().slice(before.mutating) }));
+			check(`pasted panel (${kind}): Tab goes from Keep the strip's setup to Use this dial's copy and Shift+Tab back`, keys.tabbed === "strip-use-dial" && keys.back === "strip-keep-group", JSON.stringify(keys));
+			if (fresh) {
+				// The narrowest panel the app shows (320 px), in forced colors too.
+				await b.viewport(320, 900);
+				await sleep(150);
+				const narrow = await fit();
+				await b.send("Emulation.setEmulatedMedia", { features: [{ name: "forced-colors", value: "active" }] });
+				await sleep(150);
+				const forced = await fit();
+				await b.send("Emulation.setEmulatedMedia", { features: [{ name: "forced-colors", value: "none" }] });
+				await b.viewport(400, 900);
+				await sleep(150);
+				check("pasted panel at 320 px, in normal and forced colors: the question's words and both buttons sit inside the panel, whole and hittable, no sideways scroll; each button keeps a solid edge in forced colors; nothing written", fits(narrow) && fits(forced) && ["strip-keep-group", "strip-use-dial"].every((id) => forced[id].edge.startsWith("solid")) && same(counters(), before), JSON.stringify({ narrow, forced }));
+			}
+			await open("dial-strip-member", undefined, { keep: true });
+			await waitFor("the pasted copy's choice again", () => visible("strip-resolve"), 3000).catch(() => {});
+			const again = await askedNow();
+			check(`pasted panel (${kind}): after the panel reloads it asks again, and the reload writes nothing`, again.shown && again.keep && again.use && same(counters(), before), JSON.stringify({ again, after: counters() }));
+			const docs0 = docsNow();
+			const w0 = pluginWrites();
+			const r0 = resolvesSent().length;
+			await b.evaluate(`document.getElementById("strip-use-dial").focus()`);
+			await holdEnter();
+			await waitFor("the choice settled", async () => !(await visible("strip-resolve")), 3000).catch(() => {});
+			await sleep(300);
+			const group = { v: 1, id: p.strip.stripGroup.id, rev: Math.max(p.strip.stripGroup.rev, p.copy.rev) + 1, joined: true, config: p.copy.config };
+			const onScreen = [`ctx-${sim.fixture}`, sim.strip.contextAt(0), sim.strip.contextAt(2), p.at];
+			const wrong = onScreen.filter((c) => !sameContent(sim.strip.settings.get(c), { ...without(docs0[c], "stripGroupPasted"), stripGroup: group }));
+			const written = writesTo(w0);
+			check(`pasted panel (${kind}): a held Enter on Use this dial's copy is one request; each dial of the strip on screen gets one write, the copy at revision ${group.rev} in its stripGroup, every other field kept, the kept-apart copy gone${fresh ? "; the dial that left is not written" : ""}`, same(resolvesSent().slice(r0), ["thisDial"]) && same([...written].sort(), [...onScreen].sort()) && wrong.length === 0, JSON.stringify({ sent: resolvesSent().slice(r0), written, wrong }));
+			check(`pasted panel (${kind}): after Use this dial's copy the panel asks no more and says it is settled`, !(await visible("strip-resolve")) && (await note()) === SETTLED && (await checked()) !== "independent", JSON.stringify({ note: await note(), checked: await checked() }));
+		}
+
+		// Keep the strip's setup, double clicked, on a dial the plugin never saw.
+		{
+			const p = await paste(true);
+			await openPasted(p.at);
+			const docs0 = docsNow();
+			const w0 = pluginWrites();
+			const r0 = resolvesSent().length;
+			await doubleClick("#strip-keep-group");
+			await waitFor("the choice settled", async () => !(await visible("strip-resolve")), 3000).catch(() => {});
+			await sleep(300);
+			const left = sim.strip.settings.get(p.at) ?? {};
+			check("pasted panel (a dial the plugin never saw): a double click on Keep the strip's setup is one request and one write, to the pasted dial: neither copy left on it, every other field kept; no dial of the strip written", same(resolvesSent().slice(r0), ["group"]) && same(writesTo(w0), [p.at]) && sameContent(left, without(docs0[p.at], "stripGroupPasted")) && !("stripGroup" in left), JSON.stringify({ sent: resolvesSent().slice(r0), written: writesTo(w0), keys: Object.keys(left).sort() }));
+			check("pasted panel (a dial the plugin never saw): after Keep the strip's setup it is an independent dial and the panel asks no more", !(await visible("strip-resolve")) && (await checked()) === "independent", JSON.stringify({ checked: await checked(), note: await note() }));
+		}
+
+		// A slow plugin: the person presses Keep the strip's setup on the
+		// pasted dial and selects the strip's own dial before the answer.
+		// The late answers carry the pasted dial's context; the open panel
+		// of the other dial shows none of them and sends nothing, and the
+		// answer still settles the dial that asked.
+		{
+			const p = await paste(true);
+			await openPasted(p.at);
+			const held = [];
+			const real = sim.strip.request;
+			sim.strip.request = (payload) => {
+				if (sim.context === p.at) held.push(payload);
+				else real(payload);
+			};
+			let pressed;
+			try {
+				await b.click("#strip-keep-group");
+				await sleep(300);
+				pressed = held.map((m) => m.event);
+			} finally {
+				sim.strip.request = real;
+			}
+			sim.strip.openMember(member.column);
+			await open("dial-strip-member", undefined, { keep: true });
+			await waitCaption(/^On the deck now/).catch(() => {});
+			const before = { resolve: await visible("strip-resolve"), ...counters() };
+			const own = structuredClone(sim.strip.settings.get(sim.context));
+			const docs0 = docsNow();
+			const w0 = pluginWrites();
+			const log0 = sim.toPiLog.length;
+			// Late: the state the pasted dial's panel asked for, then its press.
+			sim.strip.ctl.handlePi(p.at, { event: "stripGet", requestId: "late-state" });
+			for (const payload of held) sim.strip.ctl.handlePi(p.at, payload);
+			await sleep(600);
+			const late = sim.toPiLog.slice(log0).filter((m) => m.context === p.at).map((m) => [m.event, m.op ?? null, m.self?.foreign != null]);
+			const after = { resolve: await visible("strip-resolve"), note: await note(), ...counters() };
+			check("a late answer for the pasted dial reaches the panel of the strip's own dial: that panel shows no question and no Settled line, writes nothing and sends no change", same(pressed?.filter((e) => e === "stripResolve"), ["stripResolve"]) && late.some(([e, , foreign]) => e === "stripState" && foreign) && late.some(([e, op]) => e === "stripEditResult" && op === "resolve") && !before.resolve && !after.resolve && after.note !== SETTLED && after.panel === before.panel && after.globals === before.globals && after.mutating === before.mutating, JSON.stringify({ pressed, late, before, after }));
+			check("the late answer settles the dial that asked: one write, to the pasted dial, neither copy left on it; the open dial and the rest of the strip unwritten", same(writesTo(w0), [p.at]) && sameContent(sim.strip.settings.get(p.at), without(docs0[p.at], "stripGroupPasted")) && same(sim.strip.settings.get(sim.context), own), JSON.stringify({ written: writesTo(w0), keys: Object.keys(sim.strip.settings.get(p.at) ?? {}).sort() }));
+			await openPasted(p.at);
+			check("the late answer settles the dial that asked: its panel, opened again, asks no more and shows an independent dial", !(await visible("strip-resolve")) && (await checked()) === "independent", JSON.stringify({ checked: await checked() }));
+		}
+	}
+
 	// ---- one press, one action: a held Enter, a double click, text typed ahead of an answer, Fill's start ----
 	{
 		const K = sim.keys;
@@ -3580,6 +3767,24 @@ try {
 			sim.replyDelayMs = 0;
 			await sleep(200);
 			check(`a double click (the screen tools' Later, the first screen of a strip never moved to another, a ${reply} ms answer): it moves the screen twice, and it stays on the strip`, edits().length === e0 + 2 && same(screenNames(), ["Fans", "CPUs", "GPU", "Clocks", "Temps"]) && onStrip().screen === shown, JSON.stringify({ sent: edits().length - e0, names: screenNames(), shown, now: onStrip().screen }));
+		}
+		// The screen arrows only show a screen, and they repeat: three presses
+		// 300 ms apart on Show the screen after go three screens on, a view
+		// with no edit and no write.
+		{
+			await open("dial-strip-member", { strip: { ...member, create: { layout: "whole", from: 1, patch: WHOLE_FIVE } } });
+			await waitCaption(/^On the deck now/);
+			const { ids, screen } = onStrip();
+			const at = ids.indexOf(screen);
+			const showsSent = () => sim.piMessages.filter((m) => m.event === "sendToPlugin" && m.payload?.event === "stripShowScreen").map((m) => m.payload.screenId);
+			const s0 = showsSent().length;
+			e0 = edits().length;
+			const w0 = pluginWrites();
+			const p0 = panelWrites();
+			const under = await pressThrice("#strip-screen-next");
+			await waitFor("three screens on", () => onStrip().screen === ids[at + 3], 3000).catch(() => {});
+			const shown = showsSent().slice(s0);
+			check("three presses 300 ms apart (Show the screen after, a strip of five on its first screen): three screens on, one stripShowScreen each, no edit and no write", ids.length === 5 && at === 0 && same(shown, ids.slice(1, 4)) && onStrip().screen === ids[3] && edits().length === e0 && pluginWrites() === w0 && panelWrites() === p0, JSON.stringify({ shown, ids, at, now: onStrip().screen, under, edits: edits().length - e0, plugin: pluginWrites() - w0, panel: panelWrites() - p0 }));
 		}
 		// Alt+Right and Alt+End on the list, on the first screen of a strip
 		// never moved to another: the screen moves and stays on the strip,

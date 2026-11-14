@@ -33,15 +33,17 @@ setup without asking.
 - The check is best effort, because the Stream Deck app does not say where
   a dial's settings came from. The plugin asks only when it saw the strip
   standing on screen before the dial arrived and still sees one of those
-  dials about a second later. Whenever it cannot tell a pasted dial from
-  one of the strip's own, the strip ends up as it would have in 1.8.0.
-  That includes a dial pasted while the strip's page is not on screen or
-  has just come up, while the plugin is not running, or over the strip's
-  only dial on screen, and a paste followed within about a second by a
-  plugin restart, a deck disconnect or a switch to another page or
-  profile.
+  dials about a second later, or when a change made in a dial's settings
+  inside that second settles the question sooner. Whenever it cannot tell
+  a pasted dial from one of the strip's own, the strip's dials on screen
+  go by revision, as in 1.8.0. That includes a dial pasted while the
+  strip's page is not on screen or has just come up, while the plugin is
+  not running, or over the strip's only dial on screen, and a paste
+  followed within about a second, with no change in a dial's settings in
+  between, by a plugin restart, a deck disconnect or a switch to another
+  page or profile.
   [Copies and other decks](https://docs.slawrensen.com/hwinfo-streamdeck/strip-display.html#copies-and-other-decks)
-  has the cases I know.
+  has more on these cases.
 - The same check can ask about a dial that was not pasted, where 1.8.0
   never asked: for example a dial of the strip that the plugin sees for
   the first time since it started, more than a second after the others,

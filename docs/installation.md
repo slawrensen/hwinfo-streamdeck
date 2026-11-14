@@ -21,7 +21,7 @@ Devices without displays, including Pedal and Corsair G-Keys, can use **HWiNFO C
 
 ### GitHub release
 
-1. Download [com.lawrensen.hwinfo.streamDeckPlugin, version 1.8.0](https://github.com/slawrensen/hwinfo-streamdeck/releases/download/v1.8.0/com.lawrensen.hwinfo.streamDeckPlugin). [Release notes and hashes](https://github.com/slawrensen/hwinfo-streamdeck/releases/tag/v1.8.0).
+1. Download [com.lawrensen.hwinfo.streamDeckPlugin, version 1.8.1](https://github.com/slawrensen/hwinfo-streamdeck/releases/download/v1.8.1/com.lawrensen.hwinfo.streamDeckPlugin). [Release notes and hashes](https://github.com/slawrensen/hwinfo-streamdeck/releases/tag/v1.8.1).
 2. To verify the download, compare its SHA-256 with the **pack** hash in that release's notes:
 
    ```powershell

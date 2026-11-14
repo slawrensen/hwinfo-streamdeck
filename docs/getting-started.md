@@ -10,7 +10,7 @@ Put one live reading on a key, then customize it.
 
 ## 1. Install the plugin
 
-Download [version 1.8.0](https://github.com/slawrensen/hwinfo-streamdeck/releases/download/v1.8.0/com.lawrensen.hwinfo.streamDeckPlugin), open `com.lawrensen.hwinfo.streamDeckPlugin`, and confirm the installation in Stream Deck. The actions list gains an **HWiNFO Sensors** category. [Installation and verification](installation.md#install-the-plugin) covers both GitHub and Marketplace packages.
+Download [version 1.8.1](https://github.com/slawrensen/hwinfo-streamdeck/releases/download/v1.8.1/com.lawrensen.hwinfo.streamDeckPlugin), open `com.lawrensen.hwinfo.streamDeckPlugin`, and confirm the installation in Stream Deck. The actions list gains an **HWiNFO Sensors** category. [Installation and verification](installation.md#install-the-plugin) covers both GitHub and Marketplace packages.
 
 ## 2. Enable sharing in HWiNFO
 

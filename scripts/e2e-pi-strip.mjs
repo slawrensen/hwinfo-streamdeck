@@ -3569,9 +3569,16 @@ try {
 			const docs0 = docsNow();
 			const w0 = pluginWrites();
 			const r0 = resolvesSent().length;
+			// The plugin answers in 1.2 s, so the key's repeats (from 500 ms)
+			// reach Use this dial's copy while its request is on its way.
 			await b.evaluate(`document.getElementById("strip-use-dial").focus()`);
-			await holdEnter();
-			await waitFor("the choice settled", async () => !(await visible("strip-resolve")), 3000).catch(() => {});
+			sim.replyDelayMs = 1200;
+			try {
+				await holdEnter();
+				await waitFor("the choice settled", async () => !(await visible("strip-resolve")), 3000).catch(() => {});
+			} finally {
+				sim.replyDelayMs = 0;
+			}
 			await sleep(300);
 			const group = { v: 1, id: p.strip.stripGroup.id, rev: Math.max(p.strip.stripGroup.rev, p.copy.rev) + 1, joined: true, config: p.copy.config };
 			const onScreen = [`ctx-${sim.fixture}`, sim.strip.contextAt(0), sim.strip.contextAt(2), p.at];
@@ -3588,8 +3595,14 @@ try {
 			const docs0 = docsNow();
 			const w0 = pluginWrites();
 			const r0 = resolvesSent().length;
-			await doubleClick("#strip-keep-group");
-			await waitFor("the choice settled", async () => !(await visible("strip-resolve")), 3000).catch(() => {});
+			// A 400 ms answer: the second click lands on the button still there.
+			sim.replyDelayMs = 400;
+			try {
+				await doubleClick("#strip-keep-group");
+				await waitFor("the choice settled", async () => !(await visible("strip-resolve")), 3000).catch(() => {});
+			} finally {
+				sim.replyDelayMs = 0;
+			}
 			await sleep(300);
 			const left = sim.strip.settings.get(p.at) ?? {};
 			check("pasted panel (a dial the plugin never saw): a double click on Keep the strip's setup is one request and one write, to the pasted dial: neither copy left on it, every other field kept; no dial of the strip written", same(resolvesSent().slice(r0), ["group"]) && same(writesTo(w0), [p.at]) && sameContent(left, without(docs0[p.at], "stripGroupPasted")) && !("stripGroup" in left), JSON.stringify({ sent: resolvesSent().slice(r0), written: writesTo(w0), keys: Object.keys(left).sort() }));
@@ -3628,6 +3641,9 @@ try {
 			const log0 = sim.toPiLog.length;
 			// Late: the state the pasted dial's panel asked for, then its press.
 			sim.strip.ctl.handlePi(p.at, { event: "stripGet", requestId: "late-state" });
+			await sleep(300);
+			const onState = { resolve: await visible("strip-resolve"), checked: await checked() };
+			check("a late state for the pasted dial reaches the panel of the strip's own dial: that panel does not take it (no question there, still in the strip)", !before.resolve && !onState.resolve && onState.checked !== "independent" && sim.toPiLog.slice(log0).some((m) => m.event === "stripState" && m.context === p.at && m.self?.foreign != null), JSON.stringify({ before, onState }));
 			for (const payload of held) sim.strip.ctl.handlePi(p.at, payload);
 			await sleep(600);
 			const late = sim.toPiLog.slice(log0).filter((m) => m.context === p.at).map((m) => [m.event, m.op ?? null, m.self?.foreign != null]);

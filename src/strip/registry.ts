@@ -35,7 +35,13 @@
  *   the copy was held beside is still in the strip then, the controller
  *   moves the copy into stripGroupPasted (one write, to that dial); when
  *   none is, the page that showed the strip has gone and this dial's page
- *   came, so the hold ends and its copy is its own. A hold that was
+ *   came, so the hold ends, its copy is its own, and the strip counts as
+ *   coming into view again: that page's dials settle by revision in
+ *   whichever order the app sent the two pages' events. Only a dial that
+ *   was in the strip before this run of arrivals began says the strip
+ *   stood (arrivals less than STRIP_SETTLE_MS apart are one run, a page
+ *   coming up), or one the plugin's own write put there; a dial of the
+ *   arriving page that joined a moment earlier does not. A hold that was
  *   written is remembered for the session: the same document on the same
  *   context is held again and written again, once per appear.
  * - Encoder geometry comes only from src/devices.ts. A config designed for
@@ -132,8 +138,11 @@ export type StripChange = {
 	readonly quarantine?: { readonly context: string; readonly stripGroup: unknown; readonly pasted: unknown };
 	/** This appear held the dial's stored copy apart from the standing strip
 	 * `key`. Nothing is written yet: after STRIP_SETTLE_MS the controller
-	 * asks confirmHeld while one of `beside` (the strip's dials at that
-	 * moment) is still in the strip, else releaseHeld. */
+	 * asks confirmHeld while one of `beside` is still in the strip, else
+	 * releaseHeld. `beside` is the strip's dials at that moment that were
+	 * in it before this run of arrivals began, or by the plugin's own
+	 * write: a dial that arrived with this one says nothing about whether
+	 * the strip stood. */
 	readonly held?: { readonly context: string; readonly key: string; readonly beside: readonly string[] };
 	/** Groups that came back into view with this change (from no visible
 	 * joined member to one). The controller restores a group's kept view
@@ -180,10 +189,12 @@ const ABSENT_JOINED_CAP = 256;
 export const STRIP_SETTLE_MS = 1000;
 
 /** The contexts that were joined members of one runtime group, since when
- * the group has had no visible joined member (null while it has), and when
- * it last took a dial's copy while coming into view (null when no appear
- * formed it: the plugin's own write did). */
-type Lineage = { readonly contexts: Set<string>; hiddenAt: number | null; stirredAt: number | null };
+ * the group has had no visible joined member (null while it has), when it
+ * last took a dial's copy while coming into view (null when no appear
+ * formed it: the plugin's own write did), when a dial last appeared
+ * holding a joined copy of it (null before the first), and when the run
+ * of such arrivals that one belongs to began. */
+type Lineage = { readonly contexts: Set<string>; hiddenAt: number | null; stirredAt: number | null; arrivedAt: number | null; runAt: number };
 
 export function stripGroupKey(deviceId: string, id: string): string {
 	return `${deviceId}${SEP}${id}`;
@@ -274,6 +285,10 @@ export class StripRegistry {
 	 * joined to, and their stored copy when it was the accepted one. Their
 	 * stored copy says joined; no write reached them. */
 	private readonly absentJoined = new Map<string, { readonly key: string; readonly known: string | undefined }>();
+	/** Since when each visible joined member has been in its strip without
+	 * a break (a replayed appear keeps it), or NEGATIVE_INFINITY when the
+	 * plugin's own write put it there. */
+	private readonly seatedAt = new Map<string, number>();
 	private epochCounter = 0;
 
 	constructor(
@@ -291,9 +306,11 @@ export class StripRegistry {
 		const epoch = ++this.epochCounter;
 		const now = this.now();
 		let copy = stripGroupOf(raw);
+		// The strip this dial arrives for: the one its stored copy says it is in.
+		const arrivalKey = copy?.joined === true ? stripGroupKey(input.deviceId, copy.id) : undefined;
 		let foreign = pastedOf(input.settings, copy);
 		let quarantine: StripChange["quarantine"];
-		let held: StripChange["held"];
+		let heldKey: string | undefined;
 		let pending = this.pendingForeign.get(context);
 		if (pending !== undefined && pending.known !== known) {
 			this.pendingForeign.delete(context);
@@ -310,14 +327,8 @@ export class StripRegistry {
 			// pending instead of winning on the max-rev rule.
 			copy = pending.prior;
 			foreign = pending.foreign;
-			if (pending.written) {
-				quarantine = { context, stripGroup: pending.priorRaw, pasted: raw };
-			} else {
-				const key = stripGroupKey(input.deviceId, foreign.id);
-				const beside = [...this.members.values()].filter((m) => m.context !== context && joinedKeyOf(m) === key).map((m) => m.context);
-				if (copy?.joined === true && copy.id === foreign.id) beside.push(context);
-				held = { context, key, beside };
-			}
+			if (pending.written) quarantine = { context, stripGroup: pending.priorRaw, pasted: raw };
+			else heldKey = stripGroupKey(input.deviceId, foreign.id);
 		}
 		const record: StripMember = { context, deviceId: input.deviceId, column: input.column, epoch, copy, foreign, known };
 		// A dial a strip takes while it comes into view keeps it forming.
@@ -330,6 +341,11 @@ export class StripRegistry {
 			const entry = this.lineage.get(joinKey);
 			if (entry !== undefined) entry.stirredAt = now;
 		}
+		this.seat(context, joinedKeyOf(before), joinKey, now);
+		const runAt = arrivalKey === undefined ? now : this.arrived(arrivalKey, now);
+		// Held beside the dials that can say the strip stood: this dial too,
+		// when its own accepted copy has kept it in the strip.
+		const held: StripChange["held"] = heldKey === undefined ? undefined : { context, key: heldKey, beside: this.vouchers(heldKey, runAt) };
 		return { epoch, change: this.withShown({ groups: this.keysOf(before, record), ...(quarantine === undefined ? {} : { quarantine }), ...(held === undefined ? {} : { held }) }, shown) };
 	}
 
@@ -353,11 +369,17 @@ export class StripRegistry {
 	 * was held beside is in the strip any more: the hold ends. True when the
 	 * dial should appear again with the document the plugin holds for it
 	 * (its copy is taken as its own); false when the hold was over already.
+	 * The page that showed the strip has gone, so the strip counts as coming
+	 * into view again from now: the dials of the page that came, this one
+	 * and any that joined the strip as it stood, settle by revision.
 	 */
 	releaseHeld(context: string, settings: unknown): boolean {
 		const pending = this.pendingForeign.get(context);
-		if (pending === undefined || pending.written || !this.members.has(context) || canonical(rawGroupOf(settings)) !== pending.known) return false;
+		const record = this.members.get(context);
+		if (pending === undefined || pending.written || record === undefined || canonical(rawGroupOf(settings)) !== pending.known) return false;
 		this.pendingForeign.delete(context);
+		const entry = this.lineage.get(stripGroupKey(record.deviceId, pending.foreign.id));
+		if (entry !== undefined) entry.stirredAt = this.now();
 		return true;
 	}
 
@@ -368,6 +390,7 @@ export class StripRegistry {
 		const record = this.members.get(context);
 		if (record === undefined || record.column !== column) return { groups: [] };
 		this.members.delete(context);
+		this.seatedAt.delete(context);
 		this.dropUnwritten(context);
 		this.noteAbsent(record);
 		this.trackLineage(record, undefined);
@@ -380,6 +403,7 @@ export class StripRegistry {
 		for (const record of [...this.members.values()]) {
 			if (record.deviceId !== deviceId) continue;
 			this.members.delete(record.context);
+			this.seatedAt.delete(record.context);
 			this.dropUnwritten(record.context);
 			this.noteAbsent(record);
 			this.trackLineage(record, undefined);
@@ -467,6 +491,8 @@ export class StripRegistry {
 		if (record === undefined) return { groups: [] };
 		const next: StripMember = { ...record, copy, foreign, known };
 		this.members.set(context, next);
+		// A dial the plugin's own write puts in a strip is in it from the start.
+		this.seat(context, joinedKeyOf(record), joinedKeyOf(next), Number.NEGATIVE_INFINITY);
 		return this.withShown({ groups: this.keysOf(record, next) }, this.trackLineage(record, next));
 	}
 
@@ -603,6 +629,31 @@ export class StripRegistry {
 		return (before === undefined ? this.absentJoined.get(context)?.known : acceptedKnown(before)) === known;
 	}
 
+	/** Keeps since when a context has been a joined member of its strip:
+	 * from `at` when it joins one, as it was while it stays in the same
+	 * one, nothing when it is in none. */
+	private seat(context: string, beforeKey: string | undefined, afterKey: string | undefined, at: number): void {
+		if (afterKey === undefined) this.seatedAt.delete(context);
+		else if (afterKey !== beforeKey || !this.seatedAt.has(context)) this.seatedAt.set(context, at);
+	}
+
+	/** A dial appeared holding a joined copy of this strip. Arrivals less
+	 * than STRIP_SETTLE_MS apart are one run, the way a strip coming into
+	 * view counts a page's dials. Returns when this arrival's run began. */
+	private arrived(key: string, now: number): number {
+		const entry = this.lineage.get(key);
+		if (entry === undefined) return now;
+		if (entry.arrivedAt === null || now - entry.arrivedAt >= STRIP_SETTLE_MS) entry.runAt = now;
+		entry.arrivedAt = now;
+		return entry.runAt;
+	}
+
+	/** The strip's dials that can say it stood before the run of arrivals
+	 * that began at `runAt`: the ones in it since before then. */
+	private vouchers(key: string, runAt: number): string[] {
+		return [...this.members.values()].filter((m) => joinedKeyOf(m) === key && (this.seatedAt.get(m.context) ?? runAt) < runAt).map((m) => m.context);
+	}
+
 	/** A hold made on appear that was never written ends when its dial
 	 * leaves the screen. */
 	private dropUnwritten(context: string): void {
@@ -640,7 +691,7 @@ export class StripRegistry {
 				shown = [{ key: afterKey, restoreView }];
 			}
 			if (entry === undefined) {
-				entry = { contexts: new Set(), hiddenAt: null, stirredAt: null };
+				entry = { contexts: new Set(), hiddenAt: null, stirredAt: null, arrivedAt: null, runAt: 0 };
 				this.lineage.set(afterKey, entry);
 			}
 			entry.contexts.delete(after.context);

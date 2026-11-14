@@ -300,7 +300,12 @@ export class StripController implements StripPiPort {
 	 * write, to that dial only. When none is, the page that showed the strip
 	 * left and this dial's page came (its appears reached the plugin first):
 	 * nothing is written and the dial appears again with its copy as its
-	 * own. A dial that left or appeared again since is not this hold's.
+	 * own, on a strip that counts as coming into view again, so the page's
+	 * dials settle by revision as they do when the old page leaves first.
+	 * The dials it was held beside are the ones that were in the strip
+	 * before this dial's page began to arrive (the registry's `beside`),
+	 * never one that came with it. A dial that left or appeared again since
+	 * is not this hold's.
 	 */
 	private settleHold(held: NonNullable<StripChange["held"]>, epoch: number): void {
 		const context = held.context;

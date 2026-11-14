@@ -220,6 +220,13 @@ describe("qualification of a release's native binaries", () => {
 			assert.match(r.stderr, /usage: node scripts\/qualify\.mjs/);
 			assert.equal(fs.existsSync(path.join(out, "record.json")), false, `${rule}: ${JSON.stringify(args)} wrote a record`);
 		}
+		// A flag given last, with nothing at all after it.
+		for (const args of [["--out", out, "--stages"], ["--out", out, "--note"]]) {
+			const r = run(root, ...args);
+			assert.equal(r.status, 3, `B10: a flag without its value must be a usage error: ${JSON.stringify(args)}\n${r.stdout}${r.stderr}`);
+			assert.match(r.stderr, /needs a value/);
+			assert.equal(fs.existsSync(path.join(out, "record.json")), false, `B10: a flag without its value must write no record: ${JSON.stringify(args)}`);
+		}
 		// The forms the workflows and the runbook use still run.
 		const listed = run(root, "--list");
 		assert.equal(listed.status, 0, listed.stderr);
@@ -253,6 +260,12 @@ describe("qualification of a release's native binaries", () => {
 		const record = JSON.parse(fs.readFileSync(path.join(out, "moved", "record.json"), "utf8"));
 		assert.equal(record.stages.find((s) => s.id === "tree").status, "FAIL", rule);
 		assert.match(fs.readFileSync(path.join(out, "moved", "18-tree.log"), "utf8"), new RegExp(`HEAD moved during the run: it started at ${started}, it is now ${now}`));
+		// A HEAD that cannot be read at the end is not the commit the run started on.
+		fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ version: "1.8.0", scripts: { build: "git symbolic-ref HEAD refs/heads/unborn" } }));
+		git("commit", "-q", "-am", "unborn");
+		const last = git("rev-parse", "HEAD");
+		run(root, "--stages", "build,tree", "--out", path.join(out, "unreadable"));
+		assert.match(fs.readFileSync(path.join(out, "unreadable", "18-tree.log"), "utf8"), new RegExp(`HEAD moved during the run: it started at ${last}, it is now unreadable`), `${rule} (a HEAD that cannot be read at the tree stage)`);
 	});
 
 	it("refuses a half-given or unusable release before running anything", (t) => {

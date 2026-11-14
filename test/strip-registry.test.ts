@@ -27,8 +27,10 @@ function copy(rev: number, opts: { id?: string; joined?: boolean; encoders?: num
 }
 const doc = (c: StripGroupCopy | undefined, extra: Record<string, unknown> = {}): Record<string, unknown> => ({ readingKey: "a:0:1", ...extra, ...(c === undefined ? {} : { stripGroup: stripGroupToJson(c) }) });
 
+/** A page's dials arriving together: one moment on the clock, so a slow
+ * test host never turns a later line of a test into a later arrival. */
 function registryWith(members: { ctx: string; device?: string; column: number; copy?: StripGroupCopy }[]): StripRegistry {
-	const r = new StripRegistry(caps);
+	const r = new StripRegistry(caps, () => 0);
 	for (const m of members) r.appear({ context: m.ctx, deviceId: m.device ?? "xl", column: m.column, settings: doc(m.copy) });
 	return r;
 }

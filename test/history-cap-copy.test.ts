@@ -19,10 +19,11 @@ import type { HistoryWindowId } from "../src/history/types";
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const read = (path: string): string => readFileSync(join(ROOT, path), "utf8");
 
-/** The first `## ` section of a changelog: the release being described. */
-function topEntry(text: string): string {
-	const start = text.indexOf("\n## ");
-	assert.ok(start >= 0, "a changelog entry");
+/** The `## <version> ` section of a changelog: the release that made the
+ * claim, wherever later entries have pushed it. */
+function entryOf(text: string, version: string): string {
+	const start = text.indexOf(`\n## ${version} `);
+	assert.ok(start >= 0, `a ${version} changelog entry`);
 	const next = text.indexOf("\n## ", start + 4);
 	return next < 0 ? text.slice(start) : text.slice(start, next);
 }
@@ -60,8 +61,7 @@ describe("public copy states 1.8's history cap as the store enforces it", () => 
 	const retained = retainedAtMost();
 	for (const path of ["CHANGELOG.md", "docs/changelog.md"]) {
 		it(`${path}: the 1.8.0.0 entry's cap holds for every window and strip graph together`, () => {
-			const entry = topEntry(read(path));
-			assert.match(entry, /^\n## 1\.8\.0\.0/);
+			const entry = entryOf(read(path), "1.8.0.0");
 			const caps = statedCaps(entry);
 			assert.ok(caps.length > 0, "the entry states a history cap");
 			for (const cap of caps) assert.ok(retained <= cap, `the store retains ${retained} B at once; ${path} says capped at ${cap} B`);

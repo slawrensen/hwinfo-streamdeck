@@ -512,6 +512,7 @@ describe("the command", () => {
 		assert.equal(eligible.status, 0, eligible.stdout + eligible.stderr);
 		assert.match(eligible.stdout, /^QUALIFICATION CHECK: RELEASE_ELIGIBLE$/m);
 		assert.match(eligible.stdout, /cannot prove that the logged commands ran, or ran honestly/);
+		assert.match(eligible.stdout, /It reads an archive by its central directory: bytes that no directory entry points to are not examined/, "B8: the printed limit must say the archive is read by its central directory");
 		const blocked = cli(...base);
 		assert.equal(blocked.status, 2, blocked.stdout + blocked.stderr);
 		assert.match(blocked.stdout, /^QUALIFICATION CHECK: SOFTWARE_QUALIFIED_RELEASE_BLOCKED$/m);

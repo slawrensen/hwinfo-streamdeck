@@ -21,7 +21,8 @@ export const RECORD_SCHEMA = 2;
 export const CANNOT_PROVE = Object.freeze([
 	"This check binds a candidate to a record and to approvals by hashes and dates. It cannot prove that the logged commands ran, or ran honestly:",
 	"a record, its logs and their hashes can be fabricated together, nothing here is signed, and an approval entry is a claim by whoever wrote it.",
-	"It guards against mistakes: a subset run, a stale or changed pack, a changed member, an approval for other bytes or an older run."
+	"It guards against mistakes: a subset run, a stale or changed pack, a changed member, an approval for other bytes or an older run.",
+	"It reads an archive by its central directory: bytes that no directory entry points to are not examined, and manifest.json is compared as parsed JSON, where a key written twice keeps its last value."
 ]);
 
 /** The record page's lines on what the record is (a software

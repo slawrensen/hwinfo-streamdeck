@@ -25,8 +25,12 @@
  *   complete document per member, issued in one synchronous loop, and only
  *   in reply to a deliberate request (a panel request, the repair of a
  *   stale whole-document panel write, or the move of a pasted copy into
- *   stripGroupPasted). Appearing, reconnecting, ticks,
- *   previews and input never write.
+ *   stripGroupPasted). Reconnecting, ticks, previews and input never
+ *   write. Appearing never writes to a strip; a dial that appears with a
+ *   copy that would change a standing strip's setup is held apart, and
+ *   once the strip has stood beside it for STRIP_SETTLE_MS that copy is
+ *   moved into its stripGroupPasted: one write, to that dial, per appear
+ *   that shows the document as it came (src/strip/registry.ts).
  * - Input: the dial's own gesture machine (src/gestures.ts) through
  *   routeStripInput. Rotation's window, inspect, the cursor and the
  *   highlight are runtime view state; inspect freezes a copy of the pane
@@ -54,7 +58,7 @@ import { autoTarget, stepSpan, toView, type HeldScale } from "./scale";
 import type { DataUnitsPref } from "../ui/measure";
 import { hasSeriesChoice, routeStripInput, screensTriggerDescriptions, stepWindow, stripTriggerDescriptions, type StripAction, type StripEncoderEvent, type StripHints, type StripRouting } from "./input";
 import { buildStripState, handleStripRequest, type StripPiPort, type StripPreview, type StripDraftSpec } from "./pi";
-import { stripGroupKey, StripRegistry, VIEW_LINEAGE_TTL_MS, type CapabilityLookup, type SettingsClass, type StripChange, type StripGroupState } from "./registry";
+import { STRIP_SETTLE_MS, stripGroupKey, StripRegistry, VIEW_LINEAGE_TTL_MS, type CapabilityLookup, type SettingsClass, type StripChange, type StripGroupState } from "./registry";
 import { alignedNow, historyWidthFor, renderLogical, WINDOW_MS, type LogicalScene, type PaneScaleOut, type StripPaneInput, type StripSceneInput } from "./scene";
 import { formatValue } from "../ui/format";
 import { AggregateBudget, GroupScheduler, MIN_FRAME_MS, systemClock, type FrameMember, type InvalidateReason, type SchedulerClock } from "./scheduler";
@@ -228,6 +232,9 @@ export class StripController implements StripPiPort {
 	private readonly labels = new Map<string, string>();
 	private readonly drafts = new Map<string, StripDraftSpec>();
 	private readonly memos = new Map<string, Memo>();
+	/** Per context, a copy held apart on appear: the timer that settles it
+	 * and what settling does. */
+	private readonly holds = new Map<string, { readonly timer: unknown; readonly settle: () => void }>();
 	private frameNow: number | null = null;
 	private frameSignature = "";
 	private lastPanelBody = "";
@@ -253,7 +260,13 @@ export class StripController implements StripPiPort {
 		return this.registry.claims(context);
 	}
 
-	/** willAppear of a Sensor Dial (replays included). Never writes. */
+	/**
+	 * willAppear of a Sensor Dial (replays included). Never writes to a
+	 * strip. A dial whose stored copy would change a standing strip's setup
+	 * is held apart (its panel asks); the one write that keeps that copy in
+	 * stripGroupPasted goes STRIP_SETTLE_MS later (settleHold), or at once
+	 * when the plugin had made it before and the document shows it unmade.
+	 */
 	appear(handle: StripDialHandle, settings: unknown): void {
 		const context = handle.id;
 		const column = handle.coordinates?.column ?? -1;
@@ -263,11 +276,73 @@ export class StripController implements StripPiPort {
 		// gesture hints go again.
 		this.triggers.delete(context);
 		this.lastSlice.delete(context);
-		const held = this.gestures.get(context);
-		if (held !== undefined) this.gestures.set(context, consumed(held));
+		const pressed = this.gestures.get(context);
+		if (pressed !== undefined) this.gestures.set(context, consumed(pressed));
 		for (const group of this.groups.values()) group.scheduler.forget(context);
-		const { change } = this.registry.appear({ context, deviceId: handle.device.id, column, settings });
-		this.apply([change], "membership");
+		this.dropHold(context);
+		const { epoch, change } = this.registry.appear({ context, deviceId: handle.device.id, column, settings });
+		const changes: StripChange[] = [change];
+		if (change.quarantine !== undefined) {
+			const written = this.setApart(context, settings, change.quarantine);
+			if (written !== undefined) changes.push(written);
+		} else if (change.held !== undefined) {
+			const held = change.held;
+			const settle = (): void => this.settleHold(held, epoch);
+			this.holds.set(context, { timer: this.clock.setTimeout(settle, STRIP_SETTLE_MS), settle });
+		}
+		this.apply(changes, "membership");
+	}
+
+	/**
+	 * STRIP_SETTLE_MS after an appear held a dial's copy apart. While a dial
+	 * it was held beside is still in that strip, the strip stood and the
+	 * copy came from elsewhere: it is moved into stripGroupPasted, the one
+	 * write, to that dial only. When none is, the page that showed the strip
+	 * left and this dial's page came (its appears reached the plugin first):
+	 * nothing is written and the dial appears again with its copy as its
+	 * own. A dial that left or appeared again since is not this hold's.
+	 */
+	private settleHold(held: NonNullable<StripChange["held"]>, epoch: number): void {
+		const context = held.context;
+		this.dropHold(context);
+		const handle = this.handles.get(context);
+		const settings = this.host.settingsOf(context);
+		if (handle === undefined || settings === undefined || !this.registry.isCurrent(context, epoch)) return;
+		const stood = held.beside.some((beside) => {
+			const member = this.registry.member(beside);
+			return member?.copy?.joined === true && stripGroupKey(member.deviceId, member.copy.id) === held.key;
+		});
+		if (!stood) {
+			if (this.registry.releaseHeld(context, settings)) this.appear(handle, settings);
+			return;
+		}
+		const quarantine = this.registry.confirmHeld(context, settings);
+		if (quarantine === undefined) return;
+		const written = this.setApart(context, settings, quarantine);
+		if (written === undefined) return;
+		this.host.log?.("A dial appeared with another copy of the strip on screen: the strip keeps its setup, and the dial's settings ask which to use");
+		this.apply([written], "config");
+	}
+
+	private dropHold(context: string): void {
+		const hold = this.holds.get(context);
+		if (hold === undefined) return;
+		this.clock.clearTimeout(hold.timer);
+		this.holds.delete(context);
+	}
+
+	/** Writes a dial's document with a pasted copy kept apart from the
+	 * dial's own until the person chooses, so a restart never reads it as
+	 * the strip. Undefined when the dial is gone or has no document. */
+	private setApart(context: string, settings: unknown, quarantine: NonNullable<StripChange["quarantine"]>): StripChange | undefined {
+		const handle = this.handles.get(context);
+		if (handle === undefined || typeof settings !== "object" || settings === null || Array.isArray(settings)) return undefined;
+		const doc: Record<string, unknown> = { ...(settings as SettingsDoc), [STRIP_PASTED_FIELD]: quarantine.pasted };
+		if (quarantine.stripGroup === undefined) delete doc.stripGroup;
+		else doc.stripGroup = quarantine.stripGroup;
+		this.host.stored(context, doc);
+		this.sendSettings(handle, doc);
+		return this.registry.noteWritten(context, doc);
 	}
 
 	/** willDisappear. A disappear for an earlier placement of a context that
@@ -303,23 +378,15 @@ export class StripController implements StripPiPort {
 		const change = this.registry.settingsChanged(context, settings);
 		const changes: StripChange[] = [change];
 		const handle = this.handles.get(context);
-		if (handle !== undefined && typeof settings === "object" && settings !== null && !Array.isArray(settings)) {
-			let doc: Record<string, unknown> | undefined;
-			if (change.restamp !== undefined) {
-				doc = withStripGroup(settings as SettingsDoc, change.restamp.copy);
-				if (change.restamp.pasted !== undefined) doc[STRIP_PASTED_FIELD] = change.restamp.pasted;
-			} else if (change.quarantine !== undefined) {
-				// A pasted copy is kept apart from the dial's own until the
-				// person chooses, so a restart never reads it as the strip.
-				doc = { ...(settings as SettingsDoc), [STRIP_PASTED_FIELD]: change.quarantine.pasted };
-				if (change.quarantine.stripGroup === undefined) delete doc.stripGroup;
-				else doc.stripGroup = change.quarantine.stripGroup;
-			}
-			if (doc !== undefined) {
-				this.host.stored(context, doc);
-				this.sendSettings(handle, doc);
-				changes.push(this.registry.noteWritten(context, doc));
-			}
+		if (change.restamp !== undefined && handle !== undefined && typeof settings === "object" && settings !== null && !Array.isArray(settings)) {
+			const doc = withStripGroup(settings as SettingsDoc, change.restamp.copy);
+			if (change.restamp.pasted !== undefined) doc[STRIP_PASTED_FIELD] = change.restamp.pasted;
+			this.host.stored(context, doc);
+			this.sendSettings(handle, doc);
+			changes.push(this.registry.noteWritten(context, doc));
+		} else if (change.quarantine !== undefined) {
+			const written = this.setApart(context, settings, change.quarantine);
+			if (written !== undefined) changes.push(written);
 		}
 		this.apply(changes, "config");
 		return change.settings ?? "unrelated";
@@ -996,6 +1063,7 @@ export class StripController implements StripPiPort {
 	// ---- membership bookkeeping ---------------------------------------------------
 
 	private forgetContext(context: string): void {
+		this.dropHold(context);
 		this.handles.delete(context);
 		this.gestures.delete(context);
 		this.triggers.delete(context);
@@ -1563,6 +1631,12 @@ export class StripController implements StripPiPort {
 
 	/** A panel request (sendToPlugin) from the Sensor Dial panel of `context`. */
 	handlePi(context: string, payload: unknown): void {
+		// A request that may write settles the copies still waiting first, so
+		// no plan reads a held copy as its dial's own.
+		if (this.holds.size > 0 && typeof payload === "object" && payload !== null && !Array.isArray(payload)) {
+			const event = (payload as Record<string, unknown>).event;
+			if (event !== "stripGet" && event !== "stripShowScreen") for (const hold of [...this.holds.values()]) hold.settle();
+		}
 		handleStripRequest(this, context, payload);
 	}
 
@@ -1792,6 +1866,7 @@ export class StripController implements StripPiPort {
 	/** Stops every timer (tests). */
 	dispose(): void {
 		for (const group of [...this.groups.values()]) this.disposeGroup(group);
+		for (const context of [...this.holds.keys()]) this.dropHold(context);
 		if (this.panelTimer !== null) this.clock.clearTimeout(this.panelTimer);
 		this.panelTimer = null;
 	}

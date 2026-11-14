@@ -27,7 +27,8 @@
 // pasted copy is kept apart in one write, and both answers work; with the
 // counterexamples that must stay as they were (a page's dials at different
 // revisions settle on the newest; a page that arrives before the old one
-// left is not a paste). Run with `npm run e2e:strip` (after
+// left is not a paste, whether its dials hold one revision or several,
+// one of them the setup on screen). Run with `npm run e2e:strip` (after
 // `npm run build`). HWINFO_E2E_PLUGIN_DIR points the run at another
 // build's .sdPlugin (an extracted release pack), E2E_STRIP_ONLY=paste runs
 // only the pasted-copy legs, and E2E_STRIP_RESTART_DIR runs the plugin
@@ -1123,6 +1124,25 @@ async function pasteRestartLegs(send) {
 	await sleep(2600);
 	const formed = await ask(send, "ps0", { event: "stripGet", requestId: "ps-formed" });
 	check("a page that arrives before the old page left: its strip forms (revision 5, 1 min), nothing is written and its documents are untouched", same(stripSays(formed), [5, "1m", "trend", null, null]) && same((formed?.slots ?? []).map((x) => x.state), ["joined", "joined", "joined", "joined"]) && writes.length === coldFrom && s.every((ctx, n) => same(stored.get(ctx), other[n])), JSON.stringify([stripSays(formed), (formed?.slots ?? []).map((x) => x.state), writes.length - coldFrom]));
+	// The same order of events, onto a page whose dials hold different
+	// revisions: dial 2 still holds the setup on screen (revision 5, 1 min:
+	// its dial stack was hidden through an edit) and joins the strip as it
+	// stands, dials 1, 3 and 4 hold revision 7 (15 min). The page settles on
+	// the newest, as it does when the old page's dials leave first: none of
+	// its dials is taken for a paste, nothing is written, nothing asks.
+	const m = [0, 1, 2, 3].map((n) => `pm${n}`);
+	const newest = other.map((doc, n) => (n === 1 ? structuredClone(doc) : { ...structuredClone(doc), stripGroup: { ...structuredClone(doc.stripGroup), rev: 7, config: { ...structuredClone(doc.stripGroup.config), window: "15m" } } }));
+	m.forEach((ctx, n) => appearOn(send, DIAL, ctx, PASTE3, { column: n, row: 0 }, structuredClone(newest[n])));
+	for (const ctx of s) disappearOn(send, ctx);
+	await sleep(2600);
+	const settled = await ask(send, "pm1", { event: "stripGet", requestId: "pm-settled" });
+	const asking = [];
+	for (const ctx of m) asking.push((await ask(send, ctx, { event: "stripGet", requestId: `${ctx}-asks` }))?.self?.foreign ?? null);
+	trace("writes of the page with different revisions that arrived before the old page left", coldFrom);
+	check("a page with different revisions that arrives before the old page left: it settles on its newest (revision 7, 15 min) with every dial in the strip", same(stripSays(settled), [7, "15m", "trend", null, null]) && same((settled?.slots ?? []).map((x) => x.state), ["joined", "joined", "joined", "joined"]), JSON.stringify([stripSays(settled), (settled?.slots ?? []).map((x) => x.state)]));
+	check("a page with different revisions that arrives before the old page left: nothing is written, its documents are untouched and no dial's panel asks", writes.length === coldFrom && m.every((ctx, n) => same(stored.get(ctx), newest[n])) && asking.every((f) => f === null), JSON.stringify([writes.length - coldFrom, m.map((ctx) => "stripGroupPasted" in (stored.get(ctx) ?? {})), asking]));
+	await waitUntil(() => /15 min/.test(frameText(m)), 2500);
+	check("a page with different revisions that arrives before the old page left: the strip draws the newest setup across all four dials, with no line about a pasted setup and no gap", /15 min/.test(frameText(m)) && !/Pasted strip setup differs|missing/.test(frameText(m)), frameText(m).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").slice(0, 200));
 }
 
 /** One plugin process from start to exit: runs `leg` once it registers,

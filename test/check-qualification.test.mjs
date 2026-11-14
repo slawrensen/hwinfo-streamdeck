@@ -258,6 +258,13 @@ describe("the record", () => {
 		rejects(failed, "stage-not-pass", /stage recovery is FAIL/);
 	});
 
+	it("rejects a record without the archive's members once, and one that lacks a member", (t) => {
+		const none = fixture(t, { record: (r) => { r.members = []; } }).check();
+		rejects(none, "record-members", /lists no archive members: its archive stage did not run or did not pass/);
+		assert.equal(none.reasons.filter((reason) => reason.startsWith("[record-members]")).length, 1);
+		rejects(fixture(t, { record: (r) => { r.members = r.members.filter((m) => m.name !== member("themes.json")); } }).check(), "record-members", /has no member com\.lawrensen\.hwinfo\.sdPlugin\/themes\.json/);
+	});
+
 	it("rejects a record of another version than the candidate's manifest", (t) => {
 		rejects(fixture(t, { record: (r) => { r.version = "9.9.8"; } }).check(), "version", /manifest says 9\.9\.9\.0, the record qualified 9\.9\.8/);
 	});

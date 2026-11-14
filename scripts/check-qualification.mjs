@@ -224,8 +224,11 @@ export function checkQualification({ recordDir, candidate, sha, approvals = null
 		if (recordMembers.has(member.name)) reject("record-members", `the record lists ${member.name} twice`);
 		recordMembers.set(member.name, member);
 	}
-	for (const name of expectedNames) if (!recordMembers.has(name)) reject("record-members", `the record has no member ${name}`);
-	for (const name of recordMembers.keys()) if (!expectedNames.includes(name)) reject("record-members", `the record lists ${name}, which the shipping contract does not`);
+	if (recordMembers.size === 0) reject("record-members", "the record lists no archive members: its archive stage did not run or did not pass");
+	else {
+		for (const name of expectedNames) if (!recordMembers.has(name)) reject("record-members", `the record has no member ${name}`);
+		for (const name of recordMembers.keys()) if (!expectedNames.includes(name)) reject("record-members", `the record lists ${name}, which the shipping contract does not`);
+	}
 	if (recordMembers.has(manifestName) && !HEX64.test(String(recordMembers.get(manifestName).canonicalSha256))) reject("record-members", "the record has no canonical sha256 for manifest.json");
 	if (!HEX64.test(String(record.artifact?.sha256))) reject("record", "the record names no archive sha256");
 	const qualifiedSha256Of = (rel) => recordMembers.get(`${PLUGIN_ROOT}/${rel}`)?.sha256 ?? null;

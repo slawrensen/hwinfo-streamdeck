@@ -1138,6 +1138,144 @@ describe("strip runtime: a dial that appears with another copy of a strip alread
 		assert.match(frameOf(b), />15 min</);
 	});
 
+	/**
+	 * A page switch onto a second page that shows the same strip id. The
+	 * page on screen runs revision 1 (5 min) and has stood a minute. On the
+	 * page that comes, the dials in `same` still hold that setup (a dial
+	 * stack that was hidden through the edit) and the others hold revision
+	 * 2 (15 min). `order` is how the app sends the two pages' events: the
+	 * old page's disappears first, last, or after the new page's first two
+	 * appears. The new page's dials arrive in `arrive` order, `gapMs` apart.
+	 */
+	function mixedPageSwitch(order: "the old page leaves first" | "the new page arrives first" | "the old page leaves between", same: readonly number[], arrive: readonly number[], gapMs: number): { t: Rig; b: FakeDial[]; docs: Record<string, unknown>[]; wrote: number } {
+		const t = rig();
+		const a = plusRow(t);
+		created(t, a[0] as FakeDial, "whole");
+		t.tick(51, 41);
+		t.flush();
+		const docs = [0, 1, 2, 3].map((c) => {
+			const doc = structuredClone(t.settings.get(`a${c}`) as Record<string, unknown>);
+			if (same.includes(c)) return doc;
+			const group = doc.stripGroup as Record<string, unknown>;
+			return { ...doc, stripGroup: { ...group, rev: 2, config: { ...(group.config as Record<string, unknown>), window: "15m" } } };
+		});
+		t.clock.advance(60_000);
+		const before = t.allWrites();
+		const b = [0, 1, 2, 3].map((c) => new FakeDial(`b${c}`, "devA", c));
+		const leave = (): void => {
+			for (const d of a) t.ctl.disappear(d.id, d.coordinates.column);
+		};
+		if (order === "the old page leaves first") leave();
+		for (const [n, c] of arrive.entries()) {
+			if (n > 0) t.clock.advance(gapMs);
+			if (order === "the old page leaves between" && n === 2) leave();
+			t.appear(b[c] as FakeDial, structuredClone(docs[c] as Record<string, unknown>));
+		}
+		if (order === "the new page arrives first") leave();
+		// Every order ends at the same moment: the last dial, then six seconds
+		// and one new reading.
+		t.flush();
+		t.clock.advance(6000 - MIN_FRAME_MS * 3);
+		t.tick(52, 42);
+		t.flush();
+		return { t, b, docs, wrote: t.allWrites() - before };
+	}
+
+	const ORDERS = ["the old page leaves first", "the new page arrives first", "the old page leaves between"] as const;
+
+	for (const [name, same, arrive, gapMs] of [
+		["the dial that still holds the setup on screen arrives first", [0], [0, 1, 2, 3], 0],
+		["the dial that still holds the setup on screen arrives last", [0], [1, 2, 3, 0], 0],
+		["the dial that still holds the setup on screen arrives between the others", [2], [0, 1, 2, 3], 0],
+		["the dials arrive 300 ms apart", [0], [0, 1, 2, 3], 300],
+		["three dials still hold the setup on screen and the newer one arrives last, 400 ms apart", [0, 1, 2], [0, 1, 2, 3], 400]
+	] as const) {
+		it(`a page switch onto a page whose dials hold different revisions, one of them the setup on screen, settles on the newest with no write and no question, whichever page's events come first: ${name}`, () => {
+			const runs = ORDERS.map((order) => ({ order, ...mixedPageSwitch(order, same, arrive, gapMs) }));
+			for (const { order, t, b, docs, wrote } of runs) {
+				assert.deepEqual(stripOf(t, "b0"), [2, "15m", "trend", null], `${order}: the strip runs the newest setup its page holds, and no dial holds another`);
+				assert.deepEqual(b.map((d) => t.ctl.claims(d.id)), [true, true, true, true], `${order}: every dial of the page is in its strip`);
+				assert.equal(wrote, 0, `${order}: nothing is written`);
+				assert.deepEqual(b.map((d) => t.settings.get(d.id)), docs, `${order}: the page's documents are as the app showed them`);
+				assert.deepEqual(b.map((d) => (t.request(d.id, { event: "stripGet" }).self as JsonObject).foreign ?? null), [null, null, null, null], `${order}: no dial's panel asks`);
+				assert.match(frameOf(b), />15 min</, `${order}: the strip draws the newest setup`);
+				assert.doesNotMatch(frameOf(b), /Pasted strip setup differs|missing/, `${order}: no line about a pasted setup, no gap`);
+			}
+			// The same frames on every dial, whichever way the events came.
+			const first = runs[0] as (typeof runs)[number];
+			for (const run of runs.slice(1)) assert.deepEqual(run.b.map((d) => d.last), first.b.map((d) => d.last), `${run.order}: the dials draw what they draw when the old page leaves first`);
+		});
+	}
+
+	it("a dial pasted the moment a strip is made is still kept apart: the dials the plugin's own write put in the strip say it stood", () => {
+		const t = rig();
+		plusRow(t);
+		const made = t.request("a0", { event: "stripCreate", opId: "c1", layout: "whole" });
+		assert.equal(made.ok, true, JSON.stringify(made));
+		const pasted = fromSecondCopy(t, "a2", 3);
+		const stripDocs = ["a0", "a1", "a3"].map((c) => structuredClone(t.settings.get(c)));
+		// No time has passed since the strip's own writes.
+		t.ctl.disappear("a2", 2);
+		const z = new FakeDial("z2", "devA", 2);
+		t.appear(z, structuredClone(pasted));
+		t.flush();
+		assert.deepEqual(stripOf(t, "a0"), [1, "5m", "trend", { kind: "foreign", columns: [2] }]);
+		t.clock.advance(1000);
+		assert.equal(z.writes.length, 1, "one write, to the pasted dial, a second after it appeared");
+		assert.deepEqual((z.writes[0] as JsonObject).stripGroupPasted, pasted.stripGroup);
+		assert.equal("stripGroup" in (z.writes[0] as JsonObject), false);
+		t.clock.advance(5000);
+		assert.deepEqual(stripOf(t, "a0"), [1, "5m", "trend", { kind: "foreign", columns: [2] }], "the strip keeps the setup it was made with");
+		assert.equal(t.ctl.claims("z2"), false);
+		assert.deepEqual(["a0", "a1", "a3"].map((c) => t.settings.get(c)), stripDocs, "the strip's dials are not written");
+		assert.equal(t.allWrites(), 5, "the four writes that made the strip, and that one");
+	});
+
+	it("a dial that came back to a strip a moment before a paste does not say the strip stood, and the dials that stayed do", () => {
+		/** A strip that has stood a minute, its dial 2 hidden for five
+		 * seconds (its dial stack turned) and its dial 3 gone; then, in one
+		 * moment, dial 2 back with the document it left with and a dial from
+		 * a second copy of the profile (revision 3) pasted at 3. */
+		const scene = (): { t: Rig; z: FakeDial; writes: number } => {
+			const t = rig();
+			const a = plusRow(t);
+			created(t, a[0] as FakeDial, "whole");
+			t.tick(51, 41);
+			t.flush();
+			const pasted = fromSecondCopy(t, "a2", 3);
+			t.clock.advance(60_000);
+			t.ctl.disappear("a1", 1);
+			t.clock.advance(5000);
+			t.ctl.disappear("a2", 2);
+			const writes = t.allWrites();
+			t.appear(a[1] as FakeDial, t.settings.get("a1") as Record<string, unknown>);
+			const z = new FakeDial("z2", "devA", 2);
+			t.appear(z, structuredClone(pasted));
+			return { t, z, writes };
+		};
+		// Dials 1 and 4 stood and stay: the copy is kept apart.
+		const stays = scene();
+		stays.t.flush();
+		stays.t.clock.advance(1000);
+		assert.equal(stays.z.writes.length, 1, "dials 1 and 4 stood beside it: one write, to the pasted dial");
+		assert.equal(stays.t.allWrites(), stays.writes + 1);
+		assert.deepEqual(stripOf(stays.t, "a0"), [1, "5m", "trend", { kind: "foreign", columns: [2] }]);
+		assert.equal(stays.t.ctl.claims("z2"), false);
+		// Dials 1 and 4 leave within the second: the dial that came back a
+		// moment before the copy is all that is left of the strip, and it was
+		// not there to see it stand. That is a page that changed, in the
+		// order appears first: nothing is written, and its dials settle by
+		// revision as they do when the old page's dials leave first.
+		const goes = scene();
+		goes.t.ctl.disappear("a0", 0);
+		goes.t.ctl.disappear("a3", 3);
+		goes.t.flush();
+		goes.t.clock.advance(5000);
+		assert.equal(goes.t.allWrites(), goes.writes, "nothing is written");
+		assert.equal(goes.t.ctl.claims("z2"), true, "its copy is its own");
+		assert.deepEqual(stripOf(goes.t, "a1"), [3, "15m", "area", null]);
+	});
+
 	it("a page that left while its dials were still held apart is its own strip at once when it comes back", () => {
 		const t = rig();
 		const a = plusRow(t);

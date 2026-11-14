@@ -367,8 +367,63 @@ describe("a copy that appears on a strip already on screen", () => {
 		r.appear({ context: "b", deviceId: "xl", column: 1, settings: doc(undefined) });
 		r.noteWritten("a", doc(copy(1)));
 		r.noteWritten("b", doc(copy(1)));
-		r.appear({ context: "z", deviceId: "xl", column: 2, settings: doc(copy(9, { window: "15m" })) });
+		const held = r.appear({ context: "z", deviceId: "xl", column: 2, settings: doc(copy(9, { window: "15m" })) }).change.held;
 		assert.deepEqual(strip(r), [1, "5m", { kind: "foreign", contexts: ["z"] }]);
+		assert.deepEqual(held?.beside, ["a", "b"], "the dials its own write put in the strip say it stood, with no wait");
+	});
+
+	it("a copy is held beside the dials that were in the strip before its page began to arrive, never beside one that came with it", () => {
+		const { r, at } = standing();
+		// A dial of the arriving page that holds the setup on screen joins.
+		r.appear({ context: "c", deviceId: "xl", column: 2, settings: doc(copy(2)) });
+		assert.equal(r.claims("c"), true);
+		const newer = doc(copy(9, { window: "15m" }));
+		const first = r.appear({ context: "z", deviceId: "xl", column: 3, settings: newer }).change.held;
+		assert.deepEqual(first?.beside, ["a", "b"], "the dial that came a moment before it was not there to see the strip stand");
+		// Dials less than a second apart are still one page arriving.
+		at(60_600);
+		r.appear({ context: "d", deviceId: "xl", column: 4, settings: doc(copy(2)) });
+		at(61_200);
+		const besideOf = (): string[] => [...(r.appear({ context: "y", deviceId: "xl", column: 5, settings: newer }).change.held?.beside ?? ["not held"])].sort();
+		assert.deepEqual(besideOf(), ["a", "b"], "1200 ms after the first dial of the page, 600 ms after the one before: the same page still");
+		// A dial of the strip shown again keeps the time it has been in it.
+		r.appear({ context: "a", deviceId: "xl", column: 0, settings: doc(copy(2)) });
+		at(61_300);
+		assert.deepEqual(besideOf(), ["a", "b"], "a replayed appear does not make a dial new to its strip");
+		// One second with no dial arriving: the dials that came are the
+		// strip's own now.
+		at(62_300);
+		assert.deepEqual(besideOf(), ["a", "b", "c", "d"]);
+		assert.deepEqual(strip(r), [2, "5m", { kind: "foreign", contexts: ["z", "y"] }], "and all along the strip kept its setup");
+	});
+
+	it("a held copy let go means the page changed: the strip takes its page's dials by revision again, and stands a second after the last", () => {
+		const { r, at } = standing();
+		const newer = doc(copy(5, { window: "15m" }));
+		r.appear({ context: "c", deviceId: "xl", column: 2, settings: doc(copy(2)) });
+		assert.deepEqual(r.appear({ context: "z", deviceId: "xl", column: 3, settings: newer }).change.held?.beside, ["a", "b"]);
+		// The page that showed the strip leaves; the dial that came with the
+		// held one stays, in the strip.
+		r.disappear("a", 0);
+		r.disappear("b", 1);
+		at(61_000);
+		assert.deepEqual(strip(r), [2, "5m", { kind: "foreign", contexts: ["z"] }]);
+		assert.equal(r.releaseHeld("z", newer), true);
+		// The dial appears again with its document (the controller's step).
+		const again = r.appear({ context: "z", deviceId: "xl", column: 3, settings: newer }).change;
+		assert.equal(again.held, undefined, "not held again beside the dial that came with it");
+		assert.deepEqual(strip(r), [5, "15m", null], "the newest copy among the page's dials");
+		assert.equal(r.claims("z"), true);
+		// Another dial of that page inside the second is taken the same way.
+		at(61_900);
+		assert.equal(r.appear({ context: "y", deviceId: "xl", column: 4, settings: doc(copy(7, { window: "1m" })) }).change.held, undefined);
+		assert.deepEqual(strip(r), [7, "1m", null]);
+		// A second after the last dial it took, the strip stands, and its
+		// dials say so.
+		at(62_900);
+		const late = r.appear({ context: "x", deviceId: "xl", column: 5, settings: doc(copy(9)) }).change.held;
+		assert.deepEqual(strip(r), [7, "1m", { kind: "foreign", contexts: ["x"] }]);
+		assert.deepEqual([...(late?.beside ?? [])].sort(), ["c", "y", "z"]);
 	});
 
 	it("a dial that comes back with the document it left with is taken as before, even above the copy left on screen", () => {

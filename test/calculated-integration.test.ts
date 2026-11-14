@@ -6,12 +6,15 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { resolveDetailGroup } from "../src/detail/detail-group";
+import { readingRow } from "../src/detail/detail-faces";
+import { pageOf, resolveDetailGroup } from "../src/detail/detail-group";
 import { CALCULATED_SOURCE_NAME, NO_CALCULATED_READINGS, parseCalculatedReadings, withCalculatedReadings } from "../src/hwinfo/calculated";
 import { applyReadingLinks } from "../src/hwinfo/reading-links";
 import { SensorType, type Reading, type SensorSnapshot } from "../src/hwinfo/types";
 import { buildSensorTree } from "../src/pi-protocol";
 import type { PollerStatus } from "../src/poller";
+import type { MeasureOptions } from "../src/ui/measure";
+import { missingRowLabel } from "../src/ui/state-screens";
 
 const CPU = "f0001234:0:5000001";
 const GPU = "f0001234:0:5000002";
@@ -85,9 +88,50 @@ describe("calculated readings in detail lists", () => {
 		assert.deepEqual(group?.keys, [MAX]);
 	});
 
+	// A calculated reading the list names but no definition publishes (it was
+	// deleted, or not yet saved): the custom list keeps its cell in place and
+	// the tile draws it as Sensor missing, while the readings around it keep
+	// their own values. Expected values are worked by hand from the fixture:
+	// 65 W + 180 W = 245 W, the larger of the two is 180 W.
+	const GONE = "calc:ZZZZZZZZZZZZZZZZZZZZZZ";
+	const MEASURE: MeasureOptions = { decimals: "0", fahrenheit: false, dataUnits: "decimal" };
+	/** The rows one three-reading tile shows for the first page of a group. */
+	const firstTileRows = (snapshot: SensorSnapshot, keys: readonly string[]): [string, string, string][] =>
+		(pageOf(keys, 0, 6, undefined, 3).chunks[0] ?? []).map((key) => {
+			const row = readingRow(snapshot.byKey.get(key), "current", MEASURE, undefined, "", missingRowLabel());
+			return [row.label, row.valueText, row.unitText];
+		});
+
 	it("a custom list holds calculated keys like any other, and a missing one stays a missing cell", () => {
-		const group = resolveDetailGroup(decorated(), { readingKey: TEMP, detailMode: "custom", detailKeys: [SUM, "calc:ZZZZZZZZZZZZZZZZZZZZZZ", MAX] });
-		assert.ok(group !== null);
-		assert.ok(JSON.stringify(group).includes(SUM) && JSON.stringify(group).includes(MAX));
+		const snapshot = decorated();
+		const settings = { readingKey: TEMP, detailMode: "custom", detailKeys: [SUM, GONE, MAX] };
+		const saved = JSON.stringify(settings);
+		const group = resolveDetailGroup(snapshot, settings);
+		// The whole group, so a dropped or moved cell, or extra key metadata
+		// (a sourceKeys list the tile plan would walk instead), fails here.
+		assert.deepEqual(group, { mode: "custom", primaryKey: TEMP, title: "Custom set", keys: [SUM, GONE, MAX] });
+		assert.equal(JSON.stringify(settings), saved, "resolving never rewrites the saved list");
+		// The missing state is the snapshot's: nothing publishes GONE, and the
+		// two defined readings and the provider's own keep their values.
+		assert.equal(snapshot.byKey.has(GONE), false);
+		assert.deepEqual(snapshot.readings.map((r) => [r.key, r.value]), [[CPU, 65], [GPU, 180], [TEMP, 61], [SUM, 245], [MAX, 180]]);
+		// What the tile shows, in list order.
+		assert.deepEqual(firstTileRows(snapshot, group.keys), [
+			["CPU Package Power + GPU Power", "245", "W"],
+			["Sensor missing", "—", ""],
+			["Hungrier chip", "180", "W"]
+		]);
+	});
+
+	it("the missing cell fills in place once its definition exists, and the others stay put", () => {
+		const defs = [...DEFS, { id: GONE, op: "min", inputs: [CPU, GPU], unit: "W", sensorType: SensorType.Power, label: "Lighter chip" }];
+		const snapshot = withCalculatedReadings(applyReadingLinks(provider(), [], 0), parseCalculatedReadings(defs));
+		const group = resolveDetailGroup(snapshot, { readingKey: TEMP, detailMode: "custom", detailKeys: [SUM, GONE, MAX] });
+		assert.deepEqual(group, { mode: "custom", primaryKey: TEMP, title: "Custom set", keys: [SUM, GONE, MAX] });
+		assert.deepEqual(firstTileRows(snapshot, group.keys), [
+			["CPU Package Power + GPU Power", "245", "W"],
+			["Lighter chip", "65", "W"],
+			["Hungrier chip", "180", "W"]
+		]);
 	});
 });

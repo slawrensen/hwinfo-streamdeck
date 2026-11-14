@@ -16,7 +16,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { checkQualification } from "../scripts/check-qualification.mjs";
+import { checkQualification, renderReport } from "../scripts/check-qualification.mjs";
 import { PLUGIN_ROOT } from "../scripts/lib/pack-contract.mjs";
 import { archiveEntries, FIXTURE_VERSION, makeStaging } from "../scripts/lib/pack-fixture.mjs";
 import { buildPe } from "../scripts/lib/pe-fixture.mjs";
@@ -28,9 +28,13 @@ const SCRIPT = path.join(ROOT, "scripts", "check-qualification.mjs");
 const STAGES = ["prerequisites", "lint", "typecheck", "build:native", "toolchain", "build", "native-identity", "bundle", "unit", "native", "pack", "archive", "abi", "recovery", "native-gate", "cli-validate", "copy", "tree"];
 const SHA = "0123456789abcdef0123456789abcdef01234567";
 const OTHER_SHA = "fedcba9876543210fedcba9876543210fedcba98";
-const FINISHED = "2026-11-14T00:10:00.000Z";
-const AFTER = "2026-11-15T09:00:00Z";
-const BEFORE = "2026-11-13T09:00:00Z";
+// Every date lies in the past of any real clock this test runs under, so
+// the command line (which checks against the real time) accepts AFTER; the
+// function is handed NOW, the moment of the check.
+const FINISHED = "2026-01-10T00:10:00.000Z";
+const AFTER = "2026-01-11T09:00:00Z";
+const BEFORE = "2026-01-09T09:00:00Z";
+const NOW = "2026-01-12T00:00:00.000Z";
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const member = (rel) => `${PLUGIN_ROOT}/${rel}`;
 /** Sorted-key JSON, written out here as the oracle for the canonical hash. */
@@ -100,14 +104,19 @@ function fixture(t, edits = {}) {
 	edits.record?.(record, recordDir);
 	fs.writeFileSync(path.join(recordDir, "record.json"), `${JSON.stringify(record, null, "\t")}\n`);
 	const candidateEntries = edits.candidate ? edits.candidate(qualified.map((entry) => ({ ...entry }))) : qualified;
-	const candidateBytes = edits.candidate ? writeZip(candidateEntries) : qualifiedArchive;
+	const packed = edits.candidate ? writeZip(candidateEntries) : qualifiedArchive;
+	// `bytes(buffer)` damages the container itself, after packing.
+	const candidateBytes = edits.bytes ? edits.bytes(Buffer.from(packed)) : packed;
 	const candidate = path.join(root, "candidate.streamDeckPlugin");
 	fs.writeFileSync(candidate, candidateBytes);
 	const candidateSha = sha256(candidateBytes);
-	const candidateHwsm = candidateEntries.find((entry) => entry.name === member("bin/hwsm.node"));
+	const candidateMemberSha = (rel) => {
+		const found = candidateEntries.find((entry) => entry.name === member(rel));
+		return found ? sha256(found.data) : null;
+	};
 	const approval = (id, extra = {}) => ({ id, sha256: candidateSha, status: "completed", identifier: `${id}-synthetic-1`, reviewer: "synthetic reviewer", disposition: id === "owner-validation" ? "approved" : "clean", completedAt: AFTER, ...extra });
-	const approvals = [approval("owner-validation"), approval("virustotal-package"), approval("virustotal-member", { member: "bin/hwsm.node", memberSha256: candidateHwsm ? sha256(candidateHwsm.data) : null })];
-	edits.approvals?.(approvals, { approval, candidateSha });
+	const approvals = [approval("owner-validation"), approval("virustotal-package"), approval("virustotal-member", { member: "bin/hwsm.node", memberSha256: candidateMemberSha("bin/hwsm.node") })];
+	edits.approvals?.(approvals, { approval, candidateSha, memberSha: candidateMemberSha });
 	const approvalsPath = path.join(root, "approvals.json");
 	fs.writeFileSync(approvalsPath, JSON.stringify({ schema: 1, approvals }, null, "\t"));
 	edits.files?.(recordDir);
@@ -118,7 +127,7 @@ function fixture(t, edits = {}) {
 		candidateSha,
 		approvalsPath,
 		qualifiedSha: sha256(qualifiedArchive),
-		check: (options = {}) => checkQualification({ recordDir, candidate, sha: SHA, approvals: approvalsPath, ...options })
+		check: (options = {}) => checkQualification({ recordDir, candidate, sha: SHA, approvals: approvalsPath, now: Date.parse(NOW), ...options })
 	};
 }
 
@@ -268,6 +277,40 @@ describe("the record", () => {
 	it("rejects a record of another version than the candidate's manifest", (t) => {
 		rejects(fixture(t, { record: (r) => { r.version = "9.9.8"; } }).check(), "version", /manifest says 9\.9\.9\.0, the record qualified 9\.9\.8/);
 	});
+
+	it("R9: recovery evidence must name the qualified members, and stand in its log", (t) => {
+		// The record line and the log line both name other bytes for
+		// bin/plugin.js (the log rehashed), so only the byte rule can refuse it.
+		const otherBytes = fixture(t, { record: (r, dir) => {
+			const swap = (line) => (line.includes("\"member\":\"bin/plugin.js\"") ? line.replace(/"sha256":"[0-9a-f]{64}"/, `"sha256":"${"a".repeat(64)}"`) : line);
+			r.recovery = r.recovery.map(swap);
+			const file = path.join(dir, logName("recovery"));
+			fs.writeFileSync(file, fs.readFileSync(file, "utf8").split("\n").map(swap).join("\n"));
+			r.stages.find((s) => s.id === "recovery").logSha256 = sha256(fs.readFileSync(file));
+		} }).check();
+		rejects(otherBytes, "evidence-recovery", /recovery drove bin\/plugin\.js aaaaaaaaaaaa, not the qualified [0-9a-f]{12}/);
+		const notInLog = fixture(t, { record: (r, dir) => {
+			const file = path.join(dir, logName("recovery"));
+			fs.writeFileSync(file, fs.readFileSync(file, "utf8").split("\n").filter((line) => !line.includes("\"member\":\"bin/hwsm.node\"")).join("\n"));
+			r.stages.find((s) => s.id === "recovery").logSha256 = sha256(fs.readFileSync(file));
+		} }).check();
+		rejects(notInLog, "evidence-recovery", /the PLUGIN BYTES line for bin\/hwsm\.node is not in the recovery stage's log/);
+	});
+
+	it("rejects a record whose own inventory is wrong: a member outside the contract, one listed twice, no canonical manifest hash", (t) => {
+		rejects(fixture(t, { record: (r) => { r.members.push({ name: member("bin/hwsm.pdb"), bytes: 3, sha256: "e".repeat(64) }); } }).check(), "record-members", /lists com\.lawrensen\.hwinfo\.sdPlugin\/bin\/hwsm\.pdb, which the shipping contract does not/);
+		rejects(fixture(t, { record: (r) => { r.members.push({ ...r.members.find((m) => m.name === member("en.json")) }); } }).check(), "record-members", /lists com\.lawrensen\.hwinfo\.sdPlugin\/en\.json twice/);
+		rejects(fixture(t, { record: (r) => { delete r.members.find((m) => m.name === member("manifest.json")).canonicalSha256; } }).check(), "record-members", /no canonical sha256 for manifest\.json/);
+	});
+
+	it("rejects a record that does not say which native bytes it qualified, or whose archive member is not its native identity", (t) => {
+		rejects(fixture(t, { record: (r) => { r.native.source = "unknown"; } }).check(), "native", /does not say which native bytes it qualified/);
+		rejects(fixture(t, { record: (r) => { r.native.binaries["hwsm.node"].sha256 = "f".repeat(64); } }).check(), "native", /the record's archive member bin\/hwsm\.node \([0-9a-f]{12}\) is not its native identity \(ffffffffffff\)/);
+	});
+
+	it("rejects a record without a finish time, since no approval can be dated after it", (t) => {
+		rejects(fixture(t, { record: (r) => { delete r.finishedAt; } }).check(), "record", /no finishedAt time/);
+	});
 });
 
 describe("the candidate's members", () => {
@@ -305,6 +348,18 @@ describe("the candidate's members", () => {
 		rejects(fixture(t, { files: (dir) => fs.appendFileSync(path.join(dir, "release-native-manifest.json"), " ") }).check(), "native-manifest", /release-native-manifest\.json is [0-9a-f]{12}, the record says/);
 		const other = Buffer.from(JSON.stringify({ manifestVersion: 2, binaries: [{ file: "hwsm.node", sha256: "a".repeat(64) }] }));
 		rejects(fixture(t, { record: (r, dir) => { fs.writeFileSync(path.join(dir, "release-native-manifest.json"), other); r.native.manifestSha256 = sha256(other); } }).check(), "native-manifest", /release-native-manifest\.json records aaaaaaaaaaaa/);
+	});
+
+	it("R6: refuses a container that is not one this project ships: trailing bytes, ZIP64, more than one disk", (t) => {
+		const eocdAt = (bytes) => bytes.length - 22;
+		rejects(fixture(t, { bytes: (bytes) => Buffer.concat([bytes, Buffer.alloc(16, 0x41)]) }).check(), "candidate", /bytes follow the end-of-central-directory record/);
+		rejects(fixture(t, { bytes: (bytes) => { bytes.writeUInt16LE(1, eocdAt(bytes) + 4); return bytes; } }).check(), "candidate", /multi-disk archives are not accepted/);
+		rejects(fixture(t, { bytes: (bytes) => {
+			// A ZIP64 end-of-central-directory locator right before the end record.
+			const locator = Buffer.alloc(20);
+			locator.writeUInt32LE(0x07064b50, 0);
+			return Buffer.concat([bytes.subarray(0, eocdAt(bytes)), locator, bytes.subarray(eocdAt(bytes))]);
+		} }).check(), "candidate", /ZIP64 archives are not accepted/);
 	});
 
 	it("R12: when the record says signed, the signer must be the one --signer names", (t) => {
@@ -353,6 +408,79 @@ describe("approvals bind to this exact file", () => {
 		assert.deepEqual(onlyExtra.missing, ["owner-validation: no entry", "virustotal-package: no entry", "virustotal-member bin/hwsm.node: no entry"]);
 	});
 
+	it("a package entry that carries a member does not stand in for the package approval", (t) => {
+		const f = fixture(t, { approvals: (list, { memberSha }) => { Object.assign(list[1], { member: "bin/hwsm.node", memberSha256: memberSha("bin/hwsm.node") }); } });
+		blocks(f.check(), "virustotal-package", /no entry/);
+	});
+
+	it("B1: an entry for this file that does not approve blocks the release whatever its id, and the report names it", (t) => {
+		const rule = "B1: an entry naming this file that does not approve must block the release whatever its id";
+		const unrequired = fixture(t, { approvals: (list, { approval }) => { list.push(approval("defender-scan", { disposition: "detected" })); } });
+		const result = unrequired.check();
+		assert.equal(result.outcome, "SOFTWARE_QUALIFIED_RELEASE_BLOCKED", `${rule}\n${JSON.stringify(result, null, 1)}`);
+		blocks(result, "defender-scan", /entry 4 for this file has disposition "detected"/);
+		const plugin = fixture(t, { approvals: (list, { approval, memberSha }) => { list.push(approval("virustotal-member", { member: "bin/plugin.js", memberSha256: memberSha("bin/plugin.js"), disposition: "malicious" })); } }).check();
+		assert.equal(plugin.outcome, "SOFTWARE_QUALIFIED_RELEASE_BLOCKED", `${rule} (a member the defaults do not require)`);
+		blocks(plugin, "virustotal-member bin/plugin.js", /entry 4 for this file has disposition "malicious"/);
+		const typo = fixture(t, { approvals: (list, { approval }) => { list.push(approval("virustotal-pakage", { disposition: "malicious" })); } }).check();
+		assert.equal(typo.outcome, "SOFTWARE_QUALIFIED_RELEASE_BLOCKED", `${rule} (a mistyped id)`);
+		blocks(typo, "virustotal-pakage", /entry 4 for this file has disposition "malicious"/);
+		assert.match(renderReport(typo), /virustotal-pakage: entry 4 for this file has disposition "malicious"/);
+	});
+
+	it("B1: a negative scan of this candidate's member inside another package blocks too", (t) => {
+		const f = fixture(t, { approvals: (list, { approval, memberSha }) => { list.push(approval("virustotal-member", { sha256: "a".repeat(64), member: "bin/hwsm.node", memberSha256: memberSha("bin/hwsm.node"), disposition: "malicious" })); } });
+		const result = f.check();
+		assert.equal(result.outcome, "SOFTWARE_QUALIFIED_RELEASE_BLOCKED", "B1: an entry naming this candidate's member by memberSha256 that does not approve must block");
+		blocks(result, "virustotal-member bin/hwsm.node", /entry 4 names bin\/hwsm\.node [0-9a-f]{12}, a member of this file, with disposition "malicious"/);
+	});
+
+	it("B1: every entry the decision did not use is listed with its reason, and does not block when it is not about this file or approves it", (t) => {
+		const rule = "B1: an entry the decision did not use must be listed with the reason";
+		const f = fixture(t, { approvals: (list, { approval, memberSha }) => {
+			list.push(approval("defender-scan"));
+			list.push(approval("virustotal-package", { sha256: "b".repeat(64), disposition: "malicious" }));
+			list.push(approval("virustotal-member", { sha256: "c".repeat(64), member: "bin/hwsm.node", memberSha256: memberSha("bin/hwsm.node") }));
+			list.push(approval("virustotal-member", { member: "bin/plugin.js", memberSha256: memberSha("bin/plugin.js") }));
+			list.push("not an entry");
+		} });
+		const result = f.check();
+		assert.equal(result.outcome, "RELEASE_ELIGIBLE", JSON.stringify(result, null, 1));
+		assert.ok(Array.isArray(result.unused), rule);
+		const line = (n) => result.unused.find((text) => new RegExp(`^entry ${n}[ :]`).test(text)) ?? "";
+		assert.match(line(4), /^entry 4 \(defender-scan\): approves this file, and this check does not require defender-scan \(--require defender-scan adds it\)$/, rule);
+		assert.match(line(5), /^entry 5 \(virustotal-package\): names another file bbbbbbbbbbbb, not this candidate [0-9a-f]{12}$/, rule);
+		assert.match(line(6), /^entry 6 \(virustotal-member bin\/hwsm\.node\): names another file cccccccccccc, not this candidate [0-9a-f]{12}$/, rule);
+		assert.match(line(7), /^entry 7 \(virustotal-member bin\/plugin\.js\): approves this file, and this check does not require virustotal-member bin\/plugin\.js$/, rule);
+		assert.match(line(8), /^entry 8: not an approval entry \(an object\)$/, rule);
+		assert.equal(result.unused.length, 5, rule);
+		assert.match(renderReport(result), /approval entries this check did not use:\n {4}entry 4 \(defender-scan\)/);
+	});
+
+	it("B2: an entry for this file that is not a complete approval blocks beside an approving one, and is named", (t) => {
+		const rule = "B2: an entry for this file that is not a complete approval must block and be named";
+		for (const [label, edit, pattern] of [
+			["virustotal-package", (list, { approval }) => list.push(approval("virustotal-package", { disposition: "malicious", identifier: "" })), /entry 4 for this file is not a complete approval: no identifier/],
+			["owner-validation", (list, { approval }) => list.push(approval("owner-validation", { disposition: "rejected", status: "final" })), /entry 4 for this file is not a complete approval: status "final", not completed/],
+			["virustotal-package", (list, { approval }) => { const entry = approval("virustotal-package", { disposition: "malicious" }); delete entry.completedAt; list.push(entry); }, /entry 4 for this file is not a complete approval: undated/],
+			["virustotal-package", (list, { approval }) => list.push(approval("virustotal-package", { status: "pending" })), /entry 4 for this file is not a complete approval: status "pending", not completed/]
+		]) {
+			const result = fixture(t, { approvals: edit }).check();
+			assert.equal(result.outcome, "SOFTWARE_QUALIFIED_RELEASE_BLOCKED", `${rule}\n${JSON.stringify(result, null, 1)}`);
+			blocks(result, label, pattern);
+		}
+	});
+
+	it("B7: an approval dated after the moment of the check is refused; one dated at that moment holds", (t) => {
+		const rule = "B7: an approval dated after the moment of the check must be refused";
+		const later = new Date(Date.parse(NOW) + 1000).toISOString();
+		const future = fixture(t, { approvals: (list) => { list[0].completedAt = later; } }).check();
+		assert.equal(future.outcome, "SOFTWARE_QUALIFIED_RELEASE_BLOCKED", rule);
+		blocks(future, "owner-validation", new RegExp(`dated ${later.replaceAll(".", "\\.")}, after the moment of this check \\(${NOW.replaceAll(".", "\\.")}\\)`));
+		const atNow = fixture(t, { approvals: (list) => { list[0].completedAt = NOW; } }).check();
+		assert.equal(atNow.outcome, "RELEASE_ELIGIBLE", JSON.stringify(atNow, null, 1));
+	});
+
 	it("accepts hashes as Get-FileHash prints them (upper case)", (t) => {
 		const f = fixture(t, { approvals: (list) => { for (const entry of list) { entry.sha256 = entry.sha256.toUpperCase(); if (entry.memberSha256) entry.memberSha256 = entry.memberSha256.toUpperCase(); } } });
 		assert.equal(f.check().outcome, "RELEASE_ELIGIBLE");
@@ -385,6 +513,13 @@ describe("the command", () => {
 		assert.match(rejected.stdout, /^QUALIFICATION CHECK: REJECTED$/m);
 		assert.match(rejected.stdout, /\[source\]/);
 		assert.match(rejected.stdout, /cannot prove/);
+	});
+
+	it("B7: refuses approvals dated in a later year than the real moment of the check", (t) => {
+		const f = fixture(t, { approvals: (list) => { for (const entry of list) entry.completedAt = "2099-01-01T00:00:00Z"; } });
+		const r = cli("--record", f.recordDir, "--candidate", f.candidate, "--sha", SHA, "--approvals", f.approvalsPath);
+		assert.equal(r.status, 2, `B7: an approval dated after the moment of the check must be refused\n${r.stdout}${r.stderr}`);
+		assert.match(r.stdout, /owner-validation: .*dated 2099-01-01T00:00:00Z, after the moment of this check/);
 	});
 
 	it("refuses a malformed command line, including any way to drop a default approval", (t) => {

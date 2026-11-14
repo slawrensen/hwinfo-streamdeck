@@ -34,16 +34,22 @@
 // candidate's sha256, and virustotal-member for every native member, naming
 // the candidate's and the member's sha256. --require adds ids (a Defender
 // scan, an install through the Stream Deck app, a physical check), each
-// naming the candidate's sha256; nothing removes a default. An entry counts
-// only when it is completed, names those hashes, carries an identifier, a
-// reviewer and a disposition, and is dated after the record finished; a
-// disposition other than approved, clean or accepted withholds the
-// approval, even beside an approving entry.
+// naming the candidate's sha256; nothing removes a default. An entry
+// approves only when it is completed, names those hashes, carries an
+// identifier, a reviewer and an approving disposition (approved, clean or
+// accepted), and is dated after the record finished and not after the
+// moment of the check. Any other entry that names this file's sha256, or
+// one of its members by memberSha256 with a disposition that does not
+// approve, blocks the release whatever its id, even beside an approving
+// entry: a recorded negative or unfinished result for these bytes is never
+// passed over. Every entry the decision did not use (another file, an id or
+// member this check does not require, not an entry) is listed with why.
 //
 // Exit 0 RELEASE_ELIGIBLE. Exit 2 SOFTWARE_QUALIFIED_RELEASE_BLOCKED: the
 // software evidence holds, and each missing or stale approval is listed.
 // Exit 1 REJECTED, with every reason. Exit 3: the command line itself is
-// malformed. Read-only, builtins only.
+// malformed. Exit 2 here is not scripts/qualify.mjs's exit 2 (a stage was
+// UNAVAILABLE): neither tool's 2 is a pass. Read-only, builtins only.
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -75,33 +81,39 @@ export function requiredApprovals(extra = []) {
 	return [...new Set([...DEFAULT_APPROVALS, ...extra])].map((id) => ({ id, member: null })).concat(NATIVE_MEMBERS.map((member) => ({ id: MEMBER_APPROVAL, member })));
 }
 
-/** Why one approval entry does not hold for this file, or null. Hex case
- * is not identity (Get-FileHash prints upper case). */
-function approvalProblem(entry, { candidateSha, member, memberSha, finishedAt, finishedText }) {
-	const hex = (value) => (typeof value === "string" ? value.toLowerCase() : value);
+/** Hex case is not identity (Get-FileHash prints upper case). */
+const hex = (value) => (typeof value === "string" ? value.toLowerCase() : value);
+
+/** Why one approval entry does not hold for this file, or null. */
+function approvalProblem(entry, { candidateSha, member, memberSha, finishedAt, finishedText, now, nowText }) {
 	if (entry.status !== "completed") return `status ${JSON.stringify(entry.status ?? null)}, not completed`;
 	if (candidateSha === null || hex(entry.sha256) !== candidateSha) return `names the package ${short(entry.sha256)}, not this candidate's ${short(candidateSha)}`;
-	if (member !== null && (memberSha === null || hex(entry.memberSha256) !== memberSha)) return `names ${member} ${short(entry.memberSha256)}, not this candidate's ${short(memberSha)}`;
+	if (member !== null && memberSha === null) return `names ${member}, which this candidate does not carry`;
+	if (member !== null && hex(entry.memberSha256) !== memberSha) return `names ${member} ${short(entry.memberSha256)}, not this candidate's ${short(memberSha)}`;
 	if (typeof entry.identifier !== "string" || entry.identifier.trim() === "") return "no identifier";
 	if (typeof entry.reviewer !== "string" || entry.reviewer.trim() === "") return "no reviewer";
 	if (typeof entry.disposition !== "string" || entry.disposition.trim() === "") return "no disposition";
 	const at = instant(entry.completedAt);
 	if (Number.isNaN(at)) return "undated (completedAt is not an ISO 8601 time with a zone)";
 	if (!(at > finishedAt)) return `dated ${entry.completedAt}, not after the record finished (${finishedText})`;
+	if (at > now) return `dated ${entry.completedAt}, after the moment of this check (${nowText})`;
 	return null;
 }
 
 /**
  * Holds `candidate` (a path) to the record in `recordDir` and the approvals
- * file `approvals` (a path, or null). Returns { outcome, reasons, missing,
- * facts }: `reasons` rejects, `missing` lists approvals that do not hold.
+ * file `approvals` (a path, or null), at the moment `now` (epoch ms).
+ * Returns { outcome, reasons, missing, unused, facts }: `reasons` rejects,
+ * `missing` lists approvals that do not hold and entries that block,
+ * `unused` lists the entries the decision did not use.
  */
-export function checkQualification({ recordDir, candidate, sha, approvals = null, requireIds = [], signer = null }) {
+export function checkQualification({ recordDir, candidate, sha, approvals = null, requireIds = [], signer = null, now = Date.now() }) {
 	const reasons = [];
 	const missing = [];
+	const unused = [];
 	const facts = [];
 	const reject = (code, message) => reasons.push(`[${code}] ${message}`);
-	const done = () => ({ outcome: reasons.length > 0 ? "REJECTED" : missing.length > 0 ? "SOFTWARE_QUALIFIED_RELEASE_BLOCKED" : "RELEASE_ELIGIBLE", reasons, missing, facts });
+	const done = () => ({ outcome: reasons.length > 0 ? "REJECTED" : missing.length > 0 ? "SOFTWARE_QUALIFIED_RELEASE_BLOCKED" : "RELEASE_ELIGIBLE", reasons, missing, unused, facts });
 	const manifestName = `${PLUGIN_ROOT}/manifest.json`;
 	const expectedNames = SHIPPED_MEMBERS.map((rel) => `${PLUGIN_ROOT}/${rel}`);
 
@@ -359,27 +371,50 @@ export function checkQualification({ recordDir, candidate, sha, approvals = null
 			reject("approvals", `${approvals} cannot be read as JSON: ${err.message}`);
 		}
 		if (parsed !== null && (parsed?.schema !== APPROVALS_SCHEMA || !Array.isArray(parsed.approvals))) reject("approvals", `${approvals} is not an approvals file (schema ${APPROVALS_SCHEMA} with an approvals list)`);
-		else if (parsed !== null) entries = parsed.approvals.filter((entry) => entry !== null && typeof entry === "object");
+		else if (parsed !== null) entries = parsed.approvals;
 	}
-	const satisfied = [];
-	for (const required of requiredApprovals(requireIds)) {
-		const label = required.member === null ? required.id : `${required.id} ${required.member}`;
-		const memberSha = required.member === null ? null : candidateSha256Of(`${PLUGIN_ROOT}/${required.member}`);
-		const candidates = entries.filter((entry) => entry.id === required.id && (required.member === null ? entry.member === undefined || entry.member === null : entry.member === required.member));
-		const problems = [];
-		const approving = [];
-		const withholding = [];
-		for (const entry of candidates) {
-			const problem = approvalProblem(entry, { candidateSha, member: required.member, memberSha, finishedAt, finishedText: record.finishedAt });
-			if (problem !== null) problems.push(problem);
-			else if (APPROVING_DISPOSITIONS.includes(entry.disposition)) approving.push(entry);
-			else withholding.push(entry);
+	// Every entry is read: it approves a required slot, blocks, or is listed
+	// as unused with why. Entries are numbered as they stand in the file.
+	const slots = requiredApprovals(requireIds).map((slot) => ({ ...slot, label: slot.member === null ? slot.id : `${slot.id} ${slot.member}`, approving: [], blocking: [], problems: [] }));
+	const memberBySha = new Map([...candidateMembers].map(([name, data]) => [sha256(data), name.slice(PLUGIN_ROOT.length + 1)]));
+	const nowText = new Date(now).toISOString();
+	const blockingElsewhere = [];
+	entries.forEach((entry, index) => {
+		const n = index + 1;
+		if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+			unused.push(`entry ${n}: not an approval entry (an object)`);
+			return;
 		}
-		if (withholding.length > 0) missing.push(`${label}: a completed entry for this file has disposition ${withholding.map((entry) => JSON.stringify(entry.disposition)).join(", ")}`);
-		else if (approving.length === 0) missing.push(`${label}: ${candidates.length === 0 ? "no entry" : problems.join("; ")}`);
-		else satisfied.push(`${label}: ${approving[0].disposition} by ${approving[0].reviewer}, ${approving[0].identifier}, ${approving[0].completedAt}`);
+		const entryMember = typeof entry.member === "string" ? entry.member : null;
+		const label = `${typeof entry.id === "string" ? entry.id : "(no id)"}${entryMember === null ? "" : ` ${entryMember}`}`;
+		const slot = slots.find((s) => s.id === entry.id && (s.member === null ? entry.member === undefined || entry.member === null : entry.member === s.member)) ?? null;
+		const member = slot?.member ?? entryMember;
+		const problem = approvalProblem(entry, { candidateSha, member, memberSha: member === null ? null : candidateSha256Of(`${PLUGIN_ROOT}/${member}`), finishedAt, finishedText: record.finishedAt, now, nowText });
+		const approves = APPROVING_DISPOSITIONS.includes(entry.disposition);
+		const forFile = candidateSha !== null && hex(entry.sha256) === candidateSha;
+		const namedMember = forFile || typeof entry.memberSha256 !== "string" ? null : memberBySha.get(hex(entry.memberSha256)) ?? null;
+		const withholds = typeof entry.disposition === "string" && entry.disposition.trim() !== "" && !approves;
+		let block = null;
+		if (forFile && problem !== null) block = `entry ${n} for this file is not a complete approval: ${problem}`;
+		else if (forFile && !approves) block = `entry ${n} for this file has disposition ${JSON.stringify(entry.disposition)}`;
+		else if (namedMember !== null && withholds) block = `entry ${n} names ${namedMember} ${short(hex(entry.memberSha256))}, a member of this file, with disposition ${JSON.stringify(entry.disposition)} (in the package ${short(entry.sha256)})`;
+		if (block !== null) {
+			if (slot !== null) slot.blocking.push(block);
+			else blockingElsewhere.push(`${label}: ${block}`);
+		} else if (forFile && slot !== null) slot.approving.push(entry);
+		else if (forFile) unused.push(`entry ${n} (${label}): approves this file, and this check does not require ${label}${entryMember === null && /^[a-z0-9][a-z0-9-]*$/.test(String(entry.id)) && entry.id !== MEMBER_APPROVAL ? ` (--require ${entry.id} adds it)` : ""}`);
+		else {
+			unused.push(`entry ${n} (${label}): names another file ${short(entry.sha256)}, not this candidate ${short(candidateSha)}`);
+			if (slot !== null) slot.problems.push(problem);
+		}
+	});
+	for (const slot of slots) {
+		const [first] = slot.approving;
+		if (slot.blocking.length > 0) missing.push(`${slot.label}: ${slot.blocking.join("; ")}`);
+		else if (first === undefined) missing.push(`${slot.label}: ${slot.problems.length === 0 ? "no entry" : slot.problems.join("; ")}`);
+		else facts.push(`approval ${slot.label}: ${first.disposition} by ${first.reviewer}, ${first.identifier}, ${first.completedAt}`);
 	}
-	for (const line of satisfied) facts.push(`approval ${line}`);
+	missing.push(...blockingElsewhere);
 	return done();
 }
 
@@ -387,7 +422,8 @@ export function checkQualification({ recordDir, candidate, sha, approvals = null
 export function renderReport(result) {
 	const lines = [`QUALIFICATION CHECK: ${result.outcome}`, ...result.facts.map((fact) => `  ${fact}`)];
 	if (result.reasons.length > 0) lines.push("  rejected because:", ...result.reasons.map((reason) => `    ${reason}`));
-	if (result.missing.length > 0) lines.push(result.reasons.length > 0 ? "  approvals that do not hold (moot until the rejection is fixed):" : "  missing or stale approvals (release blocked):", ...result.missing.map((line) => `    ${line}`));
+	if (result.missing.length > 0) lines.push(result.reasons.length > 0 ? "  approvals that do not hold (moot until the rejection is fixed):" : "  missing or stale approvals, and entries that block (release blocked):", ...result.missing.map((line) => `    ${line}`));
+	if (result.unused.length > 0) lines.push("  approval entries this check did not use:", ...result.unused.map((line) => `    ${line}`));
 	lines.push("", ...CANNOT_PROVE);
 	return `${lines.join("\n")}\n`;
 }

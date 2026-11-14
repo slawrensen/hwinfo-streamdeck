@@ -1164,6 +1164,82 @@ describe("strip runtime: a dial that appears with another copy of a strip alread
 		t.clock.advance(5000);
 		assert.equal(t.allWrites(), writes, "nothing is written");
 	});
+
+	it("the only dial of a strip on screen, shown again with another setup, stays in its strip: one write keeps that setup apart, and nothing repeats", () => {
+		const t = rig();
+		const a = plusRow(t);
+		const made = created(t, a[0] as FakeDial, "whole");
+		t.tick(51, 41);
+		t.flush();
+		const d = a[0] as FakeDial;
+		const accepted = structuredClone((t.settings.get("a0") as Record<string, unknown>).stripGroup);
+		const other = fromSecondCopy(t, "a0", 9);
+		// Dials 2, 3 and 4 are hidden (their dial stacks turned): dial 1 is
+		// all of the strip that is on screen, for a minute.
+		for (const c of [1, 2, 3]) t.ctl.disappear(`a${c}`, c);
+		t.flush();
+		t.clock.advance(60_000);
+		const writes = d.writes.length;
+		const calm = d.last;
+		const hiddenDocs = ["a1", "a2", "a3"].map((c) => structuredClone(t.settings.get(c)));
+		// What the dial draws when the same copy reaches it the way that
+		// already worked: the same strip at the same times, and the copy
+		// written over the dial's document (didReceiveSettings).
+		const v = rig();
+		const va = plusRow(v);
+		created(v, va[0] as FakeDial, "whole");
+		v.tick(51, 41);
+		v.flush();
+		for (const c of [1, 2, 3]) v.ctl.disappear(`a${c}`, c);
+		v.flush();
+		v.clock.advance(60_000);
+		v.settings.set("a0", structuredClone(other));
+		assert.equal(v.ctl.settingsChanged("a0", structuredClone(other)), "foreign");
+		v.flush();
+		// The app shows the dial again with the other copy's document and no
+		// willDisappear between.
+		t.appear(d, structuredClone(other));
+		assert.equal(d.writes.length, writes, "appearing writes nothing");
+		assert.equal(t.ctl.claims("a0"), true, "still a dial of its strip");
+		assert.deepEqual(stripOf(t, "a0"), [1, "5m", "trend", { kind: "foreign", columns: [0] }], "the strip's setup, and its dial holds another copy");
+		assert.deepEqual((t.request("a0", { event: "stripGet" }).self as JsonObject).foreign, { groupId: made.groupId, rev: 9 }, "its panel asks");
+		t.flush();
+		assert.equal(d.last, (va[0] as FakeDial).last, "the dial draws the strip's own setup and the line that says a dial holds another copy");
+		assert.notEqual(d.last, calm, "which is not what it drew before the other copy came");
+		assert.match(d.last ?? "", />Dials 2, 3 and 4 missing</);
+		// One second after it was shown. The strip is this dial and it stood:
+		// the one write, the dial's accepted copy back in stripGroup, the
+		// other kept apart.
+		t.clock.advance(1000 - MIN_FRAME_MS * 3);
+		assert.equal(d.writes.length, writes + 1, "one write keeps the other copy apart, a second after the dial was shown with it");
+		assert.deepEqual(d.writes.at(-1), { ...other, stripGroup: accepted, stripGroupPasted: other.stripGroup }, "its accepted copy in stripGroup, the other copy as shown in stripGroupPasted, every other field as shown");
+		t.flush();
+		assert.equal(t.ctl.claims("a0"), true);
+		assert.deepEqual(stripOf(t, "a0"), [1, "5m", "trend", { kind: "foreign", columns: [0] }]);
+		// Nothing repeats. With no new reading and no event, the next seconds
+		// bring no further write and no frame sent again: the dial is not
+		// let go and held apart again second after second.
+		const frames = d.feedback.length;
+		t.clock.advance(5000);
+		assert.equal(d.writes.length, writes + 1, "one write in all");
+		assert.equal(d.feedback.length, frames, "no frame is sent again while nothing changes");
+		assert.equal(t.allWrites(), 5, "the four writes that made the strip, and that one");
+		assert.deepEqual(["a1", "a2", "a3"].map((c) => t.settings.get(c)), hiddenDocs, "the hidden dials are not written");
+		// A restart, the dial arriving first or last: the strip's setup
+		// stands and the other copy is still a question.
+		for (const order of [
+			["a0", "a1", "a2", "a3"],
+			["a1", "a2", "a3", "a0"]
+		]) {
+			const t2 = rig();
+			for (const c of order) t2.appear(new FakeDial(c, "devA", Number(c.slice(1))), structuredClone(t.settings.get(c) as Record<string, unknown>));
+			t2.flush();
+			t2.clock.advance(5000);
+			assert.deepEqual(stripOf(t2, "a1"), [1, "5m", "trend", { kind: "foreign", columns: [0] }], `after a restart the strip's setup stands and the other copy is still a question (${order.join()})`);
+			assert.equal(t2.ctl.claims("a0"), true);
+			assert.equal(t2.allWrites(), 0, "a restart writes nothing");
+		}
+	});
 });
 
 describe("strip runtime: input and Control commands", () => {

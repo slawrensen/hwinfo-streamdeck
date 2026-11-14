@@ -26,8 +26,8 @@
 //
 // It does not decide release eligibility. The VirusTotal reanalyses of the
 // file that ships and of its native members, and the owner's own validation
-// of that file, are done by hand: the report prints the candidate's sha256
-// to hold them to.
+// of that file, are done by hand: the report prints the sha256 of the
+// candidate and of each native member to hold them to.
 //
 // Exit 0 SOFTWARE_QUALIFIED: the candidate's members are the ones the
 // record qualified at that commit. Exit 1 REJECTED, with every reason.
@@ -40,11 +40,11 @@ import { NATIVE_MEMBERS, PLUGIN_ROOT, SHIPPED_MEMBERS } from "./lib/pack-contrac
 import { CANNOT_PROVE, RECORD_SCHEMA, STAGE_IDS, canonicalJson, isCompleteSelection } from "./lib/qualification.mjs";
 import { listZip, readZipEntry } from "./lib/zip.mjs";
 
-export { CANNOT_PROVE };
-
 const HEX64 = /^[0-9a-f]{64}$/;
+const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const short = (hex) => (typeof hex === "string" ? hex.slice(0, 12) : String(hex));
+const instant = (text) => (typeof text === "string" && ISO_INSTANT.test(text) ? Date.parse(text) : Number.NaN);
 const plainName = (name) => typeof name === "string" && name !== "" && name !== "." && name !== ".." && name === path.basename(name);
 
 /**
@@ -136,7 +136,7 @@ export function checkQualification({ recordDir, candidate, sha, signer = null })
 	const order = stages.map((stage) => stage?.id).filter((id) => STAGE_IDS.includes(id));
 	if (STAGE_IDS.every((id) => (byId.get(id) ?? []).length === 1) && !isCompleteSelection(order)) reject("stage-order", `the stages are listed out of order: ${order.join(", ")}`);
 	if (!(Array.isArray(record.selected) && isCompleteSelection(record.selected)) || record.complete !== true) {
-		reject("subset", `the run selected ${Array.isArray(record.selected) ? `${record.selected.length} of ${STAGE_IDS.length} stages (${record.selected.join(", ")})` : "no stage list"} and calls itself ${record.complete === true ? "complete" : "not complete"}; only a run of every stage, in order, qualifies a release`);
+		reject("subset", `the run selected ${Array.isArray(record.selected) ? `${record.selected.length} of ${STAGE_IDS.length} stages (${record.selected.join(", ")})` : "no stage list"} and calls itself ${record.complete === true ? "complete" : "not complete"}; only a run of every stage, in order, is a complete qualification`);
 	}
 	if (record.verdict !== "PASS") reject("verdict", `the record's verdict is ${record.verdict}`);
 	if (record.softwareQualified !== true) reject("qualified", "the record says its software qualification is not complete");
@@ -145,6 +145,7 @@ export function checkQualification({ recordDir, candidate, sha, signer = null })
 	if (record.sourceSha !== sha) reject("source", `the record qualified ${record.sourceSha || "no commit"}, not ${sha}`);
 	const dirty = Array.isArray(record.dirtyBefore) ? record.dirtyBefore : null;
 	if (record.attributable !== true || dirty === null || dirty.length > 0) reject("dirty", `the tree was not clean before the run (${dirty === null ? "no record of it" : `${dirty.length} changed paths`}), so the record is not attributable to the commit alone`);
+	if (Number.isNaN(instant(record.finishedAt))) reject("record", "the record has no finishedAt time");
 
 	// Raw execution evidence: every stage's log beside the record, unaltered.
 	const logs = new Map();
@@ -259,6 +260,7 @@ export function checkQualification({ recordDir, candidate, sha, signer = null })
 		const file = rel.slice("bin/".length);
 		const identity = binaries?.[file];
 		const got = candidateSha256Of(`${PLUGIN_ROOT}/${rel}`);
+		if (got !== null) facts.push(`native member ${rel}: sha256 ${got}`);
 		if (!HEX64.test(String(identity?.sha256))) {
 			reject("native", `the record's native identity names no sha256 for ${file}`);
 			continue;
@@ -304,14 +306,14 @@ export function checkQualification({ recordDir, candidate, sha, signer = null })
 }
 
 /** The report a person reads. */
-export function renderReport(result) {
+function renderReport(result) {
 	const lines = [`QUALIFICATION CHECK: ${result.outcome}`, ...result.facts.map((fact) => `  ${fact}`)];
 	if (result.reasons.length > 0) lines.push("  rejected because:", ...result.reasons.map((reason) => `    ${reason}`));
 	lines.push("", ...CANNOT_PROVE);
 	return `${lines.join("\n")}\n`;
 }
 
-export const EXIT = Object.freeze({ SOFTWARE_QUALIFIED: 0, REJECTED: 1, USAGE: 3 });
+const EXIT = Object.freeze({ SOFTWARE_QUALIFIED: 0, REJECTED: 1, USAGE: 3 });
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
 	const usage = (message) => {

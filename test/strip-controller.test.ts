@@ -951,7 +951,7 @@ describe("strip runtime: a dial that appears with another copy of a strip alread
 		}
 	});
 
-	it("dials that come back with the documents they left with are taken as before, however long the strip stood", () => {
+	it("dials that come back with the documents they left with are taken as before, also when the strip already stands again", () => {
 		const t = rig();
 		const a = plusRow(t);
 		const made = created(t, a[0] as FakeDial, "whole");

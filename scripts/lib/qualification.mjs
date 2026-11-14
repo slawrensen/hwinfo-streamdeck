@@ -31,7 +31,7 @@ export const CANNOT_PROVE = Object.freeze([
 export function qualificationStatement(qualified, reasons) {
 	return [
 		qualified ? "Software qualification complete: **yes** (every stage, in order, passed on a clean tree)." : `Software qualification complete: **no** (${reasons.join("; ")}).`,
-		"Release eligibility is not decided by this record: `scripts/check-qualification.mjs` holds the file that ships to it, and the owner's validation and the VirusTotal reanalyses of that file are done by hand.",
+		"Release eligibility is not decided by this record: `scripts/check-qualification.mjs` holds the file that ships to it.",
 		`What the checker prints with every result holds for this record too: ${CANNOT_PROVE.join(" ")}`
 	];
 }

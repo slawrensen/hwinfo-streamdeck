@@ -1,4 +1,4 @@
-// The release gate's checker (scripts/check-qualification.mjs) against
+// The qualification checker (scripts/check-qualification.mjs) against
 // synthetic evidence. Every fixture starts from one honestly complete record
 // (every stage once, PASS, in order, logs hashed, ABI and recovery lines in
 // their logs, the archive's members, a vendored native manifest) over an
@@ -107,6 +107,7 @@ function fixture(t, edits = {}) {
 		recordDir,
 		candidate,
 		candidateSha: sha256(candidateBytes),
+		hwsmSha: hwsm,
 		qualifiedSha: sha256(qualifiedArchive),
 		check: (options = {}) => checkQualification({ recordDir, candidate, sha: SHA, ...options })
 	};
@@ -280,6 +281,10 @@ describe("the record", () => {
 		rejects(fixture(t, { record: (r) => { r.native.source = "unknown"; } }).check(), "native", /does not say which native bytes it qualified/);
 		rejects(fixture(t, { record: (r) => { r.native.binaries["hwsm.node"].sha256 = "f".repeat(64); } }).check(), "native", /the record's archive member bin\/hwsm\.node \([0-9a-f]{12}\) is not its native identity \(ffffffffffff\)/);
 	});
+
+	it("rejects a record without a finish time", (t) => {
+		rejects(fixture(t, { record: (r) => { delete r.finishedAt; } }).check(), "record", /no finishedAt time/);
+	});
 });
 
 describe("the candidate's members", () => {
@@ -348,7 +353,8 @@ describe("the command", () => {
 		const qualified = cli("--record", f.recordDir, "--candidate", f.candidate, "--sha", SHA);
 		assert.equal(qualified.status, 0, qualified.stdout + qualified.stderr);
 		assert.match(qualified.stdout, /^QUALIFICATION CHECK: SOFTWARE_QUALIFIED$/m);
-		assert.ok(qualified.stdout.includes(`sha256 ${f.candidateSha}`), "the report prints the sha256 the manual scans and the validation are held to");
+		assert.ok(qualified.stdout.includes(`sha256 ${f.candidateSha}`), "the report prints the file's sha256, which its manual scan and the validation are held to");
+		assert.ok(qualified.stdout.includes(`native member bin/hwsm.node: sha256 ${f.hwsmSha}`), "and each native member's sha256, for that member's own scan");
 		assert.match(qualified.stdout, /cannot prove that the logged commands ran, or ran honestly/);
 		assert.match(qualified.stdout, /It reads an archive by its central directory: bytes that no directory entry points to are not examined/);
 		assert.match(qualified.stdout, /It does not decide release eligibility: the VirusTotal reanalyses .* and the owner's validation of that file, are done by hand\./);
@@ -365,8 +371,9 @@ describe("the command", () => {
 		for (const args of [
 			["--record", f.recordDir, "--candidate", f.candidate],
 			["--record", f.recordDir, "--candidate", f.candidate, "--sha", SHA.slice(0, 8)],
-			["--record", f.recordDir, "--candidate", f.candidate, "--sha", SHA, "--skip", "owner-validation"],
-			["--record", f.recordDir, "--candidate", f.candidate, "--sha", SHA, "--approvals", path.join(f.root, "approvals.json")]
+			["--record", f.recordDir, "--candidate", f.candidate, "--sha", SHA, "--skip", "lint"],
+			["--record", f.recordDir, "--candidate", f.candidate, "--sha", SHA, "--approvals", path.join(f.root, "approvals.json")],
+			["--record", f.recordDir, "--candidate", f.candidate, "--sha", SHA, "--require", "defender-scan"]
 		]) {
 			const r = cli(...args);
 			assert.equal(r.status, 3, `${args.join(" ")}\n${r.stdout}${r.stderr}`);

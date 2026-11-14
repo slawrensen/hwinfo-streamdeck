@@ -186,7 +186,8 @@ describe("qualification of a release's native binaries", () => {
 		const yes = lib.qualificationStatement(true, []).join("\n");
 		assert.match(yes, /^Software qualification complete: \*\*yes\*\* \(every stage, in order, passed on a clean tree\)\.$/m, rule);
 		assert.doesNotMatch(yes, /release eligible: \*\*yes\*\*/i, rule);
-		assert.match(yes, /Release eligibility is not decided by this record: `scripts\/check-qualification\.mjs` holds the file that ships to it, and the owner's validation and the VirusTotal reanalyses of that file are done by hand\./, rule);
+		assert.match(yes, /^Release eligibility is not decided by this record: `scripts\/check-qualification\.mjs` holds the file that ships to it\.$/m, rule);
+		assert.equal(yes.split("done by hand").length - 1, 1, `${rule}: the manual steps are named once`);
 		for (const line of lib.CANNOT_PROVE) assert.ok(yes.includes(line), `${rule}: the checker's limit line is missing: ${line}`);
 		const no = lib.qualificationStatement(false, ["verdict FAIL"]).join("\n");
 		assert.match(no, /^Software qualification complete: \*\*no\*\* \(verdict FAIL\)\./m, rule);

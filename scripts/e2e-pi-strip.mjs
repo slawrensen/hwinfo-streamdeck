@@ -3430,7 +3430,8 @@ try {
 		sim.strip.place(3, fromCopy);
 		await sleep(500);
 		const atOnce = sim.strip.pluginWrites.length - writes0;
-		await waitFor("the pasted copy kept apart", () => sim.strip.pluginWrites.length > writes0, 4000);
+		// A build without the rule never writes here: the checks say so.
+		await waitFor("the pasted copy kept apart", () => sim.strip.pluginWrites.length > writes0, 4000).catch(() => {});
 		await sleep(300);
 		const moved = sim.strip.pluginWrites.slice(writes0);
 		check("pasted on appear: nothing is written at once; a second later one write, to the pasted dial, keeps its copy apart as pasted", atOnce === 0 && moved.length === 1 && moved[0].context === there && !("stripGroup" in moved[0].doc) && same(moved[0].doc.stripGroupPasted, fromCopy.stripGroup), JSON.stringify({ atOnce, moved: moved.map((w) => [w.context, Object.keys(w.doc)]) }));
@@ -3438,12 +3439,12 @@ try {
 		check("pasted on appear: the strip keeps its own setup and its panel knows dial 4 holds another copy", strip?.rev === mine.stripGroup.rev && strip.config?.window === mine.stripGroup.config.window && strip.conflict?.kind === "foreign" && same(strip.conflict.columns, [3]) && same(sim.strip.settings.get(sim.context), mine), JSON.stringify({ rev: strip?.rev, window: strip?.config?.window, conflict: strip?.conflict }));
 		sim.strip.openMember(3);
 		await open("dial-strip-member", undefined, { keep: true });
-		await waitFor("the pasted copy's choice", () => visible("strip-resolve"), 4000);
+		await waitFor("the pasted copy's choice", () => visible("strip-resolve"), 4000).catch(() => {});
 		const asked = { text: await text("strip-resolve-text"), keep: await visible("strip-keep-group"), use: await visible("strip-use-dial"), rejoin: await visible("strip-rejoin"), checked: await checked() };
 		check("pasted on appear: the pasted dial's panel asks Keep the strip's setup or Use this dial's copy, with no Rejoin", asked.keep && asked.use && !asked.rejoin && asked.text === "This dial holds a different copy of a strip setup (pasted, or from a copied profile). The strip keeps its own setup until you choose.", JSON.stringify(asked));
 		const resolves0 = sim.piMessages.filter((m) => m.event === "sendToPlugin" && m.payload?.event === "stripResolve").length;
-		await b.click("#strip-keep-group");
-		await waitFor("the pasted copy settled", async () => !(await visible("strip-resolve")), 4000);
+		if (asked.keep) await b.click("#strip-keep-group");
+		await waitFor("the pasted copy settled", async () => !(await visible("strip-resolve")), 4000).catch(() => {});
 		await sleep(300);
 		const kept = sim.strip.settings.get(there) ?? {};
 		const resolves = sim.piMessages.filter((m) => m.event === "sendToPlugin" && m.payload?.event === "stripResolve").slice(resolves0).map((m) => m.payload.use);

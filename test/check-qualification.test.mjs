@@ -441,6 +441,8 @@ describe("approvals bind to this exact file", () => {
 		const result = f.check();
 		assert.equal(result.outcome, "SOFTWARE_QUALIFIED_RELEASE_BLOCKED", "B1: an entry naming this candidate's member by memberSha256 that does not approve must block");
 		blocks(result, "virustotal-member bin/hwsm.node", /entry 4 names bin\/hwsm\.node [0-9a-f]{12}, a member of this file, with disposition "malicious"/);
+		const upper = fixture(t, { approvals: (list, { approval, memberSha }) => { list.push(approval("virustotal-member", { sha256: "a".repeat(64), member: "bin/hwsm.node", memberSha256: memberSha("bin/hwsm.node").toUpperCase(), disposition: "malicious" })); } }).check();
+		assert.equal(upper.outcome, "SOFTWARE_QUALIFIED_RELEASE_BLOCKED", "B1: hex case is not identity: a memberSha256 in upper case still names this candidate's member");
 	});
 
 	it("B1: every entry the decision did not use is listed with its reason, and does not block when it is not about this file or approves it", (t) => {
@@ -487,6 +489,57 @@ describe("approvals bind to this exact file", () => {
 		blocks(future, "owner-validation", new RegExp(`dated ${later.replaceAll(".", "\\.")}, after the moment of this check \\(${NOW.replaceAll(".", "\\.")}\\)`));
 		const atNow = fixture(t, { approvals: (list) => { list[0].completedAt = NOW; } }).check();
 		assert.equal(atNow.outcome, "RELEASE_ELIGIBLE", JSON.stringify(atNow, null, 1));
+	});
+
+	it("F5: refuses a moment of the check that is not a finite number", (t) => {
+		const f = fixture(t);
+		for (const now of ["2099-06-01T00:00:00Z", Number.NaN, Number.POSITIVE_INFINITY, null]) {
+			assert.throws(() => f.check({ now }), { name: "TypeError", message: /now must be a finite number of milliseconds since the epoch/ }, `F5: a now of ${String(now)} must be refused, not used`);
+		}
+	});
+
+	it("F1: an entry whose sha256 is the own hash of a member of this file blocks unless it is a complete approval, and an approving one fills no slot", (t) => {
+		const rule = "F1: an entry naming a member of this file by its own sha256 that is not a complete approval must block";
+		const bareHwsm = fixture(t, { approvals: (list, { approval, memberSha }) => { list.push(approval("virustotal-member", { sha256: memberSha("bin/hwsm.node"), member: "bin/hwsm.node", disposition: "malicious" })); } }).check();
+		assert.equal(bareHwsm.outcome, "SOFTWARE_QUALIFIED_RELEASE_BLOCKED", `${rule}\n${JSON.stringify(bareHwsm, null, 1)}`);
+		blocks(bareHwsm, "virustotal-member bin/hwsm.node", /entry 4 names bin\/hwsm\.node of this file by its own sha256 [0-9a-f]{12} and is not a complete approval: disposition "malicious"/);
+		const barePlugin = fixture(t, { approvals: (list, { approval, memberSha }) => { list.push(approval("virustotal-file", { sha256: memberSha("bin/plugin.js"), disposition: "malicious" })); } }).check();
+		assert.equal(barePlugin.outcome, "SOFTWARE_QUALIFIED_RELEASE_BLOCKED", `${rule} (any id, any member)`);
+		blocks(barePlugin, "virustotal-file", /entry 4 names bin\/plugin\.js of this file by its own sha256 [0-9a-f]{12} and is not a complete approval: disposition "malicious"/);
+		const pending = fixture(t, { approvals: (list, { approval, memberSha }) => { list.push(approval("virustotal-file", { sha256: memberSha("bin/plugin.js"), status: "pending" })); } }).check();
+		assert.equal(pending.outcome, "SOFTWARE_QUALIFIED_RELEASE_BLOCKED", `${rule} (an unfinished one)`);
+		blocks(pending, "virustotal-file", /entry 4 names bin\/plugin\.js .* not a complete approval: status "pending", not completed/);
+		// Complete means what it means for this file's own entries: dated after the record too.
+		const stale = fixture(t, { approvals: (list, { approval, memberSha }) => { list.push(approval("virustotal-file", { sha256: memberSha("bin/plugin.js"), completedAt: BEFORE })); } }).check();
+		blocks(stale, "virustotal-file", /entry 4 names bin\/plugin\.js .* not a complete approval: dated .*, not after the record finished/);
+		// A complete approval of that shape is listed, does not block, and fills no slot.
+		const clean = fixture(t, { approvals: (list, { approval, memberSha }) => { list.push(approval("virustotal-file", { sha256: memberSha("bin/plugin.js") })); } }).check();
+		assert.equal(clean.outcome, "RELEASE_ELIGIBLE", `F1: a complete approval naming a member by its own sha256 must not block an eligible release\n${JSON.stringify(clean, null, 1)}`);
+		assert.match(clean.unused.join("\n"), /^entry 4 \(virustotal-file\): approves bin\/plugin\.js of this file by its own sha256 [0-9a-f]{12}, which fills no slot/m, "F1: a complete approval naming a member by its own sha256 must be listed as unused");
+		const instead = fixture(t, { approvals: (list, { approval, memberSha }) => { list[2] = approval("virustotal-member", { sha256: memberSha("bin/hwsm.node"), member: "bin/hwsm.node" }); } }).check();
+		assert.equal(instead.outcome, "SOFTWARE_QUALIFIED_RELEASE_BLOCKED", "F1: an entry naming a member by its own sha256 must not fill the member scan's slot");
+		blocks(instead, "virustotal-member bin/hwsm.node", /entry 3 names bin\/hwsm\.node of this file by its own sha256 [0-9a-f]{12}, not this candidate's [0-9a-f]{12}/);
+	});
+
+	it("F2: an entry whose sha256 cannot be read as a hash is not another file: it blocks and is named, whatever its disposition", (t) => {
+		const rule = "F2: an entry whose sha256 is not 64 hex digits must block and be named as unreadable, never listed as another file";
+		for (const [shape, edit] of [
+			["a trailing space", (entry, file) => { entry.sha256 = `${file} `; }],
+			["a sha256: prefix", (entry, file) => { entry.sha256 = `sha256:${file}`; }],
+			["an array", (entry, file) => { entry.sha256 = [file]; }],
+			["the key spelled SHA256", (entry, file) => { delete entry.sha256; entry.SHA256 = file; }],
+			["no hash at all", (entry) => { delete entry.sha256; }]
+		]) {
+			const result = fixture(t, { approvals: (list, { approval, candidateSha }) => { const entry = approval("defender-scan", { disposition: "detected" }); edit(entry, candidateSha); list.push(entry); } }).check();
+			assert.equal(result.outcome, "SOFTWARE_QUALIFIED_RELEASE_BLOCKED", `${rule}: ${shape}\n${JSON.stringify(result, null, 1)}`);
+			blocks(result, "defender-scan", /entry 4 has a sha256 that cannot be read as a hash/);
+			assert.ok(!result.unused.some((line) => line.startsWith("entry 4 ")), `${rule}: ${shape} is listed as unused`);
+		}
+		// The approving direction: an approval with an unreadable hash fills nothing, and blocks.
+		const approving = fixture(t, { approvals: (list) => { list[0].sha256 = `${list[0].sha256} `; } }).check();
+		blocks(approving, "owner-validation", /entry 1 has a sha256 that cannot be read as a hash/);
+		const unrequired = fixture(t, { approvals: (list, { approval, candidateSha }) => { list.push(approval("defender-scan", { sha256: candidateSha.slice(0, 12) })); } }).check();
+		assert.equal(unrequired.outcome, "SOFTWARE_QUALIFIED_RELEASE_BLOCKED", `${rule} (an approving entry under an id nobody required)`);
 	});
 
 	it("accepts hashes as Get-FileHash prints them (upper case)", (t) => {

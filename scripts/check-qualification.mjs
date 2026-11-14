@@ -43,8 +43,13 @@
 // one of its members by memberSha256 with a disposition that does not
 // approve, blocks the release whatever its id, even beside an approving
 // entry: a recorded negative or unfinished result for these bytes is never
-// passed over. Every entry the decision did not use (another file, an id or
-// member this check does not require, not an entry) is listed with why.
+// passed over. So does an entry whose sha256 is a member's own hash (a scan
+// of the bare file) unless it is complete and approving in the same sense
+// (it then fills no slot and is listed), and an entry whose sha256 is not
+// 64 hex digits, which cannot be told apart from an entry for this file.
+// Every entry the decision did not use (another file, an id or member this
+// check does not require, a bare member's approval, not an entry) is listed
+// with why.
 //
 // Exit 0 RELEASE_ELIGIBLE. Exit 2 SOFTWARE_QUALIFIED_RELEASE_BLOCKED: the
 // software evidence holds, and each missing or stale approval is listed.
@@ -99,12 +104,15 @@ function approvalProblem(entry, { candidateSha, member, memberSha, finishedAt, f
 
 /**
  * Holds `candidate` (a path) to the record in `recordDir` and the approvals
- * file `approvals` (a path, or null), at the moment `now` (epoch ms).
+ * file `approvals` (a path, or null), at the moment `now` (epoch ms, a
+ * finite number; anything else throws a TypeError).
  * Returns { outcome, reasons, missing, unused, facts }: `reasons` rejects,
  * `missing` lists approvals that do not hold and entries that block,
  * `unused` lists the entries the decision did not use.
  */
 export function checkQualification({ recordDir, candidate, sha, approvals = null, requireIds = [], signer = null, now = Date.now() }) {
+	// A moment that is not a number would switch the future-date rule off.
+	if (!Number.isFinite(now)) throw new TypeError(`checkQualification: now must be a finite number of milliseconds since the epoch, not ${typeof now === "string" ? JSON.stringify(now) : String(now)}`);
 	const reasons = [];
 	const missing = [];
 	const unused = [];
@@ -375,6 +383,7 @@ export function checkQualification({ recordDir, candidate, sha, approvals = null
 	const slots = requiredApprovals(requireIds).map((slot) => ({ ...slot, label: slot.member === null ? slot.id : `${slot.id} ${slot.member}`, approving: [], blocking: [], problems: [] }));
 	const memberBySha = new Map([...candidateMembers].map(([name, data]) => [sha256(data), name.slice(PLUGIN_ROOT.length + 1)]));
 	const nowText = new Date(now).toISOString();
+	const when = { finishedAt, finishedText: record.finishedAt, now, nowText };
 	const blockingElsewhere = [];
 	entries.forEach((entry, index) => {
 		const n = index + 1;
@@ -386,22 +395,33 @@ export function checkQualification({ recordDir, candidate, sha, approvals = null
 		const label = `${typeof entry.id === "string" ? entry.id : "(no id)"}${entryMember === null ? "" : ` ${entryMember}`}`;
 		const slot = slots.find((s) => s.id === entry.id && (s.member === null ? entry.member === undefined || entry.member === null : entry.member === s.member)) ?? null;
 		const member = slot?.member ?? entryMember;
-		const problem = approvalProblem(entry, { candidateSha, member, memberSha: member === null ? null : candidateSha256Of(`${PLUGIN_ROOT}/${member}`), finishedAt, finishedText: record.finishedAt, now, nowText });
+		const problem = approvalProblem(entry, { ...when, candidateSha, member, memberSha: member === null ? null : candidateSha256Of(`${PLUGIN_ROOT}/${member}`) });
 		const approves = APPROVING_DISPOSITIONS.includes(entry.disposition);
-		const forFile = candidateSha !== null && hex(entry.sha256) === candidateSha;
+		// A hash that is not 64 hex digits names no file this check can tell.
+		const fileHash = typeof entry.sha256 === "string" && HEX64.test(entry.sha256.toLowerCase()) ? entry.sha256.toLowerCase() : null;
+		const forFile = candidateSha !== null && fileHash === candidateSha;
+		// A scan of a bare member names these bytes by the member's own hash;
+		// it is judged as an approval of that file, and fills no slot.
+		const ownMember = forFile || fileHash === null ? null : memberBySha.get(fileHash) ?? null;
+		const ownProblem = ownMember === null ? null : approvalProblem(entry, { ...when, candidateSha: fileHash, member: null, memberSha: null }) ?? (approves ? null : `disposition ${JSON.stringify(entry.disposition)}`);
 		const namedMember = forFile || typeof entry.memberSha256 !== "string" ? null : memberBySha.get(hex(entry.memberSha256)) ?? null;
 		const withholds = typeof entry.disposition === "string" && entry.disposition.trim() !== "" && !approves;
 		let block = null;
 		if (forFile && problem !== null) block = `entry ${n} for this file is not a complete approval: ${problem}`;
 		else if (forFile && !approves) block = `entry ${n} for this file has disposition ${JSON.stringify(entry.disposition)}`;
-		else if (namedMember !== null && withholds) block = `entry ${n} names ${namedMember} ${short(hex(entry.memberSha256))}, a member of this file, with disposition ${JSON.stringify(entry.disposition)} (in the package ${short(entry.sha256)})`;
+		else if (ownProblem !== null) block = `entry ${n} names ${ownMember} of this file by its own sha256 ${short(fileHash)} and is not a complete approval: ${ownProblem}`;
+		else if (namedMember !== null && withholds) block = `entry ${n} names ${namedMember} ${short(hex(entry.memberSha256))}, a member of this file, with disposition ${JSON.stringify(entry.disposition)} (${fileHash === null ? "its sha256 cannot be read" : `in the package ${short(fileHash)}`})`;
+		else if (fileHash === null) block = `entry ${n} has a sha256 that cannot be read as a hash (${entry.sha256 === undefined ? "none given" : JSON.stringify(entry.sha256).slice(0, 80)}; a hash is 64 hex digits), so this check cannot tell which file it names`;
 		if (block !== null) {
 			if (slot !== null) slot.blocking.push(block);
 			else blockingElsewhere.push(`${label}: ${block}`);
 		} else if (forFile && slot !== null) slot.approving.push(entry);
 		else if (forFile) unused.push(`entry ${n} (${label}): approves this file, and this check does not require ${label}${entryMember === null && /^[a-z0-9][a-z0-9-]*$/.test(String(entry.id)) && entry.id !== MEMBER_APPROVAL ? ` (--require ${entry.id} adds it)` : ""}`);
-		else {
-			unused.push(`entry ${n} (${label}): names another file ${short(entry.sha256)}, not this candidate ${short(candidateSha)}`);
+		else if (ownMember !== null) {
+			unused.push(`entry ${n} (${label}): approves ${ownMember} of this file by its own sha256 ${short(fileHash)}, which fills no slot: an approval names this candidate's sha256 ${short(candidateSha)}`);
+			if (slot !== null) slot.problems.push(`entry ${n} names ${ownMember} of this file by its own sha256 ${short(fileHash)}, not this candidate's ${short(candidateSha)}`);
+		} else {
+			unused.push(`entry ${n} (${label}): names another file ${short(fileHash)}, not this candidate ${short(candidateSha)}`);
 			if (slot !== null) slot.problems.push(problem);
 		}
 	});

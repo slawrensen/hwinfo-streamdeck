@@ -9,37 +9,36 @@ listing is a separate track.
 A fix for the gap 1.8.0 listed: a pasted Sensor Dial could replace a strip's
 setup without asking.
 
-- A Sensor Dial that appears with a different copy of a strip already on
-  screen no longer changes the strip, as long as one of the strip's dials
-  was on screen before it and stays there. The strip keeps its setup and shows
-  **Pasted strip setup differs, see dial settings**, and the dial's settings
-  ask **Keep the strip's setup** or **Use this dial's copy**. In 1.8.0 a
-  dial pasted from a second copy of the strip's profile brought that copy's
-  setup to the whole strip, and a copy that kept its own **Background** or
-  **Words in the accent color** from before the last **Use it everywhere**
-  was saved as soon as the dial appeared.
+- In the case 1.8.0 listed, a Sensor Dial copied from a second copy of
+  the strip's profile, where the strip was changed later, and pasted
+  beside the strip's dials on their page, the strip now keeps its setup
+  and shows **Pasted strip setup differs, see dial settings**, and the
+  pasted dial's settings ask **Keep the strip's setup** or **Use this
+  dial's copy**. In 1.8.0 that dial could bring its copy's setup to the
+  whole strip, and a copy that kept its own **Background** or **Words in
+  the accent color** from before the last **Use it everywhere** was saved
+  as soon as the dial appeared.
 - About a second after the dial appears I save the pasted copy apart in
   that dial's own settings, so the question is still there after a restart.
   The strip's other dials are not written.
-- The Stream Deck app does not say where a dial's settings came from, so
-  the plugin needs a witness to ask: a dial of the strip that was on
-  screen before the pasted dial arrived and is still there about a second
-  later. Without one the dials on screen settle on the highest revision
-  among them, as in 1.8.0. That is so, for example, when the strip's page
-  is not on screen or came up less than a second before the paste, when
-  the plugin is not running, when the plugin restarts, the deck
-  reconnects or you leave the page within about a second of the paste,
-  and when the pasted dial replaces the only dial of the strip that had
-  been on screen that long. Switching to a page or profile that shows
-  another copy of the strip is not a paste: its dials settle on the
-  highest revision among them, whichever page the app reports first.
+- The check is best effort, because the Stream Deck app does not say where
+  a dial's settings came from. The plugin asks only when it saw the strip
+  standing on screen before the dial arrived and still sees one of those
+  dials about a second later. Whenever it cannot tell a pasted dial from
+  one of the strip's own, the strip ends up as it would have in 1.8.0.
+  That includes a dial pasted while the strip's page is not on screen or
+  has just come up, while the plugin is not running, or over the strip's
+  only dial on screen, and a paste followed within about a second by a
+  plugin restart, a deck disconnect or a switch to another page or
+  profile.
   [Copies and other decks](https://docs.slawrensen.com/hwinfo-streamdeck/strip-display.html#copies-and-other-decks)
-  has the rule and the cases I know.
-- One case asks now where 1.8.0 did not. A dial of the strip itself that
-  first shows more than a second after the others and holds a newer setup
-  than they do gets the same question, for example a dial stack turned to
-  its strip face after a restart. **Use this dial's copy** brings its setup
-  to the strip.
+  has the cases I know.
+- The same check can ask about a dial that was not pasted, where 1.8.0
+  never asked: for example a dial of the strip that the plugin sees for
+  the first time since it started, more than a second after the others,
+  holding a newer setup than they do (a dial stack turned to its strip
+  face after a restart). **Use this dial's copy** brings its setup to the
+  strip.
 
 Compatibility:
 

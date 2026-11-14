@@ -229,27 +229,26 @@ Choose **Independent dials** on a dial in a strip and that dial leaves at once; 
 
 ## Copies and other decks
 
-Each dial carries a full copy of the strip's setup, so a strip travels with an exported or copied profile. A copy on another deck, or a second copy on the same deck, is a separate strip. A dial that receives a different copy asks: **Keep the strip's setup** or **Use this dial's copy**.
+Each dial carries a full copy of the strip's setup, so a strip travels with an exported or copied profile. A copy on another deck is a separate strip. A dial that receives a newer copy of its strip, or a copy of another strip, asks: **Keep the strip's setup** or **Use this dial's copy**.
 
-Since 1.8.1, a dial that appears with a different copy of a strip already on screen asks the same way, as long as the strip has a witness (the rule is below). That covers a Sensor Dial copied from a second copy of the profile and pasted onto the page that shows the strip: the strip keeps its setup and shows **Pasted strip setup differs, see dial settings**, and the pasted dial draws its own face until you choose in its settings. **Keep the strip's setup** drops the pasted copy and leaves an independent dial you can add to the strip. **Use this dial's copy** brings the pasted setup to every dial of the strip. About a second after the dial appears I save the pasted copy apart in that dial's own settings, so the question is still there after a restart. The strip's other dials are not written. In 1.8.0 such a dial brought its copy's setup to the whole strip without asking.
+Since 1.8.1 the plugin also asks in the case 1.8.0 listed as a gap: a Sensor Dial copied from a second copy of the profile, where the strip was changed later, and pasted beside the strip's dials on their page. The strip keeps its setup and shows **Pasted strip setup differs, see dial settings**, and the pasted dial draws its own face until you choose in its settings. **Keep the strip's setup** drops the pasted copy and leaves an independent dial you can add to the strip. **Use this dial's copy** brings the pasted setup to every dial of the strip. About a second after the dial appears I save the pasted copy apart in that dial's own settings, so the question is still there after a restart. The strip's other dials are not written.
 
-The Stream Deck app does not say where a dial's settings came from, so the plugin can only ask when the strip has a witness: one of its dials that was on screen before the new dial arrived, and that is still on screen when the plugin settles the question about a second later (sooner if you change a strip setting in the panel in that second). Dials that arrive less than a second apart count as arriving together, so a dial that came up with the new one is not a witness. With a witness, the copy is kept apart and the dial asks. Without one, the dials on screen settle on the highest revision among them, as in 1.8.0. Nothing is saved then until you next change the strip's settings: remove the pasted dial before that, and the strip draws its own setup again. If a pasted copy that won that way keeps its own **Background** or **Words in the accent color** from before your last **Use it everywhere**, the strip saves the pasted setup as soon as the dial appears, and removing the dial does not undo it.
+The check is best effort, because the Stream Deck app does not say where a dial's settings came from. The plugin asks only when it saw the strip standing on screen before the dial arrived and still sees one of those dials about a second later. Whenever it cannot tell a pasted dial from one of the strip's own, the strip ends up as it would have in 1.8.0, where its dials on screen go by revision. That includes, among the cases I know:
 
-There is no witness, for example, when:
+- a dial pasted while the strip's page is not on screen or has just come up, or while the plugin is not running;
+- a dial pasted over the strip's only dial on screen;
+- a paste followed within about a second by a plugin restart, a deck disconnect or a switch to another page or profile.
 
-- the strip's page is not on screen when the dial is pasted, or the plugin is not running: the pasted dial arrives with the page's own dials;
-- the page came up less than a second before the paste;
-- within about a second of the paste, the plugin restarts, the deck reconnects, or you switch to another page or profile (coming back later does not bring the question back);
-- the pasted dial replaces the only dial of the strip that had been on screen that long, for example when the strip's other dials are on other faces of dial stacks or came up a moment before.
+When a pasted copy is taken that way, removing the pasted dial before your next change under **Strip** or your next **Use it everywhere** lets the strip draw its own setup again, unless the plugin has already saved the pasted setup. It can do that without an edit when the copy keeps its own **Background** or **Words in the accent color** from before your last **Use it everywhere**.
 
-What else to expect:
+The check can also ask about a dial that was not pasted, where 1.8.0 never asked:
 
-- Switching to a page or profile that shows another copy of the strip is not a paste. The old page's dials leave, so no witness remains, and the new page's dials settle on the highest revision among them, whichever page the app reports first. When the app shows the new page's dials before it reports the old page gone, that takes about a second, during which the newer dials are held apart the way a pasted one is. If the app took more than a second to report the old page gone, those dials would be asked about like pasted ones. I have not seen which order the app uses.
-- A pasted copy with a lower revision joins the strip and takes its setup at the next edit.
-- A pasted dial that had left its strip shows **Rejoin**, and **Rejoin** brings the newest setup any of its dials holds.
-- A dial of the strip itself is asked about when it first shows more than a second after the others and holds a newer setup than they do, for example a dial stack turned to its strip face after a restart. Each such dial asks for itself. **Use this dial's copy** brings its setup to the strip. **Keep the strip's setup** leaves that dial out of the strip until you add it again.
+- a dial of the strip that the plugin sees for the first time since it started, more than a second after the others, holding a newer setup than they do (a dial stack turned to its strip face after a restart, for example). Each such dial asks for itself. **Use this dial's copy** brings its setup to the strip. **Keep the strip's setup** leaves that dial out of the strip until you add it again.
+- the dials of a page or profile you switch to, when that page shows a newer copy of the strip, the plugin has not shown it since it started, and the app reports the old page gone more than a second after it shows the new one. I have not seen which order or timing the app uses.
 
-I ran these cases on a simulated deck only, and the one second is a chosen figure, not a measurement of a real page.
+Two smaller things. A pasted copy with a lower revision than the strip's dials on screen joins the strip and takes its setup at the next edit. A pasted dial that had left its strip shows **Rejoin**, and **Rejoin** brings the newest setup any of its dials on screen holds.
+
+The code's own statement of the rule is the header of `src/strip/registry.ts`. I ran these cases on a simulated deck only, and the one second is a chosen figure, not a measurement of a real page.
 
 ## Limits
 

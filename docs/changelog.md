@@ -19,7 +19,8 @@ A fix for the gap 1.8.0 listed: a pasted Sensor Dial could replace a strip's
 setup without asking.
 
 - A Sensor Dial that appears with a different copy of a strip already on
-  screen no longer changes the strip. The strip keeps its setup and shows
+  screen no longer changes the strip, as long as one of the strip's dials
+  was on screen before it and stays there. The strip keeps its setup and shows
   **Pasted strip setup differs, see dial settings**, and the dial's settings
   ask **Keep the strip's setup** or **Use this dial's copy**. In 1.8.0 a
   dial pasted from a second copy of the strip's profile brought that copy's
@@ -30,18 +31,19 @@ setup without asking.
   that dial's own settings, so the question is still there after a restart.
   The strip's other dials are not written.
 - The Stream Deck app does not say where a dial's settings came from, so
-  some cases stay as they were. A dial pasted while the strip's page is not
-  on screen, in the first second after the page comes up, or while the
-  plugin is not running arrives with the page's own dials, and the strip
-  takes the highest revision among them. The same holds when the plugin
-  restarts, the deck reconnects, or you leave the page and come back
-  within about a second of the paste, and when the pasted dial replaces
-  the only dial of the strip that is on screen.
-  Switching to a page or profile that shows another copy of the strip is
-  not a paste: its dials settle on the highest revision among them,
-  whichever page the app reports first.
+  the plugin needs a witness to ask: a dial of the strip that was on
+  screen before the pasted dial arrived and is still there about a second
+  later. Without one the dials on screen settle on the highest revision
+  among them, as in 1.8.0. That is so, for example, when the strip's page
+  is not on screen or came up less than a second before the paste, when
+  the plugin is not running, when the plugin restarts, the deck
+  reconnects or you leave the page within about a second of the paste,
+  and when the pasted dial replaces the only dial of the strip that had
+  been on screen that long. Switching to a page or profile that shows
+  another copy of the strip is not a paste: its dials settle on the
+  highest revision among them, whichever page the app reports first.
   [Copies and other decks](https://docs.slawrensen.com/hwinfo-streamdeck/strip-display.html#copies-and-other-decks)
-  lists them.
+  has the rule and the cases I know.
 - One case asks now where 1.8.0 did not. A dial of the strip itself that
   first shows more than a second after the others and holds a newer setup
   than they do gets the same question, for example a dial stack turned to

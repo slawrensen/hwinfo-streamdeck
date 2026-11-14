@@ -3463,7 +3463,7 @@ try {
 	}
 
 	// ---- pasted on appear, in the pasted dial's panel: looking writes nothing, each answer goes once, a late answer stays with its dial ----
-	// Lane 01's contract: a dial that appears with another copy of a strip
+	// The contract: a dial that appears with another copy of a strip
 	// that stands is kept apart. A second later one write, to that dial
 	// alone, moves the copy to stripGroupPasted and gives stripGroup back
 	// to the copy the plugin accepted for that context: none for a dial it

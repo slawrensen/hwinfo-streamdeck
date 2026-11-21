@@ -232,8 +232,8 @@ export class StripController implements StripPiPort {
 	private readonly labels = new Map<string, string>();
 	private readonly drafts = new Map<string, StripDraftSpec>();
 	private readonly memos = new Map<string, Memo>();
-	/** Per context, a copy held apart on appear: the timer that settles it
-	 * and what settling does. */
+	/** Per context, a copy held apart on appear: the timer that settles it,
+	 * what settling does, and the deck the dial is on. */
 	private readonly holds = new Map<string, { readonly timer: unknown; readonly settle: () => void; readonly deviceId: string }>();
 	private frameNow: number | null = null;
 	private frameSignature = "";
@@ -1638,9 +1638,9 @@ export class StripController implements StripPiPort {
 	handlePi(context: string, payload: unknown): void {
 		// A request that may write settles the copies still waiting on its
 		// own deck first, so no plan reads a held copy as its dial's own. A
-		// request plans only with the dials of the deck it came from: one
-		// from another deck, or of a kind the plugin does not know, settles
-		// nothing.
+		// request plans only with the dials of the deck it came from, so the
+		// copies waiting on any other deck stay as they are; a request of a
+		// kind the plugin does not know settles nothing.
 		const deviceId = this.registry.member(context)?.deviceId;
 		if (this.holds.size > 0 && deviceId !== undefined && mayWriteStrip(payload)) {
 			for (const hold of [...this.holds.values()]) if (hold.deviceId === deviceId) hold.settle();

@@ -1138,6 +1138,42 @@ describe("strip runtime: a dial that appears with another copy of a strip alread
 		});
 	}
 
+	it("with copies waiting on two decks, a request that writes on one deck settles the copies waiting there and leaves the other deck's waiting", () => {
+		const t = rig();
+		const a = plusRow(t);
+		created(t, a[0] as FakeDial, "whole");
+		const p = plusRow(t, "devB", "p");
+		const other = created(t, p[0] as FakeDial, "whole").groupId as string;
+		t.tick(51, 41);
+		t.flush();
+		t.clock.advance(60_000);
+		const arriving = (from: string, prefix: string, device: string): { docs: Record<string, unknown>[]; dials: FakeDial[] } => {
+			const docs = [0, 1, 2, 3].map((c) => fromSecondCopy(t, `${from}${c}`, 3));
+			return {
+				docs,
+				dials: docs.map((doc, c) => {
+					const d = new FakeDial(`${prefix}${c}`, device, c);
+					t.appear(d, structuredClone(doc));
+					return d;
+				})
+			};
+		};
+		const b = arriving("a", "b", "devA");
+		const q = arriving("p", "q", "devB");
+		t.clock.advance(400);
+		assert.equal(t.request("p0", { event: "stripEdit", opId: "e9", groupId: other, baseRev: 1, patch: [{ op: "set", path: "window", value: "1m" }] }).ok, true);
+		assert.deepEqual(q.dials.map((d) => d.writes.length), [1, 1, 1, 1], "the copies waiting on the request's deck are settled at once");
+		assert.deepEqual(b.dials.map((d) => d.writes.length), [0, 0, 0, 0], "the other deck's are not");
+		t.clock.advance(300);
+		for (const d of a) t.ctl.disappear(d.id, d.coordinates.column);
+		t.flush();
+		t.clock.advance(6000);
+		t.flush();
+		assert.deepEqual(b.dials.map((d) => t.settings.get(d.id)), b.docs, "the other deck's page is untouched");
+		assert.ok(b.dials.every((d) => t.ctl.claims(d.id)), "and its dials are its strip");
+		assert.deepEqual(stripOf(t, "b0"), [3, "15m", "area", null]);
+	});
+
 	/**
 	 * A page switch onto a second page that shows the same strip id. The
 	 * page on screen runs revision 1 (5 min) and has stood a minute. On the

@@ -1105,6 +1105,39 @@ describe("strip runtime: a dial that appears with another copy of a strip alread
 		assert.match(frameOf(b), />15 min</);
 	});
 
+	for (const [name, send] of [
+		["a request from a dial on another deck that is refused", (t: Rig, id: string) => assert.equal(t.request("p0", { event: "stripEdit", opId: "o1", groupId: id, baseRev: 1, patch: [{ op: "set", path: "window", value: "1m" }] }).ok, false)],
+		["a strip made on another deck", (t: Rig) => assert.equal(t.request("p0", { event: "stripCreate", opId: "o2", layout: "whole" }).ok, true)],
+		["a request of a kind the plugin does not know", (t: Rig) => t.ctl.handlePi("a0", { event: "stripLater", opId: "o3" })]
+	] as const) {
+		it(`${name}, sent while such a page is arriving, settles nothing on this deck: nothing is written there and the page's strip forms`, () => {
+			const t = rig();
+			const a = plusRow(t);
+			const id = created(t, a[0] as FakeDial, "whole").groupId as string;
+			plusRow(t, "devB", "p");
+			t.tick(51, 41);
+			t.flush();
+			t.clock.advance(60_000);
+			const docs = [0, 1, 2, 3].map((c) => fromSecondCopy(t, `a${c}`, 3));
+			const b = docs.map((doc, c) => {
+				const d = new FakeDial(`b${c}`, "devA", c);
+				t.appear(d, structuredClone(doc));
+				return d;
+			});
+			t.clock.advance(400);
+			send(t, id);
+			assert.deepEqual(b.map((d) => d.writes.length), [0, 0, 0, 0], "no arriving dial is written at the request");
+			t.clock.advance(300);
+			for (const d of a) t.ctl.disappear(d.id, d.coordinates.column);
+			t.flush();
+			t.clock.advance(6000);
+			t.flush();
+			assert.deepEqual(b.map((d) => t.settings.get(d.id)), docs, "the page's documents are untouched");
+			assert.ok(b.every((d) => t.ctl.claims(d.id)), "its dials are its strip");
+			assert.deepEqual(stripOf(t, "b0"), [3, "15m", "area", null]);
+		});
+	}
+
 	/**
 	 * A page switch onto a second page that shows the same strip id. The
 	 * page on screen runs revision 1 (5 min) and has stood a minute. On the

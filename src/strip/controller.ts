@@ -57,7 +57,7 @@ import { cursorAgoMs, DEFAULT_BUCKET_PX, paneExtents, panePlotOf, type BucketPx,
 import { autoTarget, stepSpan, toView, type HeldScale } from "./scale";
 import type { DataUnitsPref } from "../ui/measure";
 import { hasSeriesChoice, routeStripInput, screensTriggerDescriptions, stepWindow, stripTriggerDescriptions, type StripAction, type StripEncoderEvent, type StripHints, type StripRouting } from "./input";
-import { buildStripState, handleStripRequest, type StripPiPort, type StripPreview, type StripDraftSpec } from "./pi";
+import { buildStripState, handleStripRequest, mayWriteStrip, type StripPiPort, type StripPreview, type StripDraftSpec } from "./pi";
 import { STRIP_SETTLE_MS, stripGroupKey, StripRegistry, VIEW_LINEAGE_TTL_MS, type CapabilityLookup, type SettingsClass, type StripChange, type StripGroupState } from "./registry";
 import { alignedNow, historyWidthFor, renderLogical, WINDOW_MS, type LogicalScene, type PaneScaleOut, type StripPaneInput, type StripSceneInput } from "./scene";
 import { formatValue } from "../ui/format";
@@ -234,7 +234,7 @@ export class StripController implements StripPiPort {
 	private readonly memos = new Map<string, Memo>();
 	/** Per context, a copy held apart on appear: the timer that settles it
 	 * and what settling does. */
-	private readonly holds = new Map<string, { readonly timer: unknown; readonly settle: () => void }>();
+	private readonly holds = new Map<string, { readonly timer: unknown; readonly settle: () => void; readonly deviceId: string }>();
 	private frameNow: number | null = null;
 	private frameSignature = "";
 	private lastPanelBody = "";
@@ -288,7 +288,7 @@ export class StripController implements StripPiPort {
 		} else if (change.held !== undefined) {
 			const held = change.held;
 			const settle = (): void => this.settleHold(held, epoch);
-			this.holds.set(context, { timer: this.clock.setTimeout(settle, STRIP_SETTLE_MS), settle });
+			this.holds.set(context, { timer: this.clock.setTimeout(settle, STRIP_SETTLE_MS), settle, deviceId: handle.device.id });
 		}
 		this.apply(changes, "membership");
 	}
@@ -1636,11 +1636,14 @@ export class StripController implements StripPiPort {
 
 	/** A panel request (sendToPlugin) from the Sensor Dial panel of `context`. */
 	handlePi(context: string, payload: unknown): void {
-		// A request that may write settles the copies still waiting first, so
-		// no plan reads a held copy as its dial's own.
-		if (this.holds.size > 0 && typeof payload === "object" && payload !== null && !Array.isArray(payload)) {
-			const event = (payload as Record<string, unknown>).event;
-			if (event !== "stripGet" && event !== "stripShowScreen") for (const hold of [...this.holds.values()]) hold.settle();
+		// A request that may write settles the copies still waiting on its
+		// own deck first, so no plan reads a held copy as its dial's own. A
+		// request plans only with the dials of the deck it came from: one
+		// from another deck, or of a kind the plugin does not know, settles
+		// nothing.
+		const deviceId = this.registry.member(context)?.deviceId;
+		if (this.holds.size > 0 && deviceId !== undefined && mayWriteStrip(payload)) {
+			for (const hold of [...this.holds.values()]) if (hold.deviceId === deviceId) hold.settle();
 		}
 		handleStripRequest(this, context, payload);
 	}

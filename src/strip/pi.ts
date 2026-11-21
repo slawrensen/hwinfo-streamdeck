@@ -330,6 +330,12 @@ const OPS: Readonly<Record<string, Op>> = {
 	stripReid: "reid"
 };
 
+/** Whether a panel request is of a kind that may write to a strip's dials
+ * (looking and showing a screen never do; an unknown event does nothing). */
+export function mayWriteStrip(payload: unknown): boolean {
+	return isObject(payload) && typeof payload.event === "string" && Object.hasOwn(OPS, payload.event);
+}
+
 /** One panel request from the Sensor Dial panel of `context`. */
 export function handleStripRequest(port: StripPiPort, context: string, payload: unknown): void {
 	if (!isObject(payload) || typeof payload.event !== "string") return;

@@ -262,8 +262,10 @@
 	/** This dial holds a copy of a strip that other dials on this deck are
 	 * still in (it left, or a pasted copy waits for its choice). No strip is
 	 * made here meanwhile (the plugin refuses it): the panel shows the line
-	 * that ends in Rejoin, or the choice. */
-	const heldBeside = (state = st) => model.besideColumns(state).length > 0;
+	 * that ends in Rejoin, or the choice.
+	 * The plugin's word that the strip runs counts too: while a page
+	 * changes, the dials on screen can hide a member it still has. */
+	const heldBeside = (state = st) => model.besideColumns(state).length > 0 || (state?.self?.joined === false && typeof state.self.groupId === "string" && state.group?.live === true);
 	/** This dial holds a different copy of a strip setup (pasted, or from a
 	 * copied profile) and its question waits: Keep the strip's setup or Use
 	 * this dial's copy comes before any layout. */
@@ -982,7 +984,8 @@
 		// A pasted copy that waits for its choice holds every other layout,
 		// and so does a dial beside its running strip that a layout cannot
 		// bring back.
-		const choiceFirst = strip && st !== null && (copyWaits() || (heldBeside() && !leftLive()));
+		// A member of a running strip keeps its layouts: it can still leave.
+		const choiceFirst = strip && st !== null && !live() && (copyWaits() || (heldBeside() && !leftLive()));
 		for (const r of ui.radios) {
 			r.disabled = !strip || st === null || waiting || (choiceFirst && r.value !== choice);
 			const why = r.disabled && choiceFirst && copyWaits() ? T("pi.strip.choiceFirst", "Choose Keep the strip's setup or Use this dial's copy first.") : "";
@@ -991,6 +994,9 @@
 			const on = r.value === choice;
 			if (r.checked !== on) r.checked = on;
 		}
+		// A layout that had focus and now waits for the choice hands it to
+		// the layout shown.
+		if (choiceFirst && radioHadFocus && document.activeElement?.disabled !== false) ui.radios.find((r) => r.checked && !r.disabled)?.focus({ preventScroll: true });
 		// Focus that a disabled radio dropped comes back once it answers.
 		if (waiting && radioHadFocus) radioFocusOwed = true;
 		else if (!waiting && radioFocusOwed) {
@@ -3220,6 +3226,9 @@
 	}
 	/** Make the strip, with the screens ticked if Build's list is on show. */
 	function makeStrip() {
+		// A press that began before the plugin said this dial is beside its
+		// running strip, or holds a copy that waits, makes nothing.
+		if (!live() && (heldBeside() || copyWaits())) return render();
 		resultNote = null;
 		const layout = newLayout ?? "whole";
 		const patch = proposal !== null ? newStripOps(proposal) : (make?.patch ?? []);

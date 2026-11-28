@@ -759,40 +759,35 @@ self.hwStripModel = (() => {
 	 * another strip, or joined outside this strip's dials) or "dashed" (no
 	 * Sensor Dial there).
 	 */
-	function slotLook(slot, line, stayed = false) {
-		// A dial still in the strip this dial left is in a strip other than
-		// the one being made.
-		if (stayed) return "dot";
+	function slotLook(slot, line) {
 		if (line.kind === "joined") return "on";
 		if (slot.state === "none") return "dashed";
 		if (line.kind !== "conflict" && (slot.state === "other" || slot.state === "outside")) return "dot";
 		return "hollow";
 	}
 
-	/** The columns of the dials still in the strip this dial left (it keeps
-	 * that strip's copy and is not joined), while a new strip is being made
-	 * here: no new strip takes them (the plugin refuses it), and Rejoin goes
-	 * back to them. */
-	function stayedColumns(st, making) {
-		if (!making || !isDoc(st) || st.self?.joined !== false || typeof st.self?.groupId !== "string") return [];
+	/** The columns of the other dials still in the strip this dial holds a
+	 * copy of and is not joined to (it left, or a pasted copy waits for its
+	 * choice). No new strip takes them (the plugin refuses it), so none is
+	 * made on this dial meanwhile: Rejoin goes back to them. */
+	function besideColumns(st) {
+		if (!isDoc(st) || st.self?.joined !== false || typeof st.self?.groupId !== "string") return [];
 		return (Array.isArray(st.slots) ? st.slots : []).filter((s) => s.self !== true && (s.state === "joined" || s.state === "outside")).map((s) => s.column);
 	}
 
 	/** Whether a slot needs the person: on a running strip, every dial not
-	 * drawing in it; while a strip is being made, a missing dial, one in
-	 * another strip that is not yet included, and one still in the strip
-	 * this dial left (`stayed`). */
-	function slotNeeds(slot, line, { live = false, making = false, take = [], stayed = false } = {}) {
+	 * drawing in it; while a strip is being made, a missing dial and one in
+	 * another strip that is not yet included. */
+	function slotNeeds(slot, line, { live = false, making = false, take = [] } = {}) {
 		if (live) return line.kind !== "joined";
-		if (making) return slot.state === "none" || (slot.state === "other" && !take.includes(slot.column)) || stayed;
+		if (making) return slot.state === "none" || (slot.state === "other" && !take.includes(slot.column));
 		return false;
 	}
 
 	/** A slot's problem in a few words, for the status line. `left`: a dial
 	 * that keeps a left copy of this strip. */
-	function slotProblem(slot, line, n, left, stayed = false) {
+	function slotProblem(slot, line, n, left) {
 		if (line.kind === "conflict") return T("pi.strip.dialOtherCopy", "Dial {n} holds a different copy", { n });
-		if (stayed) return T("pi.strip.dialStayed", "Dial {n} is still in the strip this dial left", { n });
 		switch (slot.state) {
 			case "none":
 				return T("pi.strip.dialMissing", "Dial {n} is missing", { n });
@@ -824,11 +819,10 @@ self.hwStripModel = (() => {
 
 	/** What a screen reader says for one mark: its dial, its state, this
 	 * dial, and the action it offers. */
-	function slotLabel(slot, line, action, left, stayed = false) {
+	function slotLabel(slot, line, action, left) {
 		const n = slot.column + 1;
 		let state;
 		if (line.kind === "conflict") state = T("pi.strip.markCopy", "holds a different copy of this strip");
-		else if (stayed) state = T("pi.strip.markStayed", "still in the strip this dial left");
 		else if (line.kind === "joined") state = T("pi.strip.markIn", "in this strip");
 		else if (slot.state === "none") state = T("pi.strip.markMissing", "missing, add a Sensor Dial");
 		else if (slot.state === "dormant" && left) state = T("pi.strip.markLeft", "left the strip");
@@ -865,13 +859,11 @@ self.hwStripModel = (() => {
 		const leftOf = (slot) => ctx.groupId !== null && slot.groupId === ctx.groupId;
 		const slotAt = (column) => (Array.isArray(st.slots) ? st.slots : []).find((s) => s.column === column);
 		const actionOf = (slot, line) => (making && slot.state === "other" ? "include" : live ? line.action : null);
-		const stayed = new Set(stayedColumns(st, making));
 		const marks = (Array.isArray(st.slots) ? st.slots : []).map((slot) => {
 			const line = slotLine(slot, ctx);
-			const still = stayed.has(slot.column);
-			const needs = slotNeeds(slot, line, { live, making, take, stayed: still });
+			const needs = slotNeeds(slot, line, { live, making, take });
 			const act = actionOf(slot, line);
-			return { column: slot.column, look: slotLook(slot, line, still), kind: line.kind, self: slot.self === true, needs, half: layout === "split" && (live || making) && slot.column >= count / 2 ? 1 : 0, line, label: slotLabel(slot, line, act === null ? null : actionWord(act), leftOf(slot), still) };
+			return { column: slot.column, look: slotLook(slot, line), kind: line.kind, self: slot.self === true, needs, half: layout === "split" && (live || making) && slot.column >= count / 2 ? 1 : 0, line, label: slotLabel(slot, line, act === null ? null : actionWord(act), leftOf(slot)) };
 		});
 		const problems = marks.filter((m) => m.needs);
 		const shown = making || problems.length > 0 || marks.some((m) => m.kind === "conflict");
@@ -888,11 +880,8 @@ self.hwStripModel = (() => {
 		}
 		if (chosen !== undefined && (chosen.needs || chosen.kind === "conflict" || focus === chosen.column)) {
 			const slot = slotAt(chosen.column);
-			const still = stayed.has(chosen.column);
-			const text = chosen.kind === "joined" && !still ? T("pi.strip.dialIn", "Dial {n} is in the strip", { n: chosen.column + 1 }) : slotProblem(slot, chosen.line, chosen.column + 1, leftOf(slot), still);
-			// The slot's own line says "in this strip": the strip it is in is
-			// not the one being made.
-			status = { lead: "", text, tone: chosen.needs ? "warn" : "", title: still ? text : chosen.line.text };
+			const text = chosen.kind === "joined" ? T("pi.strip.dialIn", "Dial {n} is in the strip", { n: chosen.column + 1 }) : slotProblem(slot, chosen.line, chosen.column + 1, leftOf(slot));
+			status = { lead: "", text, tone: chosen.needs ? "warn" : "", title: chosen.line.text };
 			action = actionOf(slot, chosen.line);
 		} else if (live || making) {
 			const half = layout !== "split" ? T("pi.strip.wholeStrip", "Whole strip") : n <= count / 2 ? T("pi.strip.leftHalf", "Left half") : T("pi.strip.rightHalf", "Right half");
@@ -1911,7 +1900,7 @@ self.hwStripModel = (() => {
 		paneColumns,
 		slotLine,
 		slotLook,
-		stayedColumns,
+		besideColumns,
 		dialMap,
 		dialNumbers,
 		summary,

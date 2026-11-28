@@ -1180,7 +1180,7 @@ type DialMap = { marks: Mark[]; status: { lead: string; text: string; tone: stri
 type BuiltScreen = { id: string; name: string; style: string; readout?: string; series: string[]; group: Record<string, unknown> | null; labels: string[]; count: number; unit?: string; shownName?: string; storeName?: string };
 type Build = {
 	dialMap(st: unknown, ctx?: { layout?: string; live?: boolean; making?: boolean; take?: number[]; actionWord?: (action: string) => string; focus?: number | null }): DialMap;
-	stayedColumns(st: unknown, making: boolean): number[];
+	besideColumns(st: unknown): number[];
 	proposeScreens(groups: unknown, options?: { slots?: number }): BuiltScreen[];
 	buildProposal(groups: unknown, options?: { slots?: number; existing?: { name: string; raw: unknown; origin?: string }[]; canon?: (key: string) => string }): { screens: BuiltScreen[]; skipped: string[] };
 	readingsOf(raw: unknown, canon?: (key: string) => string): string | null;
@@ -1271,32 +1271,15 @@ describe("the dial map: a mark per dial and one status line", () => {
 		const left = { device: { strip: true, encoders: 4, model: "Stream Deck +" }, self: { column: 1, joined: false, groupId: "g", foreign: null }, group: { live: true, config: {} }, slots: ["joined", "dormant", "joined", "joined"].map((state, column) => ({ column, state, self: column === 1, groupId: "g" })) };
 		const map = bm.dialMap(left, {});
 		assert.deepEqual([map.status?.full, map.marks[1]?.look, map.marks[1]?.label], ["Stream Deck + · dial 2 of 4", "hollow", "Dial 2, left the strip, this dial"]);
-		// A new strip made there: the dials still in the strip it left are
-		// taken (the plugin refuses a new strip over them) and offer no
-		// Include; Rejoin is the way back (the panel's reason says so).
-		const over = bm.dialMap(left, { making: true, actionWord: (a) => a });
-		assert.deepEqual(over.marks.filter((x) => x.needs).map((x) => x.column), [0, 2, 3]);
-		assert.deepEqual([over.shown, over.status?.tone, over.action], [true, "warn", null]);
-		assert.ok(over.marks.every((x) => !/include/.test(x.label)), JSON.stringify(over.marks.map((x) => x.label)));
-		// Their line, title, labels and marks name the strip this dial left,
-		// never "in this strip" (the strip being made is another one).
-		assert.deepEqual([over.status?.full, over.status?.title], ["Dial 1 is still in the strip this dial left", "Dial 1 is still in the strip this dial left"]);
-		assert.deepEqual(
-			over.marks.map((x) => [x.label, x.look]),
-			[
-				["Dial 1, still in the strip this dial left", "dot"],
-				["Dial 2, left the strip, this dial", "hollow"],
-				["Dial 3, still in the strip this dial left", "dot"],
-				["Dial 4, still in the strip this dial left", "dot"]
-			]
-		);
-		assert.equal(bm.dialMap(left, { making: true, focus: 2 }).status?.full, "Dial 3 is still in the strip this dial left", "a mark names its own dial");
-		assert.deepEqual(bm.stayedColumns(left, true), [0, 2, 3]);
-		assert.deepEqual(bm.stayedColumns(left, false), [], "only while a strip is being made");
+		// The dials still in the strip it left: no strip is made on this dial
+		// while there are any (the panel shows Rejoin instead).
+		assert.deepEqual(bm.besideColumns(left), [0, 2, 3]);
 		// A joined dial (its strip not running here) left nothing behind.
-		assert.deepEqual(bm.stayedColumns({ ...left, self: { ...left.self, joined: true } }, true), []);
+		assert.deepEqual(bm.besideColumns({ ...left, self: { ...left.self, joined: true } }), []);
+		// A dial that never held a strip's copy is beside none.
+		assert.deepEqual(bm.besideColumns({ ...left, self: { ...left.self, groupId: null } }), []);
 		// The strip it left runs with a dial outside its dials: that one stayed too.
-		assert.deepEqual(bm.stayedColumns({ ...left, slots: left.slots.map((x) => (x.column === 3 ? { ...x, state: "outside" } : x)) }, true), [0, 2, 3]);
+		assert.deepEqual(bm.besideColumns({ ...left, slots: left.slots.map((x) => (x.column === 3 ? { ...x, state: "outside" } : x)) }), [0, 2, 3]);
 	});
 
 	it("never says the plugin places a dial", () => {

@@ -225,7 +225,7 @@ A row of circles under the layout choice shows the deck's dials while you make a
 
 A missing dial (taken off the deck, hidden by a dial stack, or on another page) leaves a gap, and the slice next to it says **Dial 3 missing**. The strip draws in full when the dial comes back. A strip comes back by itself when its deck reconnects; a dial removed while the deck was away stays missing. A strip set up for a + XL does not draw on a +, and the other way round: **Use this deck's dials** sets it up for the deck it is on.
 
-Choose **Independent dials** on a dial in a strip and that dial leaves at once; the rest of the strip keeps running and shows the gap. Its panel then offers **Rejoin** and **Every dial leaves** (**Restore the strip** once no other dial is in it). **Rejoin** or **Restore the strip** brings back the newest setup any of its dials holds. A dial off screen when every dial leaves is not changed: the panel says how many, and it comes back in the strip when it shows again.
+Choose **Independent dials** on a dial in a strip and that dial leaves at once; the rest of the strip keeps running and shows the gap. Its panel then says **Dial 3 left the strip** and offers **Rejoin** and **Every dial leaves** (**Restore the strip** once no other dial is in it and more than one dial left). Choosing **Whole strip** or **Equal split** there rejoins too. While other dials are still in the strip a dial left, no new strip is made on that dial. **Rejoin** or **Restore the strip** brings back the newest setup any of its dials holds. A dial off screen when every dial leaves is not changed: the panel says how many, and it comes back in the strip when it shows again.
 
 ## Copies and other decks
 
@@ -243,7 +243,7 @@ When a pasted copy is taken that way, removing the pasted dial before your next 
 
 The check can also ask about a dial that was not pasted, where 1.8.0 never asked:
 
-- a dial of the strip that the plugin sees for the first time since it started, more than a second after the others, holding a newer setup than they do (a dial stack turned to its strip face after a restart, for example). Each such dial asks for itself. **Use this dial's copy** brings its setup to the strip. **Keep the strip's setup** drops that dial's copy and leaves the dial out of the strip until you add it again.
+- a dial of the strip that the plugin sees for the first time since it started, more than a second after the others, holding a newer setup than they do (a dial stack turned to its strip face after a restart, for example). Each such dial asks for itself, and its other layout choices wait until you answer. **Use this dial's copy** brings its setup to the strip. **Keep the strip's setup** drops that dial's copy and leaves the dial out of the strip until you add it again.
 - the dials of a page or profile you switch to, when that page shows a newer copy of the strip, the plugin has not shown it since it started, and the app reports the old page gone more than a second after it shows the new one. I have not seen which order or timing the app uses.
 
 Two smaller things. A pasted copy with a lower revision than the strip's dials on screen joins the strip and takes its setup at the next edit. A pasted dial that had left its strip shows **Rejoin**, and **Rejoin** brings the newest setup any of its dials on screen holds.

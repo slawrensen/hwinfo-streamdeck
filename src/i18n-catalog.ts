@@ -306,7 +306,6 @@ export const PANEL = {
 			dialElsewhere: "Dial {n} is in another strip",
 			dialOutside: "Dial {n} is outside the strip",
 			dialIn: "Dial {n} is in the strip",
-			dialStayed: "Dial {n} is still in the strip this dial left",
 			thisStrip: "This strip",
 			dialsMissing: "Dials {dials} are missing",
 			dialRun: "{from} to {to}",
@@ -315,7 +314,6 @@ export const PANEL = {
 			markDial: "Dial {n}, {state}",
 			markSelf: "this dial",
 			markIn: "in this strip",
-			markStayed: "still in the strip this dial left",
 			markMissing: "missing, add a Sensor Dial",
 			markLeft: "left the strip",
 			markElsewhere: "in another strip",
@@ -323,6 +321,7 @@ export const PANEL = {
 			markNotIn: "not in a strip",
 			markCopy: "holds a different copy of this strip",
 			actionRejoin: "Rejoin",
+			choiceFirst: "Choose Keep the strip's setup or Use this dial's copy first.",
 			actionMove: "Move here",
 			actionInclude: "Include",
 			// Build screens: the link, its list and its one button.

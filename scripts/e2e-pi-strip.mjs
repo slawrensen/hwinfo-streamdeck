@@ -3325,18 +3325,18 @@ try {
 		}
 		// A new strip remembered on the dial that left (its panel previewed
 		// one): the panel does not take the draft over. It opens on
-		// Independent dials with the line that ends in Rejoin, and the plugin
-		// forgets the draft.
+		// Independent dials with the line that ends in Rejoin. The draft is the
+		// deck's, and is left for a dial that can make it.
 		await open("dial-strip-member");
 		await choose("independent");
 		await waitFor("the left line", () => visible("strip-restore"), 4000);
 		sim.strip.ctl.handlePi(sim.context, { event: "stripGet", requestId: "memo", draft: { layout: "whole", patch: [], baseRev: 0 } });
 		await sleep(200);
 		await open("dial-strip-member", undefined, { keep: true });
-		await waitFor("a new strip remembered on the dial that left: the left line, not the draft", async () => (await checked()) === "independent" && (await visible("strip-restore")) && (sim.strip.ctl.draftOf(sim.context) ?? null) === null, 4000).catch(() => {});
+		await waitFor("a new strip remembered on the dial that left: the left line, not the draft", async () => (await checked()) === "independent" && (await visible("strip-restore")), 4000).catch(() => {});
 		{
 			const opened = { checked: await checked(), restore: await visible("strip-restore"), rejoin: await visible("strip-rejoin"), bar: await visible("strip-bar"), box: await visible("strip-build-box"), note: await note(), draft: sim.strip.ctl.draftOf(sim.context) ?? null, memo: sim.strip.ctl.memoOf(sim.context) ?? null };
-			check("a new strip remembered on the dial that left: the panel opens on Independent dials with the line that ends in Rejoin, offers no strip to make, and the plugin forgets the draft", opened.checked === "independent" && opened.restore && opened.rejoin && !opened.bar && !opened.box && opened.draft === null && opened.memo === null, JSON.stringify(opened));
+			check("a new strip remembered on the dial that left: the panel opens on Independent dials with the line that ends in Rejoin, offers no strip to make, and the draft its own stale draft goes", opened.checked === "independent" && opened.restore && opened.rejoin && !opened.bar && !opened.box && opened.draft === null, JSON.stringify(opened));
 		}
 		// The strip's layout chosen there rejoins: the panel shows the strip
 		// on the deck, and the next panel there opens with nothing remembered.
@@ -3382,10 +3382,10 @@ try {
 		sim.strip.ctl.handlePi(sim.context, { event: "stripGet", requestId: "memo", draft: { layout: "split", patch: [], baseRev: 0 } });
 		await sleep(200);
 		await open("dial-strip-member", undefined, { keep: true });
-		await waitFor("an Equal split remembered on the dial that left: the left line, not the draft", async () => (await checked()) === "independent" && (await visible("strip-restore")) && (sim.strip.ctl.draftOf(sim.context) ?? null) === null, 4000).catch(() => {});
+		await waitFor("an Equal split remembered on the dial that left: the left line, not the draft", async () => (await checked()) === "independent" && (await visible("strip-restore")), 4000).catch(() => {});
 		{
 			const opened = { checked: await checked(), restore: await visible("strip-restore"), rejoin: await visible("strip-rejoin"), bar: await visible("strip-bar"), box: await visible("strip-build-box"), note: await note(), draft: sim.strip.ctl.draftOf(sim.context) ?? null, memo: sim.strip.ctl.memoOf(sim.context) ?? null };
-			check("an Equal split remembered on the dial that left: the panel opens on Independent dials with the line that ends in Rejoin, offers no strip to make, and the plugin forgets the split", opened.checked === "independent" && opened.restore && opened.rejoin && !opened.bar && !opened.box && opened.draft === null && opened.memo === null, JSON.stringify(opened));
+			check("an Equal split remembered on the dial that left: the panel opens on Independent dials with the line that ends in Rejoin, offers no strip to make, and the split its own stale draft goes", opened.checked === "independent" && opened.restore && opened.rejoin && !opened.bar && !opened.box && opened.draft === null, JSON.stringify(opened));
 		}
 		await fromDraft("back to a layout (a remembered Equal split)", "whole", "split");
 		// A dial that left and then holds a pasted copy of a strip setup has
@@ -3447,6 +3447,11 @@ try {
 		sim.strip.openMember(3);
 		await open("dial-strip-member", undefined, { keep: true });
 		await waitFor("the pasted copy's choice", () => visible("strip-resolve"), 4000).catch(() => {});
+		const asked0 = await checked();
+		{
+			const layouts = await layoutsNow();
+			check("pasted on appear: every layout but the one shown waits for the choice, so no strip is made over the pasted copy", layouts.every(([value, disabled]) => disabled === (value !== asked0)) && !(await visible("strip-bar")), JSON.stringify(layouts));
+		}
 		const asked = { text: await text("strip-resolve-text"), keep: await visible("strip-keep-group"), use: await visible("strip-use-dial"), rejoin: await visible("strip-rejoin"), checked: await checked() };
 		check("pasted on appear: the pasted dial's panel asks Keep the strip's setup or Use this dial's copy, with no Rejoin", asked.keep && asked.use && !asked.rejoin && asked.text === "This dial holds a different copy of a strip setup (pasted, or from a copied profile). The strip keeps its own setup until you choose.", JSON.stringify(asked));
 		const resolves0 = sim.piMessages.filter((m) => m.event === "sendToPlugin" && m.payload?.event === "stripResolve").length;

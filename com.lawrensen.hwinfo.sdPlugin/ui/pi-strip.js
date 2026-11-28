@@ -263,9 +263,13 @@
 	 * still in (it left, or a pasted copy waits for its choice). No strip is
 	 * made here meanwhile (the plugin refuses it): the panel shows the line
 	 * that ends in Rejoin, or the choice. */
-	const heldBeside = (state = st) => model.stayedColumns(state, true).length > 0;
+	const heldBeside = (state = st) => model.besideColumns(state).length > 0;
+	/** This dial holds a different copy of a strip setup (pasted, or from a
+	 * copied profile) and its question waits: Keep the strip's setup or Use
+	 * this dial's copy comes before any layout. */
+	const copyWaits = (state = st) => isDoc(state?.self?.foreign);
 	/** A strip being made: a layout chosen on a dial with no running strip. */
-	const making = () => st !== null && st.device?.strip === true && !live() && newLayout !== null && !heldBeside();
+	const making = () => st !== null && st.device?.strip === true && !live() && newLayout !== null && !heldBeside() && !copyWaits();
 	/** This dial left a strip that still runs on this deck, and holds that
 	 * strip's own copy (not a different one): a layout chosen here rejoins. */
 	const leftLive = () => st !== null && st.self?.joined === false && typeof st.self?.groupId === "string" && st.self.foreign === null && st.group?.live === true;
@@ -277,7 +281,9 @@
 		else {
 			leaving = false;
 			leaveOwed = false;
-			choice = rejoinLayout ?? newLayout ?? "independent";
+			// Beside its running strip no strip is made here: the radio stays on
+			// Independent dials, where the line that ends in Rejoin shows.
+			choice = rejoinLayout ?? (heldBeside() || copyWaits() ? null : newLayout) ?? "independent";
 		}
 	}
 
@@ -447,9 +453,14 @@
 		// A new-strip draft remembered from another dial's panel (or this one
 		// before a reload) is taken over once.
 		// Not on a dial that holds a copy of a strip still running here: that
-		// panel shows Rejoin (or the choice), and the plugin forgets the draft.
-		if (!memoAdopted && !live() && isDoc(p.draft) && p.device?.strip === true && heldBeside(p)) ask({ draft: null });
-		else if (!memoAdopted && !live() && isDoc(p.draft) && p.device?.strip === true) {
+		// panel shows Rejoin (or the choice). The draft is left as it is: it
+		// is the deck's, and another dial's panel may be making it.
+		const noStripHere = heldBeside(p) || copyWaits(p);
+		// A draft this dial's own panel left with the plugin before (it shows
+		// as the preview) goes: nothing is made here, and it would draw over
+		// the strip once this dial is back.
+		if (!live() && noStripHere && !draftSent && p.preview?.kind === "draft") ask({ draft: null });
+		if (!memoAdopted && !live() && isDoc(p.draft) && p.device?.strip === true && !noStripHere) {
 			newLayout = p.draft.layout === "split" ? "split" : "whole";
 			const patch = Array.isArray(p.draft.patch) ? p.draft.patch : [];
 			make = patch.length > 0 ? { patch } : null;
@@ -968,12 +979,13 @@
 		// While a leave or a rejoin is on its way the layout waits for its answer.
 		const radioHadFocus = ui.radios.includes(document.activeElement);
 		const waiting = leaving || pending?.op === "leave" || rejoinLayout !== null;
-		// A dial that holds a copy of a strip still running here and cannot
-		// rejoin by a layout (a pasted copy waits for its choice) makes none.
-		const choiceFirst = strip && st !== null && heldBeside() && !leftLive();
+		// A pasted copy that waits for its choice holds every other layout,
+		// and so does a dial beside its running strip that a layout cannot
+		// bring back.
+		const choiceFirst = strip && st !== null && (copyWaits() || (heldBeside() && !leftLive()));
 		for (const r of ui.radios) {
-			r.disabled = !strip || st === null || waiting || (choiceFirst && r.value !== "independent");
-			const why = r.disabled && choiceFirst && isDoc(st.self.foreign) ? "Choose Keep the strip's setup or Use this dial's copy first." : "";
+			r.disabled = !strip || st === null || waiting || (choiceFirst && r.value !== choice);
+			const why = r.disabled && choiceFirst && copyWaits() ? T("pi.strip.choiceFirst", "Choose Keep the strip's setup or Use this dial's copy first.") : "";
 			const label = r.closest("label");
 			if (label !== null && label.title !== why) label.title = why;
 			const on = r.value === choice;
@@ -1336,14 +1348,19 @@
 	function renderRestore(strip, self) {
 		const active = document.activeElement;
 		const hadFocus = active !== null && ui.restore.contains(active);
-		const on = strip && choice === "independent" && self.joined !== true && isDoc(st?.group) && self.foreign === null;
+		// A dial whose place on the deck is not known yet has no number to
+		// name and none to send: the line waits for it.
+		const on = strip && choice === "independent" && self.joined !== true && isDoc(st?.group) && self.foreign === null && self.column >= 0;
 		showEl(ui.restore, on);
 		const buttons = [ui.rejoin, ui.leaveAll, ui.restoreAll];
 		if (on) {
 			setText(ui.restoreText, T("pi.strip.dialLeft", "Dial {n} left the strip", { n: self.column + 1 }));
 			const othersIn = st.group.live === true && (st.slots ?? []).some((s) => !s.self && (s.state === "joined" || s.state === "outside"));
 			showEl(ui.leaveAll, othersIn);
-			showEl(ui.restoreAll, !othersIn);
+			// Restore the strip brings back every dial that left: with this
+			// dial the only one, Rejoin is that already.
+			const othersLeft = (st.slots ?? []).some((s) => !s.self && s.state === "dormant" && s.groupId === self.groupId);
+			showEl(ui.restoreAll, !othersIn && othersLeft);
 		}
 		if (hadFocus && (!on || active.closest("[hidden]") !== null)) {
 			const shown = on ? buttons.filter((b) => !b.hidden) : [];
@@ -1903,7 +1920,7 @@
 	 * another strip keeps the list until a layout is chosen, where the line
 	 * and the note say what it takes. */
 	function listFits() {
-		if (declined || justMade || leftLive() || model.stayedColumns(st, true).length > 0) return false;
+		if (declined || justMade || leftLive() || heldBeside()) return false;
 		if (newLayout === "whole") return true;
 		return newLayout === null && !isDoc(st.group) && slotsBlock() === null;
 	}
@@ -2082,7 +2099,7 @@
 	 * reading only; an Equal split this PC's pairs, then Choose each half. */
 	function startOptions() {
 		if (newLayout === "split") return [...(splitStarts() ?? []).map((s) => ({ id: s.id, name: s.name })), { id: "own", name: T("pi.strip.startOwn", "Choose each half") }];
-		const listed = !justMade && !leftLive() && model.stayedColumns(st, true).length === 0 && (newStripScreens()?.length ?? 0) > 0;
+		const listed = !justMade && !leftLive() && !heldBeside() && (newStripScreens()?.length ?? 0) > 0;
 		return [...(listed ? [{ id: "screens", name: T("pi.strip.startScreens", "Screens for this PC") }] : []), { id: "one", name: T("pi.strip.oneReadingOnly", "One reading only") }];
 	}
 	const startNow = () => (newLayout === "split" ? splitNow(splitStarts() ?? []) : proposal !== null && !proposal.running ? "screens" : "one");
@@ -2533,7 +2550,7 @@
 			}
 			// A pasted copy beside its strip waits for its choice (the radios
 			// say so, render): no strip is made over it.
-			if (value !== "independent" && heldBeside()) return render();
+			if (copyWaits() || (value !== "independent" && heldBeside())) return render();
 			newLayout = value === "independent" ? null : value;
 			if (newLayout !== "whole") make = null;
 			if (newLayout === null) {

@@ -259,8 +259,13 @@
 	const liveLayout = () => (live() && st.group.config.layout === "split" ? "split" : "whole");
 	/** A running strip, shown and edited in place. */
 	const editing = () => live() && !leaving && working !== null;
+	/** This dial holds a copy of a strip that other dials on this deck are
+	 * still in (it left, or a pasted copy waits for its choice). No strip is
+	 * made here meanwhile (the plugin refuses it): the panel shows the line
+	 * that ends in Rejoin, or the choice. */
+	const heldBeside = (state = st) => model.stayedColumns(state, true).length > 0;
 	/** A strip being made: a layout chosen on a dial with no running strip. */
-	const making = () => st !== null && st.device?.strip === true && !live() && newLayout !== null;
+	const making = () => st !== null && st.device?.strip === true && !live() && newLayout !== null && !heldBeside();
 	/** This dial left a strip that still runs on this deck, and holds that
 	 * strip's own copy (not a different one): a layout chosen here rejoins. */
 	const leftLive = () => st !== null && st.self?.joined === false && typeof st.self?.groupId === "string" && st.self.foreign === null && st.group?.live === true;
@@ -441,7 +446,10 @@
 		}
 		// A new-strip draft remembered from another dial's panel (or this one
 		// before a reload) is taken over once.
-		if (!memoAdopted && !live() && isDoc(p.draft) && p.device?.strip === true) {
+		// Not on a dial that holds a copy of a strip still running here: that
+		// panel shows Rejoin (or the choice), and the plugin forgets the draft.
+		if (!memoAdopted && !live() && isDoc(p.draft) && p.device?.strip === true && heldBeside(p)) ask({ draft: null });
+		else if (!memoAdopted && !live() && isDoc(p.draft) && p.device?.strip === true) {
 			newLayout = p.draft.layout === "split" ? "split" : "whole";
 			const patch = Array.isArray(p.draft.patch) ? p.draft.patch : [];
 			make = patch.length > 0 ? { patch } : null;
@@ -900,15 +908,6 @@
 	function slotsBlock() {
 		const missing = st.slots.filter((s) => s.state === "none").map((s) => s.column);
 		if (missing.length > 0) return `${dialList(missing)} ${missing.length === 1 ? "needs" : "need"} a Sensor Dial before this layout can be made. Drag one there in the Stream Deck app.`;
-		// Dials still in the strip this dial left: no new strip takes them
-		// (the plugin refuses it); Rejoin brings this dial back to them. A
-		// pasted copy on this dial waits for its choice first: until then
-		// there is no Rejoin, and the choice is what shows.
-		const stayed = model.stayedColumns(st, true);
-		if (stayed.length > 0) {
-			const what = `${dialList(stayed)} ${stayed.length === 1 ? "is" : "are"} still in the strip this dial left.`;
-			return isDoc(st.self.foreign) ? `${what} Choose Keep the strip's setup or Use this dial's copy first.` : `${what} Choose Independent dials, then Rejoin.`;
-		}
 		const taken = st.slots.filter((s) => s.state === "other" && !take.has(s.column)).map((s) => s.column);
 		if (taken.length > 0) return `${dialList(taken)} ${taken.length === 1 ? "is" : "are"} in another strip. Tick Include beside the dials to move ${taken.length === 1 ? "it" : "them"} here.`;
 		return null;
@@ -969,8 +968,14 @@
 		// While a leave or a rejoin is on its way the layout waits for its answer.
 		const radioHadFocus = ui.radios.includes(document.activeElement);
 		const waiting = leaving || pending?.op === "leave" || rejoinLayout !== null;
+		// A dial that holds a copy of a strip still running here and cannot
+		// rejoin by a layout (a pasted copy waits for its choice) makes none.
+		const choiceFirst = strip && st !== null && heldBeside() && !leftLive();
 		for (const r of ui.radios) {
-			r.disabled = !strip || st === null || waiting;
+			r.disabled = !strip || st === null || waiting || (choiceFirst && r.value !== "independent");
+			const why = r.disabled && choiceFirst && isDoc(st.self.foreign) ? "Choose Keep the strip's setup or Use this dial's copy first." : "";
+			const label = r.closest("label");
+			if (label !== null && label.title !== why) label.title = why;
 			const on = r.value === choice;
 			if (r.checked !== on) r.checked = on;
 		}
@@ -2526,6 +2531,9 @@
 				}
 				return render();
 			}
+			// A pasted copy beside its strip waits for its choice (the radios
+			// say so, render): no strip is made over it.
+			if (value !== "independent" && heldBeside()) return render();
 			newLayout = value === "independent" ? null : value;
 			if (newLayout !== "whole") make = null;
 			if (newLayout === null) {

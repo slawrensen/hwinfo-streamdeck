@@ -1025,6 +1025,10 @@
 		// line (renderStart) keeps the focus it had.
 		if (had === ui.start && document.activeElement !== ui.start && drawn(ui.start)) ui.start.focus({ preventScroll: true });
 		handFocus(had);
+		// A control of a strip being made that had focus and went because
+		// the strip this dial left runs again, or a copy waits: focus goes
+		// to Rejoin, else to the layout shown.
+		if (had !== null && hiddenNow(had) && !live() && (heldBeside() || copyWaits()) && (document.activeElement === null || document.activeElement === document.body)) (drawn(ui.rejoin) ? ui.rejoin : ui.radios.find((r) => r.checked && !r.disabled))?.focus({ preventScroll: true });
 		hw.scheduleRender(); // the fold summary
 	}
 
@@ -1363,10 +1367,7 @@
 			setText(ui.restoreText, T("pi.strip.dialLeft", "Dial {n} left the strip", { n: self.column + 1 }));
 			const othersIn = st.group.live === true && (st.slots ?? []).some((s) => !s.self && (s.state === "joined" || s.state === "outside"));
 			showEl(ui.leaveAll, othersIn);
-			// Restore the strip brings back every dial that left: with this
-			// dial the only one, Rejoin is that already.
-			const othersLeft = (st.slots ?? []).some((s) => !s.self && s.state === "dormant" && s.groupId === self.groupId);
-			showEl(ui.restoreAll, !othersIn && othersLeft);
+			showEl(ui.restoreAll, !othersIn);
 		}
 		if (hadFocus && (!on || active.closest("[hidden]") !== null)) {
 			const shown = on ? buttons.filter((b) => !b.hidden) : [];

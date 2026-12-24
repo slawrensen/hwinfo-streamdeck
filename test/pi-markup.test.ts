@@ -399,3 +399,28 @@ describe("the strip's Scale from and Scale to carry no standing help line", () =
 		});
 	}
 });
+
+describe("Advanced is written once in each sensor panel", () => {
+	/** The page from its Advanced fold to the end. */
+	const tailOf = (page: string): string => {
+		const html = readFileSync(join(UI_DIR, page), "utf8");
+		const start = html.indexOf('id="sec-advanced"');
+		assert.ok(start > 0, `${page} has its Advanced fold`);
+		return html.slice(start);
+	};
+
+	it("the dial's copy is the key's but for the words that name the action and the strip's two scripts, so an edit goes in both", () => {
+		let dial = tailOf("sensor-dial.html");
+		const swap = (theDials: string | RegExp, theKeys: string): void => {
+			assert.equal(dial.split(theDials).length, 2, `one ${theDials} on the dial's page`);
+			dial = dial.replace(theDials, theKeys);
+		};
+		swap(">This dial's settings</label>", ">This key's settings</label>");
+		swap('aria-label="Copy this dial\'s settings"', 'aria-label="Copy this key\'s settings"');
+		swap(">Replace this dial's settings</button>", ">Replace this key's settings</button>");
+		swap("Copy one to back a dial up,", "Copy one to back a layout up,");
+		swap(/\t\t<script src="pi-strip-model\.js\?v=[^"]*"><\/script>\n/, "");
+		swap(/\t\t<script src="pi-strip\.js\?v=[^"]*"><\/script>\n/, "");
+		assert.equal(dial, tailOf("sensor-reading.html"));
+	});
+});

@@ -19,6 +19,7 @@ import { buildSupportReport } from "./diagnostics";
 import { handleEditorRequest } from "./editors/editor-runtime";
 import type { HwinfoUnavailableReason, Reading } from "./hwinfo/types";
 import { t } from "./i18n";
+import type { PageView } from "./page-fill";
 import { panelFolds, panelKindOf } from "./panel-folds";
 import type { SensorSnapshot } from "./hwinfo/types";
 import { poller, type PollerStatus } from "./poller";
@@ -158,6 +159,11 @@ type PreviewPayload = {
 	 * `status` is "joined" the face is this dial's strip slice and the
 	 * individual reading above is dormant. */
 	strip?: PreviewStrip;
+	/** An empty key only, while data is live: its page, for the card. */
+	page?: PageView;
+	/** A fill on this deck that can still be taken back: how many keys hold
+	 * what it wrote, and how many it left empty. */
+	undo?: { count: number; left: number };
 };
 
 /** A dial's strip role, for the panel's header and status. */
@@ -317,6 +323,8 @@ export type StripStatePayload = {
  * panel (bounded messages); the panel is told to clear its picture instead
  * of keeping an older frame. */
 const MAX_FACE_CHARS = 64 * 1024;
+/** `face` as the panel may get it: "" when it is over the limit. */
+export const boundedFace = (face: string): string => (face.length <= MAX_FACE_CHARS ? face : "");
 
 export type PreviewExtras = {
 	context?: string;
@@ -332,6 +340,9 @@ export type PreviewExtras = {
 	alerts?: DialAlertView;
 	/** Dial only, for a dial holding a strip copy (see PreviewPayload.strip). */
 	strip?: PreviewStrip;
+	/** Key only (see PreviewPayload.page and undo). */
+	page?: PageView;
+	undo?: { count: number; left: number };
 	/** Dial only: the instance's stat mode and session statistics, so the
 	 * format overflow note measures the number the face draws after a tap
 	 * (MIN/MAX/AVG), not only the live value. */
@@ -500,11 +511,13 @@ export function buildPreview(status: PollerStatus, settings: PreviewSettings | u
 		payload.kind = extras.kind;
 	}
 	if (extras.face !== undefined && extras.face !== "") {
-		payload.face = extras.face.length <= MAX_FACE_CHARS ? extras.face : "";
+		payload.face = boundedFace(extras.face);
 	}
 	if (extras.strip !== undefined) {
 		payload.strip = extras.strip;
 	}
+	if (extras.page !== undefined) payload.page = extras.page;
+	if (extras.undo !== undefined) payload.undo = extras.undo;
 	if (status.state !== "unavailable") {
 		payload.source = status.source;
 		if (extras.holding === true) {
@@ -748,7 +761,7 @@ export function forgetPanelFace(): void {
  *  (the manifestId check keeps each action class feeding only its own PI).
  *  `faceOf` reads the frame the action last sent to the device; nothing is
  *  rendered for the panel, so a closed panel costs no work at all. */
-export function pushPreviewToPi(status: PollerStatus, manifestId: string | undefined, instances: { get(id: string): { settings: PreviewSettings; alertShown?: DialAlertView } | undefined }, alertsRecolor: boolean, faceOf?: (id: string) => string | undefined, extrasOf?: (id: string) => Pick<PreviewExtras, "keyAlerts" | "strip" | "dialStats">): void {
+export function pushPreviewToPi(status: PollerStatus, manifestId: string | undefined, instances: { get(id: string): { settings: PreviewSettings; alertShown?: DialAlertView } | undefined }, alertsRecolor: boolean, faceOf?: (id: string) => string | undefined, extrasOf?: (id: string) => Pick<PreviewExtras, "keyAlerts" | "page" | "undo" | "strip" | "dialStats">): void {
 	const piAction = streamDeck.ui.action;
 	if (piAction === undefined || piAction.manifestId !== manifestId) {
 		return;

@@ -259,6 +259,7 @@ streamDeck.devices.onDeviceDidDisconnect((ev) => {
 	// The strip members on that deck leave their groups with it; the rest
 	// keep drawing (a willDisappear may never come for a gone deck).
 	sensorDialAction.deviceDisconnected(ev.device.id);
+	sensorReadingAction.deviceDisconnected(ev.device.id);
 });
 // deviceDidChange (grid resizes on Mobile/Virtual decks) is a Stream Deck
 // 7.0 API and the SDK refuses to register it while the manifest floor is

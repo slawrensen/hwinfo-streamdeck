@@ -220,7 +220,9 @@ describe("readings this action draws that HWiNFO does not list", () => {
 		const p = buildPreview(ok, quad, true, { kind: "key" });
 		assert.deepEqual(p.missingKeys, [{ key: GONE[0], slot: "2" }, { key: GONE[1], slot: "4" }]);
 		assert.equal(p.missing, false, "the older flag still speaks for the first reading alone");
-		assert.equal(p.standInBasis, globalFieldSignature(undefined), "the basis a press on it sends");
+		assert.equal(p.standInBasis, globalFieldSignature(undefined), "the basis a press on it sends: no list stored");
+		const stored = [{ from: GONE[2], to: "cpu:0:0", unit: "°C", sensorType: 1 }];
+		assert.equal(buildPreview(ok, quad, true, { kind: "key", standIns: stored }).standInBasis, globalFieldSignature(stored), "and the stored list's, as the plugin last knows it");
 		const single = { ...quad, keyLayout: "single" };
 		assert.equal(buildPreview(ok, single, true, { kind: "key" }).missingKeys, undefined);
 		assert.deepEqual(buildPreview(stale, { readingKey: GONE[2] }, true, { kind: "key" }).missingKeys, [{ key: GONE[2], slot: "1" }], "a held list still says what it lacks");

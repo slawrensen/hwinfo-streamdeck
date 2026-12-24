@@ -350,6 +350,9 @@ export type PreviewExtras = {
 	/** Dial only, joined to a strip: the readings the strip names, which
 	 * the dial draws in place of its own (drawnReadingKeys). */
 	stripKeys?: readonly string[];
+	/** The stored readingStandIns value, as the plugin last knows it: what
+	 * the basis of a press is taken from (PreviewPayload.standInBasis). */
+	standIns?: unknown;
 	/** Dial only: the instance's stat mode and session statistics, so the
 	 * format overflow note measures the number the face draws after a tap
 	 * (MIN/MAX/AVG), not only the live value. */
@@ -509,7 +512,7 @@ let standInBasis: { of: unknown; signature: string } | undefined;
  * a press. Nothing is added for an action whose readings are all listed,
  * and nothing here changes from tick to tick.
  */
-function guideFacts(payload: PreviewPayload, snapshot: SensorSnapshot, drawn: readonly DrawnKey[]): void {
+function guideFacts(payload: PreviewPayload, snapshot: SensorSnapshot, drawn: readonly DrawnKey[], stored: unknown): void {
 	const missing: DrawnKey[] = [];
 	const standIn: { from: string; to: string }[] = [];
 	for (const d of drawn) {
@@ -523,7 +526,6 @@ function guideFacts(payload: PreviewPayload, snapshot: SensorSnapshot, drawn: re
 		payload.uses = drawnUses((missing[0] as DrawnKey).key);
 	}
 	if (standIn.length > 0) payload.standIn = standIn.slice(0, MAX_GUIDE_KEYS);
-	const stored = latestGlobalSettings()?.readingStandIns;
 	if (standInBasis === undefined || standInBasis.of !== stored) standInBasis = { of: stored, signature: globalFieldSignature(stored) };
 	payload.standInBasis = standInBasis.signature;
 }
@@ -572,7 +574,7 @@ export function buildPreview(status: PollerStatus, settings: PreviewSettings | u
 	}
 	const readingKey = settings?.readingKey;
 	if (status.state !== "unavailable" && settings !== undefined && extras.kind !== undefined) {
-		guideFacts(payload, status.snapshot, drawnReadingKeys(extras.kind, settings, extras.stripKeys));
+		guideFacts(payload, status.snapshot, drawnReadingKeys(extras.kind, settings, extras.stripKeys), extras.standIns);
 	}
 	if (status.state === "unavailable" || settings === undefined || readingKey === undefined || readingKey === "") {
 		return payload;
@@ -813,7 +815,7 @@ export function pushPreviewToPi(status: PollerStatus, manifestId: string | undef
 	}
 	const kind = alertsRecolor ? "key" : "dial";
 	const more = state === undefined ? {} : (extrasOf?.(piAction.id) ?? {});
-	const preview = buildPreview(status, state?.settings, alertsRecolor, { context: piAction.id, kind, face: changed ? current : undefined, holding: poller.isHolding(), alerts: alertsRecolor ? undefined : state?.alertShown, ...more });
+	const preview = buildPreview(status, state?.settings, alertsRecolor, { context: piAction.id, kind, face: changed ? current : undefined, holding: poller.isHolding(), alerts: alertsRecolor ? undefined : state?.alertShown, standIns: latestGlobalSettings()?.readingStandIns, ...more });
 	const body = JSON.stringify(preview);
 	if (body === lastPanelFace.preview) {
 		return; // nothing new for the panel this tick

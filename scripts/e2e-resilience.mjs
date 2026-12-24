@@ -12,11 +12,17 @@
 //   provider EXITS    → stale → probe-reopen fails → "Start HWiNFO"
 //   new provider      → same selected reading, with advancing values again
 //
+// Then a log file that cannot be written: held by another program from
+// before the start, held mid-run, read-only mid-run. The plugin starts and
+// keeps drawing each time, and logs again once the file is free.
+//
 // Run with `npm run e2e:resilience` (after `npm run build`).
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
+import { createRequire } from "node:module";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
@@ -144,6 +150,101 @@ async function startFake(name) {
 	return record;
 }
 
+// --- a log file that cannot be written -----------------------------------------
+// A backup, an antivirus scan or a log viewer opens files with the sharing it
+// chooses; Node always shares everything, so the handle comes from the API.
+const k32 = createRequire(import.meta.url)("koffi").load("kernel32.dll");
+const CreateFileW = k32.func("__stdcall", "CreateFileW", "int64", ["str16", "uint32", "uint32", "void*", "uint32", "uint32", "void*"]);
+const CloseHandle = k32.func("__stdcall", "CloseHandle", "int32", ["int64"]);
+const GENERIC_READ = 0x80000000;
+const SHARE_READ = 1;
+const SHARE_WRITE = 2;
+const OPEN_EXISTING = 3;
+function holdOpen(file, share) {
+	const handle = CreateFileW(file, GENERIC_READ, share, null, OPEN_EXISTING, 0, null);
+	assert.notEqual(BigInt(handle), -1n, `could not hold ${file}`);
+	return () => CloseHandle(handle);
+}
+const LOG_CASES = [
+	// No delete sharing: the SDK's start-time rename of the old log fails.
+	{ name: "held without delete sharing from before the start", atStart: true, block: (file) => holdOpen(file, SHARE_READ | SHARE_WRITE) },
+	// No write sharing: the next line cannot open the file.
+	{ name: "held without write sharing mid-run", atStart: false, block: (file) => holdOpen(file, SHARE_READ) },
+	{ name: "read-only mid-run", atStart: false, block: (file) => {
+		fs.chmodSync(file, 0o444);
+		return () => fs.chmodSync(file, 0o666);
+	} }
+];
+
+/** One plugin process in its own copy of the plugin folder (the log folder
+ * belongs to the running copy). Turning a page logs two lines by itself: the
+ * last key leaving stops the poller, the next one starts it. */
+async function logCase({ name, atStart, block }, root, index) {
+	const dir = path.join(root, String(index), "com.lawrensen.hwinfo.sdPlugin");
+	fs.cpSync(pluginDir, dir, { recursive: true });
+	fs.rmSync(path.join(dir, "logs"), { recursive: true, force: true });
+	const log = path.join(dir, "logs", "com.lawrensen.hwinfo.0.log");
+	const rotated = path.join(dir, "logs", "com.lawrensen.hwinfo.1.log");
+	const OLD = "a line from the run before\n";
+	fs.mkdirSync(path.dirname(log));
+	fs.writeFileSync(log, OLD);
+	const stops = () => fs.readFileSync(log, "utf8").split("Stopped (no visible actions)").length - 1;
+
+	const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+	await waitUntil(() => server.address() !== null, 5000);
+	let socket = null;
+	const live = new Set();
+	const key = (event, context) => socket?.send(JSON.stringify({ event, action: "com.lawrensen.hwinfo.reading", context, device: "dev1", payload: { settings, coordinates: { column: 0, row: 0 }, controller: "Keypad", isInMultiAction: false } }));
+	server.on("connection", (ws) => {
+		socket = ws;
+		ws.on("error", (error) => { collectorError = error; });
+		ws.on("message", (data) => {
+			const msg = JSON.parse(data.toString());
+			if (msg.event === "registerPlugin") key("willAppear", "page-1");
+			else if (msg.event === "getGlobalSettings") ws.send(JSON.stringify({ event: "didReceiveGlobalSettings", payload: { settings: {} } }));
+			else if (msg.event === "setImage" && decodeSvg(msg.payload?.image)?.includes("Test Temp")) live.add(msg.context);
+		});
+	});
+
+	let release = atStart ? block(log) : null;
+	const child = own(spawn(process.execPath, pluginArgv(server.address().port, "e2e-resilience-log", buildInfo({ devices: [{ id: "dev1", name: "Harness Deck", size: { columns: 5, rows: 3 }, type: 0 }] })), {
+		cwd: dir,
+		env: { ...process.env, HWINFO_SM2_NAME: MAPPING_NAME, HWINFO_SM2_MUTEX_NAME: MUTEX_NAME, HWINFO_VSB_KEY: `Software\\HwinfoE2E_NoVSB_${process.pid}`, HWINFO_LOG_LEVEL: "info" },
+		stdio: ["ignore", "inherit", "inherit"], windowsHide: true
+	}), `plugin with its log ${name}`);
+	const drawn = async (context) => {
+		await waitUntil(() => live.has(context) || child.exit !== null, 6000);
+		return live.has(context) && child.exit === null;
+	};
+	const turnPage = async (from, to) => {
+		key("willDisappear", from);
+		key("willAppear", to);
+		return drawn(to);
+	};
+	const state = () => (child.exit === null ? "running" : `exited with code ${child.exit.code}`);
+	try {
+		check(`log ${name}: the plugin starts and draws`, await drawn("page-1"), state());
+		// A start that can rename does: the old log moved up one number.
+		if (atStart) check(`log ${name}: the old log stays where it is and gets this run's lines`, fs.readFileSync(log, "utf8").startsWith(OLD) && fs.readFileSync(log, "utf8").includes("Started (") && !fs.existsSync(rotated));
+		else check(`log ${name}: a free log was rotated at the start as always`, fs.readFileSync(rotated, "utf8") === OLD && !fs.readFileSync(log, "utf8").includes(OLD));
+		release ??= block(log);
+		const before = stops();
+		check(`log ${name}: the next page draws while the log is blocked`, await turnPage("page-1", "page-2"), state());
+		// Only the mid-run cases block writing; those lines are dropped.
+		check(`log ${name}: ${atStart ? "its lines are written" : "the lines it could not write are dropped"}`, stops() - before === (atStart ? 1 : 0), `${stops() - before} new`);
+		release();
+		release = null;
+		const free = stops();
+		check(`log ${name}: once the file is free, the next page draws and its lines are written, none twice`, (await turnPage("page-2", "page-3")) && stops() - free === 1, `${stops() - free} new, ${state()}`);
+	} finally {
+		release?.();
+		if (child.exit === null) child.child.kill();
+		await waitExit(child);
+		for (const client of server.clients) client.terminate();
+		server.close();
+	}
+}
+
 let plugin;
 let scenarioError = null;
 let runError = null;
@@ -256,6 +357,13 @@ try {
 	assert.deepEqual(settingsWrites.filter((write) => write.event === "setSettings" && write.context === "ctx-res"), [], "the selected key's settings are never rewritten");
 	assert.deepEqual(settingsWrites.slice(writesBeforeRecovery), [], "producer recovery must not write any action or global setting");
 	check("new producer → advancing values on the unchanged selected key", true, JSON.stringify(recoveredValues()));
+	// The replacement producer still runs: the log cases draw its values.
+	const logRoot = fs.mkdtempSync(path.join(os.tmpdir(), "hwinfo-e2e-log-"));
+	try {
+		for (const [index, logCaseOf] of LOG_CASES.entries()) await logCase(logCaseOf, logRoot, index);
+	} finally {
+		fs.rmSync(logRoot, { recursive: true, force: true });
+	}
 	assert.equal(collectorError, null, "the mock socket collected all frames without error");
 } catch (error) {
 	scenarioError = error;

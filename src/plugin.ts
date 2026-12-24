@@ -1,3 +1,6 @@
+// First: the SDK opens its log file while it loads.
+import "./log-guard";
+
 import type { JsonValue } from "@elgato/utils";
 import streamDeck, { DeviceType, type Device } from "@elgato/streamdeck";
 

@@ -2,8 +2,15 @@
 // identifiers; it must never carry raw device IDs, device names, or sensor
 // values. These tests lock that contract.
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { describe, it, mock } from "node:test";
 
+import type { LogEntry } from "@elgato/utils/logging";
+import { FileTarget } from "@elgato/utils/logging/file-target.js";
+
+import "../src/log-guard";
 import { SensorDialAction, type DialSettings, type InstanceState } from "../src/actions/sensor-dial";
 import { alertStore } from "../src/alerts/store";
 import { buildSupportReport, registerDiagnostics } from "../src/diagnostics";
@@ -83,6 +90,41 @@ describe("event trace ring", () => {
 		assert.equal(typeof last?.wall, "number");
 		assert.equal(typeof last?.mono, "number");
 	});
+});
+
+// A held or read-only log on the built plugin: scripts/e2e-resilience.mjs.
+describe("the log file guard", () => {
+	const line = (text: string): LogEntry => ({ level: "info", data: [text], scope: "" });
+	function inFolder(run: (dest: string) => void): void {
+		const dest = fs.mkdtempSync(path.join(os.tmpdir(), "hwinfo-log-guard-"));
+		try {
+			run(dest);
+		} finally {
+			fs.rmSync(dest, { recursive: true, force: true });
+		}
+	}
+
+	it("a rotation that fails at the size limit loses no line, and is tried again a file size later, not at every line", () =>
+		inFolder((dest) => {
+			// A folder with something in it stands where the old log would go.
+			fs.mkdirSync(path.join(dest, "log.1.log", "taken"), { recursive: true });
+			const target = new FileTarget({ dest, fileName: "log", format: (entry) => String(entry.data[0]), maxFileCount: 10, maxSize: 40 });
+			const renames = mock.method(fs, "renameSync");
+			try {
+				const lines = Array.from({ length: 10 }, (_, i) => `ten chars${i}`);
+				for (const text of lines) target.write(line(text));
+				assert.equal(fs.readFileSync(path.join(dest, "log.0.log"), "utf8"), `${lines.join("\n")}\n`);
+				assert.equal(renames.mock.callCount(), 2, "after the 4th and the 8th line of ten characters");
+			} finally {
+				renames.mock.restore();
+			}
+		}));
+
+	it("an error that is not the file system's is thrown as before", () =>
+		inFolder((dest) => {
+			const target = new FileTarget({ dest, fileName: "log", format: () => { throw new TypeError("a bug in the plugin"); }, maxFileCount: 10, maxSize: 1000 });
+			assert.throws(() => target.write(line("x")), /a bug in the plugin/);
+		}));
 });
 
 describe("describeGestureState", () => {

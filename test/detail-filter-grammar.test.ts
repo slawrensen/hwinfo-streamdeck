@@ -208,7 +208,7 @@ describe("the docs state the grammar the code runs (issue #35)", () => {
 		// What docs/assets/img/detail-filter-panel.png shows, read off the
 		// committed image. A retake changes the hash: read the new count off
 		// the new image and update this record and the alt text together.
-		const capture = { sha256: "f6519b333f3b19a66bd71adce314485e844c5448bb6ba51b8fe82b33b616fed6", shows: "Matches 94 readings right now" };
+		const capture = { sha256: "1c48f23b836363f2cf7d78310aba335ae8b980e2fc437e4597b44911961f10f6", shows: "Matches 94 readings right now" };
 		const png = readFileSync(path.join(docsDir, "assets", "img", "detail-filter-panel.png"));
 		assert.equal(createHash("sha256").update(png).digest("hex"), capture.sha256, "the capture was retaken; update this record and its alt text");
 		// The redesigned docs wrap each capture in an enlargeable link around

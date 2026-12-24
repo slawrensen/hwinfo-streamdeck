@@ -1,10 +1,8 @@
 {
   "kind": "settings-panel crop",
   "source": "sensor-picker.png",
-  "source_sha256": "006264c8709ed21bb3a936eff8aa20cd5e5e7f377ab0471f8f26fb73cfe78d5e",
-  "source_release": "v1.7.1",
-  "source_release_commit": "bb4aedecbce499e199df8af63793a1490c0fb6ed",
-  "source_git_blob": "a3e64637fc9fdc25d3d757bf7330e885da3b8e50",
+  "source_sha256": "df0b512bf9d43006c093b38b3c333e9dce34357d46a1d0ba2cab6794c6a69735",
+  "source_panel_build": "1.9.0.0-5",
   "capture": "Local property-inspector test host with live HWiNFO, 400 CSS pixels at DPR 2; not a physical-device photograph.",
   "operation": "Lossless rectangular crop; no changed readings, colors, layout or reconstructed pixels.",
   "crop": {
@@ -14,5 +12,5 @@
     "height": 784
   },
   "output": "sensor-picker-detail.png",
-  "output_sha256": "a30d6eed3f8f03bec89ef4b4f3e1c10c0fbceb6a572031001fdb43e4ac8448db"
+  "output_sha256": "5ebc18853a75d0732898d5c3953b984fcd76ded425673c9e48b82353f19463af"
 }

@@ -513,6 +513,71 @@ describe("a slow Gadget scan rests before the next one", () => {
 		assert.equal(view.cols.n, 6);
 	});
 
+	// What a scan took is read off a clock that keeps running while the PC
+	// sleeps or the thread is held up, so a scan caught that way did not cost
+	// what the clock says. The rule: no rest is longer than 10 s. That is
+	// under the 15 s after which Gadget values nobody rewrote are called not
+	// updating, and above what a real list needs: the key holds 1,024
+	// readings at most, and 1,000 scan in 380 ms, a rest of 3.8 s.
+	it("the PC sleeps for 8 h inside one scan: the next tick reads, and values HWiNFO stopped writing are not updating 15 s later", () => {
+		let scanMs = 153;
+		let writing = true;
+		let revision = 0;
+		const starts: number[] = [];
+		const subject = fixture(() => {
+			starts.push(mono);
+			mono += scanMs;
+			if (writing) revision++;
+			return snapshot(1_700_000_000 + revision, [reading(40 + revision)], { freshnessRevision: revision });
+		}, "gadget");
+		subject.setSourceMode("gadget");
+		timerTicks(subject, 1000, 4000);
+		// The lid closes while the scan at 6 s runs. It returns 8 h later
+		// with what HWiNFO wrote before the sleep, and HWiNFO writes
+		// nothing after it.
+		scanMs = 8 * 3_600_000;
+		mono = 106_000;
+		subject.tick(true);
+		assert.equal(subject.getStatus().state, "ok", "precondition: that scan saw a change");
+		writing = false;
+		scanMs = 153;
+		const resumed = mono;
+		const scansBefore = starts.length;
+		const states: string[] = [];
+		for (let second = 1; second <= 17; second++) {
+			mono = resumed + second * 1000;
+			subject.tick(true);
+			states.push(subject.getStatus().state);
+		}
+		assert.equal((starts[scansBefore] ?? Number.NaN) - resumed, 1000, "the first tick after the resume reads: 80 h of rest was never owed");
+		// Scans start 1, 3, 5 ... s after the resume (a 153 ms scan rests
+		// 1.53 s). The one that starts at 15 s is the first to end more than
+		// 15 s after the last change.
+		assert.equal(states.indexOf("stale") + 1, 15, "ok through 14 s, not updating from the scan at 15 s");
+	});
+
+	it("a scan held up for 5 s: the next one starts 10 s after it began, not 50 s", () => {
+		let scanMs = 153;
+		const g = gadget(() => scanMs);
+		mono = 100_000;
+		g.subject.tick(true);
+		scanMs = 5000;
+		mono = 102_000;
+		g.subject.tick(true);
+		scanMs = 153;
+		for (let at = 107_000; at <= 114_000; at += 1000) {
+			mono = at;
+			g.subject.tick(true);
+		}
+		assert.deepEqual(from100s(g.starts), [0, 2000, 12_000, 14_000], "held up from 2 s to 7 s; the rest ends at 12 s");
+	});
+
+	it("counterexample: the slowest list measured (1,000 readings, a 380 ms scan) keeps its whole 3.8 s rest", () => {
+		const g = gadget(() => 380);
+		timerTicks(g.subject, 1000, 12_000);
+		assert.deepEqual(from100s(g.starts), [0, 4000, 8000, 12_000]);
+	});
+
 	it("a failed scan counts: after one that threw 300 ms in, nothing is opened or read for 3 s", () => {
 		let opens = 0;
 		let reads = 0;

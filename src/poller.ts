@@ -9,7 +9,7 @@
  * back to shared memory when it returns. Shared memory is read on every
  * tick. A Gadget scan holds the plugin's one thread for longer the more
  * readings are ticked, so the timer leaves Gadget alone until ten times the
- * last open or scan has passed (GADGET_REST_FACTOR).
+ * last open or scan has passed (GADGET_REST_FACTOR), 10 s at most.
  *
  * State machine:
  *   ok ──(pollTime frozen > 15 s)──▶ stale ──(backend gone)──▶ unavailable
@@ -109,6 +109,18 @@ const MAX_STALE_PERIOD_MS = MAX_INTERVAL_MS;
  * every (39 or 200 readings at the default 1 s) never notices.
  */
 const GADGET_REST_FACTOR = 10;
+/**
+ * The longest rest. What an attempt took is read off a clock that keeps
+ * running while the PC sleeps or the thread is held up, and nothing judges
+ * the values inside a rest: one scan caught by a night's sleep would leave
+ * the deck on old values that read as live for days. 10 s is under the 15 s
+ * after which Gadget values nobody rewrote are called not updating, and
+ * above what a real list needs: the key holds 1,024 readings at most, and
+ * 1,000 scanned in 380 ms (PERF.md 2026-09-20), a rest of 3.8 s. A scan
+ * slower than 1 s rests less than ten times its length; one that outlasted
+ * the limit is followed by a read on the next tick.
+ */
+const MAX_GADGET_REST_MS = 10_000;
 /** While stale, probe a fresh open at most this often. */
 const REOPEN_PROBE_MS = Number(process.env.HWINFO_REOPEN_PROBE_MS ?? "") || 5_000;
 /** While on the gadget fallback in auto mode, probe shared memory this often. */
@@ -576,13 +588,14 @@ class HwinfoPoller extends EventEmitter {
 	}
 
 	/** Runs one Gadget open or scan and sets when the next may start, from
-	 * how long this one held the thread, failed or not. */
+	 * how long this one held the thread, failed or not, and never later than
+	 * MAX_GADGET_REST_MS after it began. */
 	private gadgetAttempt<T>(attempt: () => T): T {
 		const startedAt = monotonicNow();
 		try {
 			return attempt();
 		} finally {
-			this.gadgetRestUntil = startedAt + GADGET_REST_FACTOR * (monotonicNow() - startedAt);
+			this.gadgetRestUntil = startedAt + Math.min(MAX_GADGET_REST_MS, GADGET_REST_FACTOR * (monotonicNow() - startedAt));
 		}
 	}
 

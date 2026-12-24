@@ -32,6 +32,9 @@
 </p>
 
 > [!NOTE]
+> **1.9** offers this PC's readings on an empty key, one press each, and can show
+> another reading in place of one HWiNFO no longer lists: [What's new in 1.9](https://docs.slawrensen.com/hwinfo-streamdeck/whats-new-1.9.html).
+>
 > **1.8** joins Sensor Dials into one graph across the touch strip and gives
 > each reading its own alert limits, among other additions. Some of it is not
 > yet checked on real hardware; [New in 1.8](#new-in-18) says what was tested.

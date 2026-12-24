@@ -6,7 +6,7 @@ description: Answers about requirements, data, privacy, installation and everyda
 
 For setup and source errors, see [Data sources](data-sources.md) or [Troubleshooting](troubleshooting.md).
 
-For version-specific changes, see [What's new in 1.8](whats-new-1.8.md) and [What changed in 1.7](whats-new-1.7.md).
+For version-specific changes, see [What's new in 1.9](whats-new-1.9.md), [What's new in 1.8](whats-new-1.8.md) and [What changed in 1.7](whats-new-1.7.md).
 
 ## Platform and requirements
 
@@ -47,7 +47,7 @@ If you restart HWiNFO at least every 12 hours, the free version with Shared Memo
 
 Check whether the free version's Shared Memory timer expired. It disables sharing after 12 hours of runtime. Other freezes need the [troubleshooting checks](troubleshooting.md#values-are-frozen--not-updating). For timer expiry, what you see depends on your data source:
 
-- **Auto mode** (default): the plugin detects the disabled mapping and tries the **Gadget registry**. Enable Gadget reporting and select its readings, or link each reading to its Gadget counterpart under **Advanced > Reading links** ([reading links](data-sources.md#link-readings-across-providers)). Without links, a saved Shared Memory selection is missing on Gadget.
+- **Auto mode** (default): the plugin detects the disabled mapping and tries the **Gadget registry**. Enable Gadget reporting and select its readings, or link each reading to its Gadget counterpart under **Advanced > Reading links** ([reading links](data-sources.md#link-readings-across-providers)). Without links, a key saved on Shared Memory shows `Shared Memory / is off` while the plugin reads Gadget.
 - **Shared Memory only mode**: no fallback; keys show `Shared Memory / is off` until you re-enable Shared Memory Support in HWiNFO (Settings → Shared Memory Support) or restart HWiNFO.
 
 After the timer expires:
@@ -201,7 +201,7 @@ Yes. The free version has the Shared Memory limit described above; [HWiNFO Pro](
 
 ### Do keys survive reboots, HWiNFO restarts, or reordering sensors in HWiNFO?
 
-Yes. On Shared Memory a key stores HWiNFO's **stable identity** for the reading (`sensor-id : instance : reading-id`), not a position in a list; on the Gadget registry, which carries no ids, it stores the source name and reading label as HWiNFO writes them. Unique Gadget names keep working across restarts and reordering. Two ticked Gadget readings that share a source name and label are both withheld while both are ticked (in HWiNFO, untick or relabel the one your key should not show, and the other comes back on its own), and most Gadget selections saved by 1.6.0 keep working after the 1.7 upgrade; see the [identity limits](data-sources.md#enabling-gadget-reporting) for the ones that need a reselection. If a saved sensor genuinely disappears (hardware/driver change, a renamed sensor profile, or a source or reading renamed in HWiNFO while on the Gadget source), the key shows `Sensor missing / pick again`: reopen its settings and pick it again.
+Yes. On Shared Memory a key stores HWiNFO's **stable identity** for the reading (`sensor-id : instance : reading-id`), not a position in a list; on the Gadget registry, which carries no ids, it stores the source name and reading label as HWiNFO writes them. Unique Gadget names keep working across restarts and reordering. Two ticked Gadget readings that share a source name and label are both withheld while both are ticked (in HWiNFO, untick or relabel the one your key should not show, and the other comes back on its own), and most Gadget selections saved by 1.6.0 keep working after the 1.7 upgrade; see the [identity limits](data-sources.md#enabling-gadget-reporting) for the ones that need a reselection. If a saved sensor genuinely disappears (hardware/driver change, a renamed sensor profile, or a source or reading renamed in HWiNFO while on the Gadget source), the key shows `Sensor missing` and its settings name the reading. On Shared Memory they offer [another to show in its place](data-sources.md#replace-a-reading-hwinfo-no-longer-lists), on every key and dial at once; on Gadget, pick the reading again.
 
 ### Can I use Stream Deck + dials without HWiNFO Pro?
 

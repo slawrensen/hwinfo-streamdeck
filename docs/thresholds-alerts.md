@@ -18,6 +18,10 @@ Both fields are optional and independent: set one, the other, or neither. A key 
 | **Critical at** | Whole face flips to red field / white text | The number and the range bar's fill turn red (single view), or the alerting row's number does (overview views) |
 | **Alert when the value drops to or below these numbers** (the direction checkbox) | Flips the comparison so a *low* value is the alarm | Same |
 
+<a class="image-link" data-image-viewer href="{{ '/assets/img/dial-alerts-1.9.png' | relative_url }}" aria-label="Enlarge image"><img src="{{ '/assets/img/dial-alerts-1.9.png' | relative_url }}" width="WIDTH" height="HEIGHT" loading="lazy" decoding="async" alt="ALT TEXT dial-alerts-1.9.png"></a>
+
+*Dials past a limit: the number takes the alert color, and on **Ember** the face is filled.*
+
 Thresholds have a second, quieter effect on any face that draws a range. A key whose **Graph under the value** is set to **Bar** or **Ring** (a one-reading-layout setting) marks the same limits on its track: muted amber from **Warn at** and muted red from **Critical at**, running toward the alarmed end, the low end when the direction checkbox alerts on a drop. The dial's range bar marks them the same way. The zones are blended toward the face background and the live fill draws over them in full color, and a key's range, which is always automatic, widens just enough to keep a zone visible. A dial pinned with **Bar from** / **Bar to** is never widened; a zone outside those bounds is clipped. See [Display: sparkline, bar, ring](sensor-reading.md#display-sparkline-bar-ring).
 
 <details markdown="1">

@@ -1,6 +1,6 @@
 ---
 title: What's new in 1.8
-nav_order: 1.5
+nav_order: 1.55
 description: Strip display, backgrounds for keys and the whole deck, a unit and limits for each reading, and what an upgrade changes.
 ---
 

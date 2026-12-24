@@ -1,0 +1,19 @@
+{
+	"name": "Previous steps back, a move returns to the current value, and a reset clears this reading only",
+	"contexts": {
+		"ctxPrev": { "settings": { "readingKey": "b:0:1", "controlPreset": "elite", "rotationKeys": ["a:0:1", "b:0:1", "c:0:1"], "linkId": "desk" }, "device": "devA" },
+		"ctxReset": { "settings": { "readingKey": "a:0:1", "controlPreset": "elite", "rotationKeys": ["a:0:1", "b:0:1"] }, "device": "devA" }
+	},
+	"events": [
+		{ "event": "tick", "mono": 100, "values": { "a:0:1": 30, "b:0:1": 30, "c:0:1": 30 } },
+		{ "context": "ctxPrev", "event": "touchTap", "mono": 200, "hold": false, "tapX": 100 },
+		{ "event": "tick", "mono": 1100 },
+		{ "event": "control", "mono": 1200, "command": "prev", "target": "desk" },
+		{ "context": "ctxReset", "event": "dialDown", "mono": 2000 },
+		{ "context": "ctxReset", "event": "dialUp", "mono": 2600 }
+	],
+	"expect": {
+		"ctxPrev": { "commands": ["cycleStat"], "selection": "a:0:1", "statMode": "current" },
+		"ctxReset": { "commands": ["resetStats"], "sessions": { "a:0:1": { "min": 50, "max": 50 }, "b:0:1": { "min": 30, "max": 50 } } }
+	}
+}

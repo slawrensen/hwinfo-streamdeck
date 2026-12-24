@@ -29,8 +29,9 @@ type DialEvent = {
 	tapX?: number;
 };
 
-/** What moves dials with no hand on them, which the recorder does not write:
- * a new set of readings (50 each but for `values`), and a Control key. */
+/** What moves dials with no hand on them, in a form of this file's own (a
+ * recorded Control key line holds only a hashed link): a new set of readings
+ * (50 each but for `values`), and a Control key. */
 type HandsOffEvent = { event: "tick"; mono: number; values?: Record<string, number> } | { event: "control"; mono: number; command: ControlCommandId; target: string };
 
 /** What a dial has done by the end of its trace. A trace names the fields it

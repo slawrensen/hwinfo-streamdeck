@@ -8,14 +8,19 @@
 // its own entry that names only itself and the reading shown, and the old
 // reading's recorded run is never drawn on the new line.
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { describe, it, mock } from "node:test";
 
+import { composeDialSvg, type TimelineSource } from "../src/actions/sensor-dial";
+import { compose } from "../src/actions/sensor-reading";
 import { parseAlertConfig, readingRuleOf } from "../src/alerts/rules";
 import { HistoryStore } from "../src/history/store";
 import { applyReadingLinks } from "../src/hwinfo/reading-links";
 import { applyStandIns, parseStandIns, planStandInEdit, resolveStandIn, runKeysOf, STAND_INS_MAX, standInRows, standInsSignature, type ReadingStandIn, type StandInFacts } from "../src/hwinfo/stand-ins";
 import { SensorType, type Reading, type SensorSnapshot } from "../src/hwinfo/types";
+import { poller, type PollerStatus } from "../src/poller";
 import { SessionStatsStore } from "../src/stats";
+import { paneSeriesInputs } from "../src/strip/frame";
+import { stripConfigOf } from "../src/strip/settings";
 import { readingFormatEntryOf } from "../src/ui/reading-format";
 
 /** The old card's GPU Temperature and GPU Hot Spot, the new card's GPU
@@ -201,6 +206,24 @@ describe("history and sessions take the reading shown for a new measurement", ()
 		// Control: the entry's whole key list, which names the old key too,
 		// draws both devices as one line.
 		assert.deepEqual(drawn(entry.linkedKeys), { segments: 2, values: [50, 70], hidden: 0 });
+	});
+
+	it("a key's Trend, a dial row's and a strip's line each ask for the runs of the reading shown, never the missing key's", () => {
+		const status: PollerStatus = { state: "ok", snapshot: applyStandIns(snap(rd(NEW_TEMP, "GPU Temperature", 70), rd(THIRD, "Board Temperature", 31)), [row(OLD_TEMP, NEW_TEMP)]), source: "shared-memory" };
+		const asked: (readonly string[] | undefined)[] = [];
+		// A key with a Trend window.
+		const view = mock.method(poller.history, "view", (_key: string, _window: string, _width: number, _now: number, keys?: readonly string[]) => void asked.push(keys));
+		try {
+			compose({ readingKey: OLD_TEMP, displayMode: "sparkline", historyWindow: "1m" }, status, false, 1_000);
+		} finally {
+			view.mock.restore();
+		}
+		// A two-row dial with a Trend window (one ask per visible row).
+		const source: TimelineSource = (key, _window, _width, keys) => void (key === OLD_TEMP && asked.push(keys));
+		composeDialSvg({ settings: { dialView: "tworow", readingKey: OLD_TEMP, rotationKeys: [OLD_TEMP, THIRD], dialHistoryWindow: "1m" }, stats: new SessionStatsStore(), statMode: "current", overlay: null, pinned: false, cyclePaused: false }, status, undefined, source);
+		// A strip graph.
+		paneSeriesInputs(stripConfigOf({ encoders: 4, panes: [{ style: "trend", series: [{ key: OLD_TEMP }] }] }), 4, 0, { status, now: 1_000_000, history: { view: (_key, _window, _width, _now, keys) => void asked.push(keys) } });
+		assert.deepEqual(asked, [[NEW_TEMP], [NEW_TEMP], [NEW_TEMP]]);
 	});
 
 	it("a reading that stands alone, or one in a link, keeps the keys it had", () => {

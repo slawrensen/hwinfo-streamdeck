@@ -30,6 +30,7 @@ import { parseHistoryWindow } from "../history/window";
 import { buildThemesPayload, forgetPanelFace, handlePiRequest, pushPreviewToPi } from "../pi-protocol";
 import { poller, type PollerStatus } from "../poller";
 import { sortedJson } from "../sorted-json";
+import { runKeysOf } from "../hwinfo/stand-ins";
 import type { Reading, SensorSnapshot } from "../hwinfo/types";
 import { convertUnit, isStatMode, nextStatMode, parseThreshold, readingStatBadge, sharedStatBadge, statValue, type AlertLevel, type DecimalsSetting, type StatMode } from "../ui/format";
 import { computeGauge, drawnZones, ZONE_BG_BLEND } from "../ui/gauge";
@@ -941,7 +942,7 @@ function composeFace(settings: ReadingSettings, status: PollerStatus, returnMark
 	// A Trend window draws its time axis; with none, or one the history
 	// budget refused, the strip keeps the recent-samples line.
 	const window = historyWindowOf(settings);
-	const timeline = window === undefined ? undefined : poller.history.view(primaryKey, window, KEY_TREND_WIDTH_PX, now, reading.linkedKeys);
+	const timeline = window === undefined ? undefined : poller.history.view(primaryKey, window, KEY_TREND_WIDTH_PX, now, runKeysOf(reading));
 	const band = snoozeBandOf(view, config, palette);
 	return renderReadingKey({
 		label: keyLabel(settings.label, reading.label),

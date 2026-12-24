@@ -15,7 +15,7 @@ import { poller, type PollerStatus } from "../src/poller";
 import { SessionStatsStore } from "../src/stats";
 
 type Provider = { source: "shared-memory" | "gadget"; read(): SensorSnapshot | null; close(): void };
-type Subject = Pick<typeof poller, "setReadingLinks" | "getStatus" | "onTick" | "subscribeSeries" | "getSeries" | "history" | "setSourceMode"> & {
+type Subject = Pick<typeof poller, "setReadingLinks" | "setReadingStandIns" | "setCalculatedReadings" | "getLinkedObservation" | "getRawObservation" | "getStatus" | "onTick" | "subscribeSeries" | "getSeries" | "history" | "setSourceMode"> & {
 	openProvider(): Provider;
 	tick(): void;
 	lastAdvanceAt: number;
@@ -371,5 +371,118 @@ describe("the first frames after a pairing edit draw only the reading the saved 
 			assert.equal(s.getStatus().state, "stale", "precondition: a cold Gadget read");
 			assert.deepEqual(face(s, G2), { names: "Other Temp", value: 70, line: [], low: undefined, high: undefined, hidden: ["binding"] });
 		});
+	});
+});
+
+// A reading shown in place of one HWiNFO no longer lists (readingStandIns,
+// src/hwinfo/stand-ins.ts) is derived after the links and before the
+// calculated readings, on every published snapshot, and an edit of the
+// list is in force at the commit like a pairing edit.
+describe("readings shown in place of missing ones", () => {
+	const GONE = "f0009999:0:1000001";
+	const ROW = { from: GONE, to: SM, unit: "°C", sensorType: 1 };
+	const CALC = "calc:AAAAAAAAAAAAAAAAAAAAAA";
+	const published = (s: Subject): SensorSnapshot => (s.getStatus() as Extract<PollerStatus, { state: "ok" }>).snapshot;
+
+	function started(rows?: unknown): { s: Subject; reads: { fn: () => SensorSnapshot | null; count: number }; ticks: () => number } {
+		const s = isolated();
+		if (rows !== undefined) s.setReadingStandIns(rows);
+		const reads = { fn: (): SensorSnapshot | null => snap(100, 40), count: 0 };
+		s.openProvider = () => ({ source: "shared-memory", read: () => { reads.count++; return reads.fn(); }, close() {} });
+		let emitted = 0;
+		s.onTick(() => { emitted++; });
+		s.tick();
+		return { s, reads, ticks: () => emitted };
+	}
+
+	it("with no row, or none that applies, the published snapshot is the provider's own instance", () => {
+		for (const rows of [undefined, [], "junk", [{ bad: true }], [ROW, { ...ROW, to: SM2 }]]) {
+			const { s } = started(rows);
+			assert.equal(published(s), s.getRawObservation()?.snapshot, JSON.stringify(rows));
+		}
+		// A valid row that waits or rests copies nothing: the provider's own
+		// map is published, under the revision the stored list counts.
+		for (const rows of [[{ ...ROW, to: "f0009999:0:1000002" }], [{ ...ROW, from: SM2 }]]) {
+			const { s } = started(rows);
+			assert.equal(published(s).byKey, s.getRawObservation()?.snapshot.byKey, JSON.stringify(rows));
+		}
+		// Control: a row that applies derives its own view.
+		const { s } = started([ROW]);
+		assert.notEqual(published(s), s.getRawObservation()?.snapshot);
+		assert.equal(s.getRawObservation()?.snapshot.byKey.has(GONE), false, "the provider's snapshot is never touched");
+	});
+
+	it("a Set is in force at the commit, with one tick and no read, and a Remove ends it the same way", () => {
+		const { s, reads, ticks } = started();
+		const before = { reads: reads.count, ticks: ticks() };
+		s.setReadingStandIns([ROW]);
+		assert.equal(published(s).byKey.get(GONE)?.value, 40);
+		assert.equal(published(s).bindingRevision, 1);
+		assert.deepEqual([reads.count, ticks()], [before.reads, before.ticks + 1]);
+		s.setReadingStandIns([]);
+		assert.equal(published(s).byKey.has(GONE), false);
+		assert.deepEqual([reads.count, ticks()], [before.reads, before.ticks + 2]);
+	});
+
+	it("a re-delivery of the same rows, in any order or with fields it does not read, changes nothing", () => {
+		const other = { from: "f0009999:0:1000003", to: SM2, unit: "°C", sensorType: 1 };
+		const { s, ticks } = started([ROW, other]);
+		const before = { ticks: ticks(), revision: s.bindingRevision };
+		s.setReadingStandIns([other, { ...ROW, note: "kept" }]);
+		assert.deepEqual([ticks(), s.bindingRevision], [before.ticks, before.revision]);
+		s.setReadingStandIns([{ ...ROW, to: SM2 }, other]);
+		assert.deepEqual([ticks(), s.bindingRevision], [before.ticks + 1, before.revision + 1], "a changed row is a change");
+	});
+
+	it("the missing reading back shows its own value on the next read, and gone again the other one's", () => {
+		const { s, reads } = started([ROW]);
+		const back = (): SensorSnapshot => {
+			const base = snap(101, 41);
+			const own: Reading = { ...(base.byKey.get(SM) as Reading), key: GONE, id: 9, label: "Old Temp", value: 33 };
+			return { ...base, readings: [...base.readings, own], byKey: new Map([...base.byKey, [GONE, own]]) };
+		};
+		reads.fn = back;
+		s.tick();
+		assert.equal(published(s).byKey.get(GONE)?.value, 33);
+		assert.equal(published(s).byKey.get(GONE)?.standIn, undefined);
+		reads.fn = () => snap(102, 42);
+		s.tick();
+		assert.equal(published(s).byKey.get(GONE)?.value, 42);
+	});
+
+	it("comes after the links: a row whose reading to show resolves through a link applies on Gadget too", () => {
+		const s = isolated();
+		s.setReadingLinks([A]);
+		s.setReadingStandIns([ROW]);
+		const gadget: Reading = { key: G, type: SensorType.Other, sensorIndex: 0, id: 1, label: "Test Temp", unit: "°C", value: 44, valueMin: 44, valueMax: 44, valueAvg: 44 };
+		s.setSourceMode("gadget");
+		s.openProvider = () => ({ source: "gadget", read: () => ({ pollTime: 5, valueRevision: 5, freshnessRevision: 5, version: 1, revision: 1, sensors: [{ index: 0, id: 1, instance: 0, name: "Test Source" }], readings: [gadget], byKey: new Map([[G, gadget]]) }), close() {} });
+		s.tick();
+		const entry = (s.getStatus() as { snapshot: SensorSnapshot }).snapshot.byKey.get(GONE);
+		assert.equal(entry?.value, 44);
+		assert.equal(entry?.aliasOf, G);
+	});
+
+	it("comes before the calculated readings: an input saved under the missing key takes the reading shown", () => {
+		const { s } = started([ROW]);
+		s.setCalculatedReadings([{ id: CALC, op: "avg", inputs: [GONE, SM2], unit: "°C", sensorType: 1 }]);
+		assert.equal(published(s).byKey.get(CALC)?.value, 55);
+		// The calculation editor evaluates a draft over the same view.
+		assert.equal(s.getLinkedObservation()?.byKey.get(GONE)?.value, 40);
+		assert.equal(s.getLinkedObservation()?.byKey.has(CALC), false);
+	});
+
+	it("the recent-samples line of a key saved under the missing reading starts again with the reading shown", () => {
+		const { s, reads } = started();
+		s.subscribeSeries(GONE);
+		s.subscribeSeries(SM);
+		reads.fn = () => snap(101, 41);
+		s.tick();
+		s.setReadingStandIns([ROW]);
+		assert.deepEqual([...(s.getSeries(GONE) ?? [])], [], "the row itself is no sample");
+		reads.fn = () => snap(102, 42);
+		s.tick();
+		assert.deepEqual([...(s.getSeries(GONE) ?? [])], [42]);
+		assert.deepEqual([...(s.getSeries(SM) ?? [])], [41, 42], "the reading shown keeps its own line");
 	});
 });

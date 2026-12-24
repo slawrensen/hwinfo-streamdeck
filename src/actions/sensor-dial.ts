@@ -43,6 +43,7 @@ import { parseHistoryWindow } from "../history/window";
 import { t } from "../i18n";
 import { measurementIdentityOf } from "../hwinfo/calculated";
 import { readingMatchesKey } from "../hwinfo/reading-links";
+import { runKeysOf } from "../hwinfo/stand-ins";
 import type { Reading, SensorSnapshot } from "../hwinfo/types";
 import { buildThemesPayload, forgetPanelFace, handlePiRequest, pushPreviewToPi } from "../pi-protocol";
 import { poller, type PollerStatus } from "../poller";
@@ -1909,7 +1910,7 @@ function composeOverviewSvg(state: DialRenderState, snapshot: SensorSnapshot, re
 			// Trend window draws from the history store instead (the series
 			// stays the fallback when the budget refuses the window).
 			...(rowCount === 2 ? { history: historyOf(member.key) } : {}),
-			...(window !== undefined ? { timeline: (widthPx: number) => timelineOf(member.key, window, widthPx, member.linkedKeys) } : {})
+			...(window !== undefined ? { timeline: (widthPx: number) => timelineOf(member.key, window, widthPx, runKeysOf(member)) } : {})
 		};
 	});
 

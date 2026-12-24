@@ -31,6 +31,10 @@
 //   the panel's own save waits for the answer; a search finds a reading by
 //   its kind and its part, under Suggested; each reason for no data offers
 //   what helps against it
+//   a reading HWiNFO no longer lists is named, and another is shown in its
+//   place on every page by one press, once for a double click, with no key
+//   or dial written; Undo and Remove take it out again; focus never drops
+//   to the page; the reading itself back shows itself
 //   one disabled look: the pointer on a disabled Link lights nothing (no
 //   fill, full opacity); Link, Save, the detail pager, and on the dial
 //   panel Make the strip, Add a band, the strip arrows and the screen
@@ -44,6 +48,7 @@ import { launch } from "./lib/cdp.mjs";
 import { makeCheck, sleep } from "./lib/e2e-common.mjs";
 import { startPiSim } from "./lib/pi-sim.mjs";
 import { compose } from "../src/actions/sensor-reading.ts";
+import { withStandIn } from "../src/hwinfo/stand-ins.ts";
 import { immediateKeyView } from "../src/alerts/key-alerts.ts";
 import { PanelFoldMemory } from "../src/panel-folds.ts";
 import { sortedJson } from "../src/sorted-json.ts";
@@ -65,10 +70,10 @@ const b = await launch({ width: 400, height: 900 });
 const pageErrors = [];
 b.on("Runtime.exceptionThrown", (p) => pageErrors.push(p.exceptionDetails?.exception?.description ?? p.exceptionDetails?.text));
 const watchdog = setTimeout(async () => {
-	console.error("[e2e-pi-keys] watchdog: 240 s elapsed, aborting");
+	console.error("[e2e-pi-keys] watchdog: 300 s elapsed, aborting");
 	await Promise.race([Promise.allSettled([b.close(), sim.stop()]), sleep(10_000)]);
 	process.exit(2);
-}, 240_000);
+}, 300_000);
 watchdog.unref();
 
 const { cpu, gpu, gpuFan2 } = sim.keys;
@@ -669,6 +674,169 @@ try {
 		await until("the report asked for", () => sim.piMessages.some((m) => m.payload?.event === "getSupportReport"));
 		await until("what became of it", async () => /Copied|failed/.test((await textOf("#support-report")) ?? ""));
 		check("access denied offers the support report itself, and its own button says how that went", await visible("#support-report"), await textOf("#support-report"));
+
+		// ---- a reading HWiNFO no longer lists: another in its place, one press
+		// for every page. The card was changed; names as long as HWiNFO's own.
+		const NEW_CARD = "dGPU [#0]: Example Graphics 16GB: Example Maker Example Graphics 16GB Triple Fan Overclocked Edition (EX-G16TF3OC-16GD)";
+		const changed = sampleSnapshot();
+		changed.sensors = changed.sensors.map((s) => (s.index === 1 ? { ...s, id: 0xe0001000, name: NEW_CARD } : s));
+		const row1 = { sensorIndex: 1, valueMin: 30, valueMax: 90, valueAvg: 50 };
+		changed.readings = [
+			...changed.readings.filter((r) => r.sensorIndex !== 1),
+			{ ...row1, key: "e0001000:0:1000000", id: 0x1000000, type: 1, label: "GPU Temperature", unit: "°C", value: 44 },
+			{ ...row1, key: "e0001000:0:7000000", id: 0x7000000, type: 7, label: "GPU Utilization", unit: "%", value: 3 },
+			{ ...row1, key: "e0001000:0:7000001", id: 0x7000001, type: 7, label: "GPU D3D Usage", unit: "%", value: 4 }
+		];
+		const listing = (readings) => ({ ...changed, readings, byKey: new Map(readings.map((r) => [r.key, r])) });
+		const swap = listing(changed.readings);
+		const TEMP = "e0002000:0:1000000";
+		const LOAD = "e0002000:0:7000000";
+		const label = { [TEMP]: { label: "GPU Temperature", unit: "°C" }, [LOAD]: { label: "GPU Core Load", unit: "%" } };
+		const PRESS = ".hw-guide-pick button";
+		const pair = (from, to, unit, sensorType) => ({ from, to, unit, sensorType });
+		const TEMP_PAIR = pair(TEMP, "e0001000:0:1000000", "°C", 1);
+		const openLost = async (settings, extra = {}, fixture = "key-empty") => {
+			sim.folds = new PanelFoldMemory();
+			sim.setFixture(fixture, { snapshot: swap, settings, ...extra });
+			await b.goto(sim.url(fixture));
+			await until("the panel", () => b.evaluate(ready));
+			sim.pushPreview();
+			await frames();
+			await sleep(60);
+		};
+		const lost = () => b.evaluate(`(() => {
+			const shown = (el) => el !== null && el.getClientRects().length > 0;
+			const text = (el) => (shown(el) ? el.innerText.replace(/\\s+/g, " ").trim() : null);
+			const picks = [...document.querySelectorAll(".hw-guide-pick")].filter(shown);
+			const title = document.getElementById("offer-title");
+			const active = document.activeElement;
+			return {
+				box: text(document.getElementById("reading-status")), title: text(title), reach: text(title.nextElementSibling), bottom: Math.round(title.parentElement.getBoundingClientRect().bottom),
+				picks: picks.map((p) => [...p.children].map((c) => c.innerText.replace(/\\s+/g, " ").trim())), names: picks.map((p) => p.querySelector("button").getAttribute("aria-label")), tall: picks.map((p) => Math.round(p.querySelector("button").getBoundingClientRect().height)),
+				cut: picks.flatMap((p) => [...p.querySelectorAll("p, span")]).filter((el) => el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).display !== "inline").length,
+				done: text(document.querySelector(".hw-guide-done p")), undo: shown(document.querySelector(".hw-guide-done button")), served: text(document.getElementById("reading-standin")),
+				state: document.getElementById("head-state").textContent, focus: active === document.body ? "the page" : active.closest("summary") ? \`\${active.parentElement.id} summary\` : active.textContent || active.id, overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth
+			};
+		})()`);
+		const presses = () => sim.piMessages.filter((m) => m.payload?.event === "editStandIn").map((m) => m.payload);
+		const stored = () => sim.globals.readingStandIns ?? null;
+		const untouched = (settings) => sameDoc(sim.settings, settings) && same(wrote(), { panel: 0, globals: 0, plugin: 0 });
+
+		const one = { readingKey: TEMP, theme: "forest", warnValue: "40", readingFormats: { [TEMP]: { decimals: "2" } }, savedAs: { [TEMP]: label[TEMP] }, futureBlob: FUTURE_BLOB };
+		await openLost(one, { keysBeside: { ...others(1, { readingKey: TEMP }), other: { at: { column: 2, row: 0 }, settings: { readingKey: LOAD } } }, dialsBeside: [{ readingKey: cpu, rotationKeys: [cpu, TEMP] }] });
+		let l = await lost();
+		check("a missing reading is named by its saved label, says it may come back, and another is offered in its place on every page, with how many keys and dials on screen that reaches", l.box === "HWiNFO no longer lists GPU Temperature. If it comes back, it shows again by itself." && l.title === "Show another in its place, on every page." && l.reach === "Labels, colors and alerts stay. On screen now: 2 keys and 1 dial." && l.state === "Sensor missing", JSON.stringify(l));
+		check("the offer has its name and value, its whole source and a press; nothing is cut, wide or below the app's panel", same(l.picks, [["GPU Temperature 44.0 °C", "Show this instead", NEW_CARD]]) && same(l.names, [`Show this instead: GPU Temperature, ${NEW_CARD}`]) && l.cut === 0 && l.overflow === 0 && l.bottom <= SIZE[1] && l.tall.every((h) => h >= 24) && NEW_CARD.length >= 110, JSON.stringify(l));
+		await mouse("mouseMoved", await at(PRESS));
+		const inPlaceFace = compose(one, { ...sim.status(), snapshot: withStandIn(sim.status().snapshot, TEMP, TEMP_PAIR.to) });
+		await until("the key with the pointed reading in the missing one's place", async () => (await face()) === inPlaceFace);
+		check("pointing at it shows the real key: its own theme, limit and the format saved under the missing reading", /44\.00/.test(inPlaceFace) && (await b.evaluate(`document.getElementById("face-img").alt`)).startsWith("Key face with this reading: GPU Temp"));
+		await mouse("mouseMoved", { x: 5, y: 5 });
+		await b.evaluate(`document.querySelector(${JSON.stringify(PRESS)}).focus()`);
+		await b.key("Tab");
+		check("the way to pick another for this key alone is the next Tab stop", (await lost()).focus === "Pick another for this key only");
+		check("looking wrote nothing: open, point and focus", untouched(one) && presses().length === 0 && stored() === null, JSON.stringify(wrote()));
+
+		await twice(PRESS);
+		l = await lost();
+		check("a double click on Show this instead is one edit of the shared list, and no key is written; the theme that slid there is untouched", presses().length === 1 && same(stored(), [TEMP_PAIR]) && untouched(one), JSON.stringify({ presses: presses(), stored: stored(), wrote: wrote() }));
+		check("the row after it says where it shows and what still misses a reading, focus is on Undo, and the key is the one the header showed", l.done === "Shown in its place on every page. 1 key or dial here still misses a reading." && l.undo && l.focus === "Undo" && l.title === null && (await face()) === inPlaceFace && l.state === "Live · Shared Memory", JSON.stringify(l));
+		await until("the reading list with the pair", () => b.evaluate(`document.getElementById("picker-search").value.startsWith("GPU Temperature")`));
+		check("the line under Reading says what it stands in for, with Remove", l.served === "In place of GPU Temperature, which HWiNFO no longer lists. Remove", l.served);
+		const saveCount = sim.globalWrites.length;
+		await choose("#shared-accents", "off");
+		check("a later shared save from this panel keeps the pair", sim.globalWrites.length === saveCount + 1 && sameDoc(sim.globalWrites.at(-1).readingStandIns, [TEMP_PAIR]), JSON.stringify(sim.globalWrites.at(-1)));
+		await b.evaluate("window.scrollTo(0, 0)");
+		await twice(UNDO);
+		l = await lost();
+		check("Undo takes the pair out again, once, and focus is back on the offer", presses().length === 2 && same(stored(), []) && l.title !== null && l.done === null && l.focus === "Show this instead" && sameDoc(sim.settings, one) && sim.writes.length === 0, JSON.stringify({ stored: stored(), l }));
+
+		// Remove, further down; the reading itself back while a press waits there.
+		await openLost(one, { globals: { readingStandIns: [TEMP_PAIR] } });
+		await b.click("#reading-standin button");
+		await sleep(200);
+		l = await lost();
+		check("Remove under Reading takes the pair out in one press; the line goes, and focus stays in the section", presses().length === 1 && same(stored(), []) && l.served === null && l.focus === "sec-reading summary" && untouched(one), JSON.stringify({ stored: stored(), l }));
+		await b.evaluate(`document.querySelector(${JSON.stringify(PRESS)}).focus()`);
+		sim.snapshot = listing([...swap.readings, { ...row1, key: TEMP, id: 0x1000000, type: 1, label: "GPU Temperature", unit: "°C", value: 58 }]);
+		sim.pushPreview();
+		await sleep(200);
+		l = await lost();
+		check("the missing reading back by itself: the box and the offer go, and focus moves on to the section, not to the page", l.title === null && l.box === "" && l.focus === "sec-reading summary" && l.state === "Live · Shared Memory", JSON.stringify(l));
+		check("and the reading list was asked for again, so the search box names it", await b.evaluate(`document.getElementById("picker-search").value.startsWith("GPU Temperature")`));
+
+		// A drive that sleeps and wakes while another shows in its place.
+		await openLost(one, { globals: { readingStandIns: [TEMP_PAIR] } });
+		sim.snapshot = listing([...swap.readings, { ...row1, key: TEMP, id: 0x1000000, type: 1, label: "GPU Temperature", unit: "°C", value: 58 }]);
+		sim.pushPreview();
+		await sleep(200);
+		l = await lost();
+		check("the missing reading back shows itself: no line, no card, and the pair stays stored for the next time", l.served === null && l.title === null && l.done === null && same(stored(), [TEMP_PAIR]) && /58\.00/.test(await face()), JSON.stringify(l));
+
+		// Refused, and no answer at all.
+		await openLost(one);
+		sim.globals = { readingStandIns: [pair("e0002000:0:1000009", "e0001000:0:1000000", "°C", 1)] };
+		await b.click(PRESS);
+		await sleep(200);
+		l = await lost();
+		check("a press the plugin refuses says why, changes nothing and keeps focus on the press", /^The list changed in another panel/.test(l.done ?? "") && !l.undo && stored().length === 1 && l.focus === "Show this instead", JSON.stringify(l));
+		sim.pushPreview();
+		await frames();
+		await b.click(PRESS);
+		await sleep(200);
+		check("and the next press, with the list as it is now, goes through beside the other pair", stored().length === 2 && same(stored()[1], TEMP_PAIR) && (await lost()).focus === "Undo", JSON.stringify(stored()));
+		await openLost(one);
+		sim.muteFill = true;
+		await b.click(PRESS);
+		await sleep(400);
+		check("while no answer comes the offer stands still", (await lost()).title !== null && (await lost()).done === null);
+		await b.click(PRESS);
+		await until("the plugin's silence", async () => (await lost()).done === "No answer from the plugin.");
+		check("a second press meanwhile sent nothing more, and nothing was stored", presses().length === 1 && stored() === null && untouched(one));
+
+		// Reading 2 of a pair, both cards' loads on offer; then both missing.
+		const dual = { readingKey: cpu, secondaryReadingKey: LOAD, keyLayout: "dual", savedAs: { [LOAD]: label[LOAD] } };
+		await openLost(dual);
+		l = await lost();
+		check("a missing second reading has its card, under a header that says reading 1 is live; the best match first, two at most", l.box === "HWiNFO no longer lists GPU Core Load. If it comes back, it shows again by itself." && l.state === "Live · Shared Memory" && same(l.picks.map((p) => p[0]), ["GPU Utilization 3.00 %", "GPU D3D Usage 4.00 %"]) && l.bottom <= SIZE[1], JSON.stringify(l));
+		await b.evaluate(`document.querySelector(${JSON.stringify(PRESS)}).focus()`);
+		await until("the pair with the focused reading in its second row", async () => (await face()) === compose(dual, { ...sim.status(), snapshot: withStandIn(sim.status().snapshot, LOAD, "e0001000:0:7000000") }));
+		await b.click('.hw-guide [data-status-action="pick"]');
+		await until("the second reading's list", () => b.evaluate(`document.activeElement?.id === "picker2-search" && !document.getElementById("picker2-list").hidden`));
+		check("Pick another for this key only opens the list of the reading that is missing, and writes nothing", untouched(dual));
+		await openLost({ readingKey: TEMP, secondaryReadingKey: LOAD, keyLayout: "dual", savedAs: label });
+		check("two missing on one key: the first is named, and the other is counted", (await lost()).box.endsWith("shows again by itself. This key misses 1 more."), (await lost()).box);
+		await b.click(PRESS);
+		await sleep(200);
+		l = await lost();
+		check("after the first press the card is the second reading's, Undo is the first's, and focus is on it", l.done === "Shown in its place on every page. 1 key or dial here still misses a reading." && l.focus === "Undo" && l.picks[0]?.[0] === "GPU Utilization 3.00 %" && l.served === "In place of GPU Temperature, which HWiNFO no longer lists. Remove", JSON.stringify(l));
+		await b.click(PRESS);
+		await sleep(200);
+		l = await lost();
+		check("with both in place the line under Reading names one, counts the rest and leads to the list of them", l.title === null && l.done === "Shown in its place on every page." && l.served === "In place of GPU Temperature and 1 more, which HWiNFO no longer lists. Reading links" && stored().length === 2, JSON.stringify(l));
+		await b.click("#reading-standin button");
+		await until("the list of pairs", () => b.evaluate(`document.getElementById("sec-links").open && document.getElementById("links-standins").children.length === 2`));
+
+		// No saved name, and nothing like it.
+		await openLost({ readingKey: TEMP });
+		check("with no saved name the kind its key tells stands in the sentence, and the same number on the new card is offered", /^HWiNFO no longer lists a temperature saved here\./.test((await lost()).box) && (await lost()).picks.length === 1, JSON.stringify(await lost()));
+		await openLost({ readingKey: "e0002000:0:3000000", savedAs: { "e0002000:0:3000000": { label: "GPU Fan1", unit: "RPM" } } });
+		l = await lost();
+		check("with nothing to offer the box has the one way on", l.title === null && l.box === "HWiNFO no longer lists GPU Fan1. If it comes back, it shows again by itself. Pick another for this key only", JSON.stringify(l));
+
+		// A dial: one its rotation holds, and no picture to try.
+		const turning = { readingKey: cpu, rotationKeys: [cpu, TEMP, LOAD], savedAs: label, futureBlob: FUTURE_BLOB };
+		await openLost(turning, {}, "dial-configured");
+		l = await lost();
+		check("a dial whose rotation lacks two names the first and counts the other, and its links speak of the dial", l.box === "HWiNFO no longer lists GPU Temperature. If it comes back, it shows again by itself. This dial misses 1 more." && l.reach === "Labels, colors and alerts stay. On screen now: 1 dial." && l.state === "Live · Shared Memory" && l.bottom <= SIZE[1], JSON.stringify(l));
+		await mouse("mouseMoved", await at(PRESS));
+		await sleep(100);
+		await twice(PRESS);
+		l = await lost();
+		check("one press puts another in its place, the dial's own settings stay as they were, and a dial is never asked for a tried face", same(stored(), [TEMP_PAIR]) && presses().length === 1 && untouched(turning) && l.focus === "Undo" && l.picks[0]?.[0] === "GPU Utilization 3.00 %" && !sim.piMessages.some((m) => m.payload?.event === "tryReading"), JSON.stringify({ stored: stored(), l }));
+		check("its rotation list names the reading shown", await b.evaluate(`[...document.querySelectorAll("#rotation-set .hw-set-chip")].map((c) => c.classList.contains("missing")).join() === "false,false,true"`));
+		await b.click('.hw-guide [data-status-action="pick"]');
+		await until("the rotation's list", () => b.evaluate(`document.activeElement?.id === "pickerr-search"`));
 		await b.viewport(400, 900);
 	}
 
@@ -685,7 +853,8 @@ for (const required of [
 	"the entry is filed under the reading's key with the unit it shows, in the same write",
 	"reading 1's edit writes the number and the unit it was typed in together",
 	"a Back tile hides the snooze choice",
-	"looking wrote nothing: open, point, focus, arrows and Search all readings"
+	"looking wrote nothing: open, point, focus, arrows and Search all readings",
+	"a double click on Show this instead is one edit of the shared list, and no key is written; the theme that slid there is untouched"
 ]) {
 	if (!checksRun.includes(required)) {
 		console.log(`FAIL  required check did not run: ${required}`);

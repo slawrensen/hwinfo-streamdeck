@@ -4212,8 +4212,8 @@ try {
 		await open("key-missing");
 		await b.evaluate("window.scrollTo(0, 0)");
 		const savedKey = sim.settings.readingKey;
-		await doubleAt('#reading-status [data-status-action="pick"]');
-		check("re-review: a double click on Pick another reading opens the picker and keeps the saved reading", sim.writes.length === 0 && sim.settings.readingKey === savedKey && (await b.evaluate(`document.activeElement?.id`)) === "picker-search", JSON.stringify(writes()));
+		await doubleAt('.hw-guide [data-status-action="pick"]');
+		check("re-review: a double click on Pick another for this key only opens the picker and keeps the saved reading", sim.writes.length === 0 && sim.settings.readingKey === savedKey && (await b.evaluate(`document.activeElement?.id`)) === "picker-search", JSON.stringify(writes()));
 		await b.viewport(400, 900, 1);
 
 		// A held Enter arms a group remove once and never confirms it.
@@ -4339,12 +4339,12 @@ try {
 	await open("key-missing");
 	const miss = await b.evaluate(`({ ph: document.getElementById("picker-search").placeholder, tone: document.getElementById("reading-status").dataset.tone, head: document.getElementById("head-reading").textContent, label: document.getElementById("f-label").value })`);
 	check("truth: a missing reading is named, its label kept, a repair offered", miss.ph === "Sensor missing. Search to pick another" && miss.tone === "warn" && miss.head === "Old CPU" && miss.label === "Old CPU", JSON.stringify(miss));
-	// The status sits above the palette; its repair reaches the picker.
+	// The offer sits above the palette; its link reaches the picker.
 	await b.evaluate(`document.getElementById("sec-reading").open = false`);
-	await b.click('#reading-status [data-status-action="pick"]');
+	await b.click('.hw-guide [data-status-action="pick"]');
 	await sleep(200);
 	const picked = await b.evaluate(`({ focus: document.activeElement?.id ?? null, open: document.getElementById("sec-reading").open, list: document.getElementById("picker-list").hidden === false })`);
-	check("truth: Pick another reading opens Reading and puts focus in the picker, writing nothing", picked.focus === "picker-search" && picked.open === true && picked.list === true && sim.writes.length === 0, JSON.stringify(picked));
+	check("truth: Pick another for this key only opens Reading and puts focus in the picker, writing nothing", picked.focus === "picker-search" && picked.open === true && picked.list === true && sim.writes.length === 0, JSON.stringify(picked));
 	await open("key-stale");
 	// The fixture's evidence clock reads 42 s; the header carries that age
 	// (the face's own words, then how long), never "Live".

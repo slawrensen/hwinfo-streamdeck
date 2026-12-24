@@ -892,7 +892,7 @@ describe("remaining PI review regressions", () => {
 		m.feed(buildPreview(stale, { readingKey: "gone:0:1" }, false));
 		await m.flush();
 		assert.equal(header(m).state, "Age unknown", "the face says the data stopped before it says a reading is gone");
-		assert.match(m.el("reading-status").children[0]!.textContent, /^The saved reading is not in HWiNFO's current sensor list/);
+		assert.match(m.el("reading-status").children[0]!.textContent, /^HWiNFO no longer lists a reading saved here\. If it comes back, it shows again by itself\.$/);
 		assert.equal(m.el("picker-search").placeholder, `Sensor missing. ${PICK_ANOTHER}`);
 		assert.ok(chips(m)[0]!.classList.contains("missing"));
 		const before = m.sent.length;

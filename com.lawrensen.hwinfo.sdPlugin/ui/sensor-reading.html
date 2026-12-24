@@ -43,7 +43,8 @@
 		     right under the header's state line: above the palette, and in
 		     view even when Reading is folded. Empty (no space) when all is well. -->
 		<div class="hw-status hw-status-top" id="reading-status" role="status" aria-live="polite" aria-atomic="false" data-tone=""></div>
-		<!-- What an empty key offers, and the undo of a press there. -->
+		<!-- What an empty key offers, what can show in place of a missing
+		     reading, and the undo of a press there. -->
 		<div class="hw-guide" id="guide" hidden></div>
 
 		<!-- The palette, first under the face, folds like every section and
@@ -78,6 +79,8 @@
 					</div>
 					<p class="hw-sr-only" id="picker-help">Type part of a reading or sensor name. Arrow keys browse, Enter picks, Tab or a click elsewhere closes without changing anything.</p>
 				</div>
+				<!-- While another reading shows in place of a missing one. -->
+				<p class="hw-help" id="reading-standin" hidden></p>
 
 				<div class="hw-row2">
 					<div class="hw-field">

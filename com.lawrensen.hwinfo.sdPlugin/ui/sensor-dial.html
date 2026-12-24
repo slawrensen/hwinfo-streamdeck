@@ -41,7 +41,8 @@
 		     right under the header's state line: above the palette, and in
 		     view even when Reading is folded. Empty (no space) when all is well. -->
 		<div class="hw-status hw-status-top" id="reading-status" role="status" aria-live="polite" aria-atomic="false" data-tone=""></div>
-		<!-- What an empty key offers, and the undo of a press there. -->
+		<!-- What can show in place of a missing reading, and the undo of a
+		     press there. -->
 		<div class="hw-guide" id="guide" hidden></div>
 
 		<!-- The palette, first under the face, folds like every section and
@@ -473,6 +474,9 @@
 					</div>
 					<p class="hw-help" id="picker-help"><span id="picker-moves">Turning the dial changes this too.</span><span class="hw-sr-only"> Arrow keys browse, Enter picks, Tab or a click elsewhere closes without changing anything.</span></p>
 				</div>
+				<!-- While another reading shows in place of a missing one; a dial
+				     in a strip shows it in the strip's section. -->
+				<p class="hw-help" id="reading-standin" hidden></p>
 
 				<fieldset class="hw-group-box" id="rotation-box">
 					<legend id="rotation-label">Rotation</legend>

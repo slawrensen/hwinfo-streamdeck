@@ -49,8 +49,8 @@ self.hwShell = (() => {
 		/** What the panel says about its data (pi-model.js statusOf). */
 		status: null,
 		face: "",
-		/** The face of a reading the empty key's card is pointed at
-		 * (pi-guide.js), "" for none: the header shows it for that long. */
+		/** The face of a reading the guide's card is pointed at (pi-guide.js),
+		 * "" for none: the header shows it for that long. */
 		tried: "",
 		/** The plugin's theme palettes (the "themes" message), by id. */
 		themes: null,
@@ -1376,6 +1376,9 @@ self.hwShell = (() => {
 		const hadFocus = box.contains(document.activeElement);
 		box.replaceChildren(frag);
 		if (focusedAction !== undefined) box.querySelector(`[data-status-action="${focusedAction}"]`)?.focus({ preventScroll: true });
+		// Its action went with the problem: the box's next button, else the
+		// first control under the box.
+		if (hadFocus && !box.contains(document.activeElement)) (box.querySelector("button") ?? document.querySelector("#sec-reading > summary, details.hw-sec > summary"))?.focus({ preventScroll: true });
 		// The press that fixed the problem is answered too: the region
 		// empties, so the panel says so once and keeps focus on a control
 		// that stays (round 3, re-review AY06).
@@ -1383,7 +1386,6 @@ self.hwShell = (() => {
 			checkAskedAt = 0;
 			const picked = typeof state.settings?.readingKey === "string" && state.settings.readingKey !== "";
 			announce("check", picked ? "HWiNFO answered: the reading is live again." : "HWiNFO is answering again.", { repeat: true });
-			if (hadFocus && !box.contains(document.activeElement)) document.querySelector("#sec-reading > summary, details.hw-sec > summary")?.focus({ preventScroll: true });
 		}
 		answerCheck(box, tone);
 	}
@@ -1431,7 +1433,9 @@ self.hwShell = (() => {
 		} else if (button.dataset.statusAction === "source") {
 			reveal("shared-source");
 		} else if (button.dataset.statusAction === "pick") {
-			reveal("picker-search");
+			// A strip whose graph takes its readings by a rule has no list.
+			const list = document.getElementById(state.status.pickAt ?? "picker-search");
+			reveal(list?.closest("[hidden]") === null ? list : "sec-strip");
 		} else if (button.dataset.statusAction === "support") {
 			// The button that copies it says how that went, so it comes into view.
 			reveal("support-report");
@@ -1439,7 +1443,7 @@ self.hwShell = (() => {
 		} else if (button.dataset.statusAction === "calc") {
 			reveal("sec-calc");
 		} else if (button.dataset.statusAction === "pair") {
-			emit("pair", state.settings.readingKey);
+			emit("pair", state.status.lost ?? state.settings.readingKey);
 			reveal("sec-links");
 		}
 	});

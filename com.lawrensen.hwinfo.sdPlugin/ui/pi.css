@@ -614,6 +614,35 @@ body[data-kind="control"] > .hw-lede {
 	bottom: 100%;
 }
 
+/* A reading to show in place of a missing one: its name and value beside
+   the press, or above it on a narrow panel, its whole source under both.
+   Every line wraps, none is cut. */
+.hw-guide-pick {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 2px var(--hw-s2);
+	margin: var(--hw-s2) 0;
+	overflow-wrap: anywhere;
+}
+
+.hw-guide-pick > p {
+	flex: 1 1 120px;
+}
+
+.hw-guide-pick .hw-guide-value {
+	white-space: nowrap;
+}
+
+.hw-guide-pick > .hw-guide-source {
+	flex-basis: 100%;
+	color: var(--hw-muted);
+}
+
+.hw-guide-title + p {
+	text-wrap: balance;
+}
+
 .hw-guide-foot {
 	flex-wrap: wrap;
 	gap: 6px var(--hw-s3);

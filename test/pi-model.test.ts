@@ -21,7 +21,7 @@ import { missingReadingScreen, statusDialText } from "../src/ui/state-screens";
 import { CATALOGS, type PanelGroup, type PanelReading } from "./panel-catalogs";
 
 type Settings = Record<string, unknown>;
-type Status = { id: string; head: { text: string; tone: string; room?: string[] }; tone: string; lines: (string | string[])[]; actions: [string, string, string?][] };
+type Status = { id: string; head: { text: string; tone: string; room?: string[] }; tone: string; lines: (string | string[])[]; actions: [string, string, string?][]; pickAt?: string; offer?: { from: string; rows: { key: string; label: string; source: string }[]; lines: [string, string]; pick: string } };
 type Model = {
 	readingSummary(kind: string, settings: Settings, preview: unknown, labelOf: (key: string) => string | null): string;
 	displaySummary(kind: string, settings: Settings, globals: Settings, preview: unknown): string;
@@ -75,6 +75,7 @@ type Model = {
 	rolesOf(groups: unknown): { gpus: { name: string }[]; gpu: number; find: Map<string, string> };
 	offersOf(groups: unknown, options?: { gpu?: number; shown?: string[] }): { words: string; key: string; label: string; source: string }[];
 	gpuName(name: string): string;
+	standInsFor(groups: unknown, key: string, savedAs: unknown): { key: string; label: string; source: string }[];
 	savedAsWith(settings: Settings, key: string, reading: { label: string; unit: string } | null): Settings | undefined;
 	statusOf(input: { kind: "key" | "dial"; settings: Settings; preview: unknown; tree: unknown; source?: unknown; silent?: boolean }): Status;
 	searchText(group: unknown, reading: unknown, find: Map<string, string>): string;
@@ -791,6 +792,72 @@ describe("this PC's readings by role", () => {
 	});
 });
 
+describe("what can show in place of a missing reading", () => {
+	/** The readings offered for `label` of `before`, once the PC lists `after`. */
+	const instead = (before: readonly PanelGroup[], after: readonly PanelGroup[], label: string, unit: string, known = true): string[] => {
+		const gone = before.flatMap((g) => g.readings).filter((r) => r.label === label && r.unit === unit).at(-1) as PanelReading;
+		return model.standInsFor(after, gone.key, known ? { [gone.key]: { label, unit } } : undefined).map((row) => row.label);
+	};
+	const card = (label: string, unit: string, known = true): string[] => instead(CATALOGS.amd, CATALOGS.swapped, label, unit, known);
+
+	it("the new card's reading of the same name, else the one with the same part to play, best first and two at most", () => {
+		assert.deepEqual(card("GPU Temperature", "°C"), ["GPU Temperature"]);
+		assert.deepEqual(card("GPU Clock", "MHz"), ["GPU Clock"]);
+		assert.deepEqual(card("GPU Power", "W"), ["Total Board Power (TBP)", "GPU ASIC Power"]);
+		assert.deepEqual(card("GPU Core Load", "%"), ["GPU Utilization", "GPU D3D Usage"]);
+		assert.deepEqual(card("GPU Fan1", "RPM"), ["GPU Fan"], "a card's fan, never the pump");
+		assert.deepEqual(instead(CATALOGS.amd, CATALOGS.intel, "CPU (Tctl/Tdie)", "°C"), ["CPU Package", "CPU"], "two of the CPU's own, then the one with the old one's number");
+		assert.deepEqual(instead(CATALOGS.amd, CATALOGS.intel, "PUMP SYS1", "RPM"), ["AIO Pump"]);
+	});
+
+	it("a saved name that fits nothing is offered nothing: the reading of its number is another part's", () => {
+		assert.deepEqual(instead(CATALOGS.swapped, CATALOGS.amd, "GPU Hot Spot Temperature", "°C"), [], "that number is the new card's memory");
+		assert.deepEqual(instead(CATALOGS.amd, CATALOGS.intel, "CPU PPT Limit", "%"), [], "that number is a core's load");
+	});
+
+	it("only the same kind of reading: a fan and a temperature share the name CPU", () => {
+		assert.deepEqual(instead(CATALOGS.amd, CATALOGS.intel, "CPU", "RPM"), ["CPU"]);
+		const rows = model.standInsFor(CATALOGS.intel, "f7006687:0:3000000", { "f7006687:0:3000000": { label: "CPU", unit: "RPM" } });
+		assert.deepEqual(rows.map((row) => row.key), ["f7006798:0:3000003"]);
+	});
+
+	it("with no saved name, the same reading number on the most alike sensor, and nothing from a sensor that is nothing like it", () => {
+		assert.deepEqual(card("GPU Temperature", "°C", false), ["GPU Temperature"]);
+		assert.deepEqual(model.standInsFor([CATALOGS.amd[3], CATALOGS.amd[2]], "e0002000:0:1000000", undefined), [], "a processor or a board in place of a card");
+	});
+
+	it("a kind HWiNFO does not name goes by the saved unit, and never without one", () => {
+		const saved = { "f0000301:0:8000009": { label: "Physical Memory Load", unit: "%" } };
+		assert.deepEqual(model.standInsFor(CATALOGS.amd, "f0000301:0:8000009", saved).map((row) => row.label), ["Physical Memory Load"]);
+		assert.deepEqual(card("GPU Memory Allocated", "MB"), [], "no reading of that name, and none with its number");
+		assert.deepEqual(model.standInsFor(CATALOGS.amd, "f0000309:0:8000002", undefined), [], "Physical Memory Used has that number, but nothing says the lost one was in MB");
+		assert.deepEqual(model.standInsFor(CATALOGS.amd, "f0000309:0:8000002", { "f0000309:0:8000002": { label: "Physical Memory Used", unit: "GB" } }), [], "nor one in another unit");
+	});
+
+	it("two cards that both have it are both offered, each with its whole source; three are not", () => {
+		const second = { ...(CATALOGS.swapped.at(-1) as PanelGroup), name: "GPU [#1]: AMD Radeon RX 9070 XT", readings: (CATALOGS.swapped.at(-1) as PanelGroup).readings.map((r) => ({ ...r, key: r.key.replace(":0:", ":1:"), keys: [] })) };
+		const third = { ...second, name: "GPU [#2]", readings: second.readings.map((r) => ({ ...r, key: r.key.replace(":1:", ":2:") })) };
+		const saved = { "e0002000:0:1000000": { label: "GPU Temperature", unit: "°C" } };
+		assert.deepEqual(model.standInsFor([...CATALOGS.swapped, second], "e0002000:0:1000000", saved).map((row) => row.source), [CATALOGS.swapped.at(-1)?.name, second.name]);
+		assert.equal(model.standInsFor([...CATALOGS.swapped, second, third], "e0002000:0:1000000", saved).length, 2);
+	});
+
+	it("never for a Gadget or calculated reading, and never another source's reading in place of a Shared Memory one", () => {
+		for (const key of ["g:Board:Fan", "g2:WyJCb2FyZCIsIkZhbiJd", "calc:AAAAAAAAAAAAAAAAAAAAAA"]) assert.deepEqual(model.standInsFor(CATALOGS.amd, key, { [key]: { label: "GPU Temperature", unit: "°C" } }), [], key);
+		const calc = { name: "Calculated readings", readings: [{ key: "calc:AAAAAAAAAAAAAAAAAAAAAA", label: "GPU Temperature", unit: "°C", type: 1 }] };
+		assert.deepEqual(model.standInsFor([calc], "e0002000:0:1000000", { "e0002000:0:1000000": { label: "GPU Temperature", unit: "°C" } }), []);
+	});
+
+	it("junk where the saved label should be is no label", () => {
+		for (const junk of [7, null, [], { "e0002000:0:1000000": 7 }, { "e0002000:0:1000000": { label: 7 } }]) assert.deepEqual(model.standInsFor(CATALOGS.swapped, "e0002000:0:1000000", junk).map((row) => row.label), ["GPU Temperature"], JSON.stringify(junk));
+	});
+
+	it("is worked out once per reading list", () => {
+		const saved = { "e0002000:0:1000000": { label: "GPU Temperature", unit: "°C" } };
+		assert.equal(model.standInsFor(CATALOGS.swapped, "e0002000:0:1000000", saved), model.standInsFor(CATALOGS.swapped, "e0002000:0:1000000", structuredClone(saved)));
+	});
+});
+
 describe("the words people search by", () => {
 	/** The rows a typed search shows, the Suggested ones first, as the picker lists them. */
 	const found = (groups: readonly PanelGroup[], typed: string): PanelReading[] => {
@@ -841,9 +908,11 @@ describe("what the panel says a key or dial needs next", () => {
 	const live = (source: "shared-memory" | "gadget" = "shared-memory", snapshot = listing(reading)): PollerStatus => ({ state: "ok", snapshot, source });
 	const stale = (source: "shared-memory" | "gadget"): PollerStatus => ({ state: "stale", snapshot: listing(reading), source, staleForMs: 42_000 });
 	const none = (reason: HwinfoUnavailableReason): PollerStatus => ({ state: "unavailable", reason, message: "" });
-	type Extra = { kind?: "key" | "dial"; source?: string; holding?: boolean; strip?: PreviewStrip };
-	const says = (status: PollerStatus, settings: PreviewSettings, { kind = "key", source, holding, strip }: Extra = {}): Status =>
-		model.statusOf({ kind, settings, preview: buildPreview(status, settings, kind === "key", { kind, holding, strip }), tree: buildSensorTree(status), source });
+	type Extra = { kind?: "key" | "dial"; source?: string; holding?: boolean; strip?: PreviewStrip; stripKeys?: readonly string[] };
+	const says = (status: PollerStatus, settings: PreviewSettings & Record<string, unknown>, { kind = "key", source, holding, strip, stripKeys }: Extra = {}): Status =>
+		model.statusOf({ kind, settings, preview: buildPreview(status, settings, kind === "key", { kind, holding, strip, stripKeys }), tree: buildSensorTree(status), source });
+	const JOINED: PreviewStrip = { status: "joined", column: 0, groupId: "a", rev: 1, layout: "whole", mode: "live" };
+	const LOST = "HWiNFO no longer lists a temperature saved here. If it comes back, it shows again by itself.";
 	const box = (s: Status): string => s.lines.flat().join(" / ");
 	const offers = (s: Status): string[] => s.actions.map(([action]) => action);
 	const picked = { readingKey: CPU };
@@ -865,14 +934,18 @@ describe("what the panel says a key or dial needs next", () => {
 		["source error", none("invalid"), picked, {}, "no-data", "Source error", /^The sensor source could not be opened/, ["support", "retry"]],
 		["bridge failed", none("bridge-failed"), picked, {}, "no-data", "Bridge failed", /^The native HWiNFO bridge/, ["support", "retry"]],
 		["not Windows x64", none("unsupported-platform"), picked, {}, "no-data", "Needs x64 Windows", /^This plugin needs 64-bit/, ["support", "retry"]],
-		["sensor missing (gone, or listed twice and withheld)", live(), { readingKey: GONE }, {}, "missing", "Sensor missing", /^The saved reading is not in HWiNFO's current sensor list\./, ["retry", "pick"]],
-		["a Gadget reading on Shared Memory", live(), { readingKey: "g:Board:Fan" }, {}, "missing", "Sensor missing", /^The saved reading is not in/, ["retry", "pick", "pair"]],
+		["sensor missing (gone, or listed twice and withheld)", live(), { readingKey: GONE }, {}, "missing", "Sensor missing", LOST, ["pick"]],
+		["a Gadget reading on Shared Memory", live(), { readingKey: "g:Board:Fan" }, {}, "missing", "Sensor missing", LOST.replace("temperature", "reading"), ["pair", "pick"]],
 		["a deleted calculated reading", live(), { readingKey: "calc:AAAAAAAAAAAAAAAAAAAAAA" }, {}, "missing", "Sensor missing", /^The saved calculated reading is no longer defined/, ["pick", "calc"]],
-		["missing while not updating", stale("shared-memory"), { readingKey: GONE }, {}, "stale", "Not updating for 42 s", /^The saved reading is not in/, ["retry", "pick"]],
-		["a dial in a strip, its own reading gone", live(), { readingKey: GONE }, { kind: "dial", strip: { status: "joined", column: 0, groupId: "a", rev: 1, layout: "whole", mode: "live" } }, "ok", "Live · Shared Memory", "", []],
+		["missing while not updating", stale("shared-memory"), { readingKey: GONE }, {}, "stale", "Not updating for 42 s", LOST, ["retry", "pick"]],
+		["a key's second reading gone", live(), { ...picked, secondaryReadingKey: GONE, keyLayout: "dual" } as PreviewSettings, {}, "missing", "Live · Shared Memory", LOST, ["pick"]],
+		["a dial's rotation lacks one", live(), { ...picked, rotationKeys: [CPU, GONE] }, { kind: "dial" }, "missing", "Live · Shared Memory", LOST, ["pick"]],
+		["a second reading gone while the source is reopened", live(), { ...picked, secondaryReadingKey: GONE, keyLayout: "dual" } as PreviewSettings, { holding: true }, "reopening", "Reopening source · key unchanged", /^The plugin is reopening/, []],
+		["a dial in a strip that lacks a reading", live(), picked, { kind: "dial", strip: JOINED, stripKeys: [CPU, GONE] }, "missing", "Live · Shared Memory", LOST, ["pick"]],
+		["a dial in a strip, its own reading gone", live(), { readingKey: GONE }, { kind: "dial", strip: JOINED, stripKeys: [CPU] }, "ok", "Live · Shared Memory", "", []],
 		["reopening the source", live(), picked, { holding: true }, "reopening", "Reopening source · key unchanged", /^The plugin is reopening/, []],
 		["no reading while reopening", live(), {}, { holding: true }, "reopening", "Reopening HWiNFO's source", "", []],
-		["HWiNFO lists nothing", live("shared-memory", listing()), picked, {}, "missing", "Sensor missing", /HWiNFO publishes no readings right now/, ["retry", "pick"]],
+		["HWiNFO lists nothing", live("shared-memory", listing()), picked, {}, "missing", "Sensor missing", LOST, ["setup"]],
 		["HWiNFO lists nothing, no reading picked", live("shared-memory", listing()), {}, {}, "no-readings", "HWiNFO ready · Shared Memory", "HWiNFO is running but publishes no readings.", ["setup"]],
 		["live on Gadget", live("gadget"), picked, {}, "info", "Live · Gadget registry", "Gadget registry: current values only, no min, max or average.", []],
 		["live", live(), picked, {}, "ok", "Live · Shared Memory", "", []],
@@ -913,6 +986,61 @@ describe("what the panel says a key or dial needs next", () => {
 		for (const status of [...reasons.map(none), stale("shared-memory"), stale("gadget")]) assert.ok(says(status, picked).head.text.startsWith(statusDialText(status)?.title ?? "?"));
 		assert.equal(says(live(), { readingKey: GONE }).head.text, missingReadingScreen().lines[0]);
 		assert.equal(says(live("gadget"), { readingKey: GONE }).head.text, missingReadingScreen("", true).lines.join(" ").replace(" is off", " off"));
+	});
+
+	// A card was changed: the CPU's temperature is listed, the old card's is
+	// not, and the new card has one.
+	const NEW = { ...reading, key: "e0001000:0:1000000", label: "GPU Temperature", value: 44 };
+	const changed = live("shared-memory", listing(reading, NEW));
+	const NAMED = { savedAs: { [GONE]: { label: "GPU Temperature", unit: "°C" } } };
+
+	it("a missing reading is named by its saved label, and another is offered in its place on every page", () => {
+		const said = says(changed, { readingKey: GONE, ...NAMED });
+		assert.deepEqual(said.lines, ["HWiNFO no longer lists GPU Temperature. If it comes back, it shows again by itself."]);
+		assert.deepEqual(said.actions, [], "the way to pick another is under the offer");
+		assert.equal(said.offer?.from, GONE);
+		assert.deepEqual(said.offer?.rows.map(({ key, label, source }) => [key, label, source]), [[NEW.key, "GPU Temperature", "CPU [#0]: Example"]]);
+		assert.deepEqual(said.offer?.lines, ["Show another in its place, on every page.", "Labels, colors and alerts stay."]);
+		assert.equal(said.offer?.pick, "Pick another for this key only");
+	});
+
+	it("says how many keys and dials on screen the press reaches, and how many more readings this key, dial or strip lacks", () => {
+		const reach = (keys: number, dials: number): string | undefined => {
+			const settings = { readingKey: GONE };
+			return model.statusOf({ kind: "key", settings, preview: { ...buildPreview(changed, settings, true, { kind: "key" }), uses: { keys, dials } }, tree: buildSensorTree(changed) }).offer?.lines[1];
+		};
+		assert.deepEqual([reach(4, 1), reach(1, 0), reach(0, 3)], ["Labels, colors and alerts stay. On screen now: 4 keys and 1 dial.", "Labels, colors and alerts stay. On screen now: 1 key.", "Labels, colors and alerts stay. On screen now: 3 dials."]);
+		const more = Array.from({ length: 12 }, (_, i) => `e0002000:0:10000${(16 + i).toString(16)}`);
+		assert.match(box(says(changed, { readingKey: GONE, secondaryReadingKey: more[0], keyLayout: "dual" })), / This key misses 1 more\.$/);
+		assert.match(box(says(changed, { readingKey: GONE, rotationKeys: more }, { kind: "dial" })), / This dial misses 12 more\.$/);
+		assert.match(box(says(changed, picked, { kind: "dial", strip: JOINED, stripKeys: [CPU, GONE, more[0] as string] })), / This strip misses 1 more\.$/);
+		assert.equal(says(changed, picked, { kind: "dial", strip: JOINED, stripKeys: [CPU, GONE] }).offer?.pick, "Pick another for this strip only");
+	});
+
+	it("each kind of reading is named by what its key tells", () => {
+		const named = (type: number): string => (/lists (.*) saved here/.exec(box(says(live(), { readingKey: `e0002000:0:${type.toString(16)}000000` }))) ?? [])[1] ?? "";
+		assert.deepEqual([1, 2, 3, 4, 5, 6, 7, 8].map(named), ["a temperature", "a voltage", "a fan", "a current", "a power reading", "a clock", "a usage", "a reading"]);
+	});
+
+	it("nothing is offered while the data is stopped or held, on another source, for a calculated reading, or before the list arrives", () => {
+		const settings = { readingKey: GONE, ...NAMED };
+		assert.equal(says({ state: "stale", snapshot: listing(reading, NEW), source: "shared-memory", staleForMs: 42_000 }, settings).offer, undefined);
+		assert.equal(says(changed, settings, { holding: true }).offer, undefined);
+		assert.equal(says(live("gadget", listing(reading, NEW)), settings).offer, undefined);
+		assert.equal(says(changed, { readingKey: "calc:AAAAAAAAAAAAAAAAAAAAAA" }).offer, undefined);
+		assert.equal(model.statusOf({ kind: "key", settings, preview: buildPreview(changed, settings, true, { kind: "key" }), tree: null }).offer, undefined);
+	});
+
+	it("Pick another goes to the list the reading was picked in", () => {
+		const at = (settings: PreviewSettings & Record<string, unknown>, extra?: Extra): string | undefined => says(live(), settings, extra).pickAt;
+		assert.equal(at({ readingKey: GONE }), "picker-search");
+		assert.equal(at({ ...picked, secondaryReadingKey: GONE, keyLayout: "dual" }), "picker2-search");
+		assert.equal(at({ ...picked, rotationKeys: [GONE] }, { kind: "dial" }), "pickerr-search");
+		const strip = (layout: string, panes: unknown[], screens?: unknown[]): string | undefined => at({ ...picked, stripGroup: { config: { layout, panes, screens } } }, { kind: "dial", strip: JOINED, stripKeys: [GONE] });
+		assert.equal(strip("whole", [{ series: [{ key: GONE }] }]), "sp0-search");
+		assert.equal(strip("whole", [{ series: [], group: { from: "list", keys: [GONE] } }]), "sp0-search");
+		assert.equal(strip("split", [{ series: [{ key: CPU }] }, { series: [{ key: GONE }] }]), "sp1-search");
+		assert.equal(strip("whole", [{ series: [] }], [{ series: [{ key: GONE }] }]), "sec-strip", "on another screen: the strip's own section");
 	});
 
 	it("a plugin that never answers is told apart from one still connecting", () => {

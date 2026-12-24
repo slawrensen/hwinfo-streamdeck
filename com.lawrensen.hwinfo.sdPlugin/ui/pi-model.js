@@ -343,7 +343,7 @@ self.hwModel = (() => {
 	// they search; its kind ("temp", "load") every row answers to already.
 	const TYPE = { temp: 1, fan: 3, power: 5, usage: 7, other: 8 };
 	const ROLES = {
-		gpuTemp: { find: "gpu", type: TYPE.temp, source: /\b(gpu|graphics|geforce|radeon|nvidia|arc)\b/i, label: /\bgpu\b/i, prefer: [/^gpu temperature$/i, /gpu (core )?temp/i], avoid: /hot ?spot|memory|junction|vrm|mem\b/i },
+		gpuTemp: { find: "gpu", type: TYPE.temp, source: /\b(gpu|graphics|geforce|radeon|nvidia|arc)\b/i, label: /\bgpu\b/i, prefer: [/^gpu temperature$/i, /gpu (core )?temp/i], avoid: /hot ?spot|memory|junction|\bvrm?\b|mem\b/i },
 		// The GPU's own load: "GPU Core Load" (NVIDIA), "GPU Utilization"
 		// (AMD), "GPU D3D Usage" (Intel); never its memory, an engine, the
 		// bus or a fan's duty in %.
@@ -481,6 +481,105 @@ self.hwModel = (() => {
 		return [...cpu, ram, ...(gpus[gpu] ?? gpus[first]).picks, ...fans].filter((p) => p.key !== null && !shown.includes(p.key)).slice(0, OFFERS_MAX).map((p) => ({ ...p, words: roleWords(p.role) }));
 	}
 
+	// --- another reading in place of a missing one -------------------------------
+
+	/** The label and unit `key` was picked under (settings.savedAs,
+	 * src/saved-as.ts); the label is "" when none was saved. */
+	function savedUnder(savedAs, key) {
+		const { label, unit } = (isPlainObject(savedAs) && Object.hasOwn(savedAs, key) && savedAs[key]) || {};
+		return { label: typeof label === "string" ? label.trim() : "", unit };
+	}
+	/** A Shared Memory key's parts. HWiNFO's type of reading is the reading
+	 * number's high byte. */
+	function keyParts(key) {
+		const [sensor, , number] = key.toLowerCase().split(":");
+		return { sensor: sensor.padStart(8, "0"), number, type: parseInt(number, 16) >>> 24 };
+	}
+	/** The part a label names by itself, "" for none. A fan's says which
+	 * part it cools too. */
+	function roleOfLabel(label, type) {
+		const id = Object.keys(ROLES).find((r) => ROLES[r].type === type && ROLES[r].label.test(label) && !ROLES[r].excludes?.test(label) && !ROLES[r].avoid?.test(label));
+		return id === "cooling" ? `cooling ${ROLES.cooling.prefer.findIndex((re) => re.test(label))}` : (id ?? "");
+	}
+	const STAND_INS_MAX = 2;
+	function rankStandIns(groups, key, { label, unit }) {
+		const from = keyParts(key);
+		const role = roleOfLabel(label, from.type);
+		const rows = localReadings(groups)
+			// Other and None name no kind of quantity: there the saved unit must agree.
+			.filter(({ reading }) => SHARED_MEMORY_KEY.test(reading.key) && reading.type === from.type && ((from.type > 0 && from.type < 8) || reading.unit === unit))
+			.map(({ reading, group }) => {
+				const to = keyParts(reading.key);
+				const alike = [...from.sensor].findIndex((digit, i) => digit !== to.sensor[i]);
+				const near = alike < 0 ? 8 : alike;
+				const named = reading.label.trim().toLowerCase() === label.toLowerCase();
+				const plays = role !== "" && roleOfLabel(reading.label, from.type) === role;
+				return { row: { key: reading.key, label: reading.label, source: group.name }, order: [Number(named), plays ? 1 + fit(ROLES[role.split(" ")[0]], group, reading) : 0, to.number === from.number ? near : 0, near] };
+			});
+		// The number alone speaks only for a reading with no saved name: where
+		// the name fits nothing, the reading of that number is another part's.
+		const nearest = Math.max(1, ...rows.map(({ order }) => order[2]));
+		return rows
+			.filter(({ order }) => (label === "" ? order[2] === nearest : order[0] + order[1] > 0))
+			.sort((a, b) => b.order[0] - a.order[0] || b.order[1] - a.order[1] || b.order[2] - a.order[2] || b.order[3] - a.order[3])
+			.slice(0, STAND_INS_MAX)
+			.map(({ row }) => row);
+	}
+	const ranked = new WeakMap();
+	/**
+	 * The readings to offer in place of the missing Shared Memory reading
+	 * `key`, best first, once per reading list: of the same kind, with the
+	 * label it was picked under, or a label that names the same part; with no
+	 * label saved, the same reading number on the sensor whose id is most like
+	 * the old one's. A reading that is none of these is never offered. The plugin checks a
+	 * press again (src/hwinfo/stand-ins.ts).
+	 */
+	function standInsFor(groups, key, savedAs) {
+		if (!SHARED_MEMORY_KEY.test(key)) return [];
+		const saved = savedUnder(savedAs, key);
+		const of = JSON.stringify([key, saved]);
+		if (ranked.get(groups)?.of !== of) ranked.set(groups, { of, rows: rankStandIns(groups, key, saved) });
+		return ranked.get(groups).rows;
+	}
+
+	/** A missing reading's name: the label it was picked under, else the kind
+	 * its key tells. */
+	function lostName(settings, key) {
+		const { label } = savedUnder(settings.savedAs, key);
+		if (label !== "") return label;
+		const kinds = [
+			"",
+			T("pi.guide.lostTemperature", "a temperature saved here"),
+			T("pi.guide.lostVoltage", "a voltage saved here"),
+			T("pi.guide.lostFan", "a fan saved here"),
+			T("pi.guide.lostCurrent", "a current saved here"),
+			T("pi.guide.lostPower", "a power reading saved here"),
+			T("pi.guide.lostClock", "a clock saved here"),
+			T("pi.guide.lostUsage", "a usage saved here")
+		];
+		return (SHARED_MEMORY_KEY.test(key) && kinds[keyParts(key).type]) || T("pi.guide.lostReading", "a reading saved here");
+	}
+
+	/** Where another reading is picked for the place `slot` a missing one sits
+	 * in: a list's search box, or the strip's section when the reading is on
+	 * none of the graphs the panel shows. */
+	function pickAtOf(settings, { key, slot }) {
+		if (slot === "rotation") return "pickerr-search";
+		if (slot !== "strip") return slot === "1" ? "picker-search" : `picker${slot}-search`;
+		const { layout, panes } = settings.stripGroup?.config ?? {};
+		const holds = (pane) => [...(pane?.series ?? []).map((s) => s?.key), ...(pane?.group?.keys ?? [])].includes(key);
+		const at = (Array.isArray(panes) ? panes : []).slice(0, layout === "split" ? 2 : 1).findIndex(holds);
+		return at < 0 ? "sec-strip" : `sp${at}-search`;
+	}
+
+	/** How many keys and dials on screen a press reaches, "" when not known. */
+	function reachText({ keys, dials } = { keys: 0, dials: 0 }) {
+		const k = keys === 1 ? T("pi.guide.oneKey", "1 key") : T("pi.guide.manyKeys", "{count} keys", { count: keys });
+		const d = dials === 1 ? T("pi.guide.oneDial", "1 dial") : T("pi.guide.manyDials", "{count} dials", { count: dials });
+		if (keys + dials === 0) return "";
+		return T("pi.guide.onScreenNow", "On screen now: {list}.", { list: dials === 0 ? k : keys === 0 ? d : T("pi.guide.keysAndDials", "{keys} and {dials}", { keys: k, dials: d }) });
+	}
+
 	/** A GPU's name without HWiNFO's numbering and the board maker's half:
 	 * "dGPU [#0]: NVIDIA GeForce RTX 5080: GIGABYTE ..." is "NVIDIA GeForce
 	 * RTX 5080". */
@@ -528,19 +627,26 @@ self.hwModel = (() => {
 		"shared-memory": "Data source is set to Shared Memory only, so the Gadget registry is never read. Auto falls back to Gadget."
 	};
 
+	const NOTHING_LISTED = "HWiNFO is running but publishes no readings.";
+
 	/**
 	 * What the panel says about its data and this action's reading: exactly
 	 * one state, the first that holds, with the header's state line (`head`),
 	 * the lines of the box under the header (a list is steps to take) and the
 	 * buttons that can help, each [action, words, "link" for a quiet one]. The
 	 * shell draws it and decides nothing. The empty state has no lines: its
-	 * card is pi-guide.js's, and so is the row that undoes a fill, which
-	 * shows beside any state.
+	 * card is pi-guide.js's, and so is the row that undoes a press, which
+	 * shows beside any state. A missing reading may be any the key, dial or
+	 * strip draws, the first in their order; `offer` is what pi-guide.js
+	 * offers in its place, under the box.
 	 */
 	function statusOf({ kind, settings, preview: p, tree, source, silent }) {
 		const what = kind === "dial" ? "dial" : "key";
 		const picked = nonEmpty(settings.readingKey);
-		const missing = picked && p?.missing === true && !stripJoined(kind, p);
+		const joined = stripJoined(kind, p);
+		/** The first reading drawn here that HWiNFO does not list, and its place. */
+		const lostAt = p?.missingKeys?.[0] ?? (picked && p?.missing === true && !joined ? { key: settings.readingKey, slot: "1" } : null);
+		const missing = lostAt !== null;
 		const state = (id, text, tone, box = {}) => ({ id, head: { text, tone }, tone: "", lines: [], actions: [], ...box });
 		const again = ["retry", T("pi.guide.checkAgain", "Check again")];
 		const steps = ["setup", T("pi.guide.allSetupSteps", "All setup steps"), "link"];
@@ -564,25 +670,34 @@ self.hwModel = (() => {
 		}
 
 		// The poller is riding out a source reopen on the last values.
-		if (p.holding === true && !missing) {
+		if (p.holding === true && lostAt?.slot !== "1") {
 			if (!picked) return state("reopening", "Reopening HWiNFO's source", "warn");
 			return state("reopening", `Reopening source · ${what} unchanged`, "warn", { tone: "warn", lines: [`The plugin is reopening HWiNFO's data source (a sensor layout change, an HWiNFO restart or a busy source). The ${what} stays as it was for up to 15 s after the last new data, then shows live values or the problem. Your reading and settings are unchanged.`] });
 		}
 
-		const lost = { lines: [], actions: [] };
-		if (missing && settings.readingKey.startsWith("calc:")) {
+		const listed = tree?.state === "ok" && Array.isArray(tree.groups) ? tree.groups.length : null;
+		const lost = { lines: [], actions: [], pickAt: missing ? pickAtOf(settings, lostAt) : undefined, lost: lostAt?.key };
+		if (missing && lostAt.key.startsWith("calc:")) {
 			// A calculated reading lives in the plugin's own settings, not in
 			// HWiNFO's list: no sensor wake or restart brings it back.
 			lost.lines.push("The saved calculated reading is no longer defined: it was deleted, or it came from another computer's settings. It stays saved with its label and colors until you pick another reading.");
 			lost.actions.push(["pick", "Pick another reading"], ["calc", "Calculated readings"]);
-		} else if (missing && sourceOff(settings.readingKey, p.source)) {
+		} else if (missing && sourceOff(lostAt.key, p.source)) {
 			lost.lines.push(...(source === "gadget" ? forced.lines : [T("pi.guide.sourceOff", "This reading comes from Shared Memory, which HWiNFO is not sharing now. Turn Shared Memory Support on again, or link it to a Gadget reading.")]));
 			lost.actions.push(["pair", "Link it to a Gadget reading"], ...(source === "gadget" ? forced.actions : [again]));
 		} else if (missing) {
-			lost.lines.push(`The saved reading is not in HWiNFO's current sensor list${tree !== null && Array.isArray(tree.groups) && tree.groups.length === 0 ? " (HWiNFO publishes no readings right now)" : ""}. It stays saved with its label and colors, and shows again if HWiNFO publishes it (for example after a sensor wakes or HWiNFO restarts).`);
-			lost.actions.push(["retry", "Reload sensor list"], ["pick", "Pick another reading"]);
+			const strip = lostAt.slot === "strip";
+			const more = (p.missingCount ?? p.missingKeys?.length ?? 1) - 1;
+			const others = more === 0 ? "" : strip ? T("pi.guide.stripMisses", "This strip misses {count} more.", { count: more }) : kind === "dial" ? T("pi.guide.dialMisses", "This dial misses {count} more.", { count: more }) : T("pi.guide.keyMisses", "This key misses {count} more.", { count: more });
+			lost.lines.push([T("pi.guide.notListed", "HWiNFO no longer lists {name}. If it comes back, it shows again by itself.", { name: lostName(settings, lostAt.key) }), others].join(" ").trim());
+			if (listed === 0) lost.lines.push(NOTHING_LISTED);
+			const pick = strip ? T("pi.guide.pickForStrip", "Pick another for this strip only") : kind === "dial" ? T("pi.guide.pickForDial", "Pick another for this dial only") : T("pi.guide.pickForKey", "Pick another for this key only");
+			// Judged by what HWiNFO lists now, so never while that is old or held.
+			const rows = p.state === "ok" && p.holding !== true && p.source === "shared-memory" && listed > 0 ? standInsFor(tree.groups, lostAt.key, settings.savedAs) : [];
 			// A Reading link carries a Gadget reading over to Shared Memory.
-			if (/^g2?:/.test(settings.readingKey) && p.source === "shared-memory") lost.actions.push(["pair", "Link it to a Shared Memory reading"]);
+			if (/^g2?:/.test(lostAt.key) && p.source === "shared-memory") lost.actions.push(["pair", "Link it to a Shared Memory reading"]);
+			if (rows.length > 0) lost.offer = { from: lostAt.key, rows, pick, lines: [T("pi.guide.showAnother", "Show another in its place, on every page."), `${T("pi.guide.looksStay", "Labels, colors and alerts stay.")} ${reachText(p.uses)}`.trim()] };
+			else lost.actions.push(listed === 0 ? steps : ["pick", pick, "link"]);
 		}
 
 		if (p.state === "stale") {
@@ -592,20 +707,20 @@ self.hwModel = (() => {
 			// region that changed every tick would be read out every tick, so
 			// that line stays fixed here.
 			const why = p.source === "gadget" ? p.hint : "No new Shared Memory measurements are arriving. Check HWiNFO and Shared Memory Support; a busy connection can also prevent reads.";
-			const box = missing ? { lines: [...lost.lines, why], actions: lost.actions } : { lines: [why, `The ${what} shows "${p.title}" until new data arrives. Your reading and settings are unchanged.`], actions: [again] };
+			const box = missing ? { ...lost, lines: [...lost.lines, why], actions: [again, ...lost.actions.filter((a) => a !== again)] } : { lines: [why, `The ${what} shows "${p.title}" until new data arrives. Your reading and settings are unchanged.`], actions: [again] };
 			const stale = state("stale", p.title, "warn", { tone: "warn", ...box });
 			// Gadget cannot measure an age. A counting one keeps its line's room.
 			return typeof p.staleForMs !== "number" ? stale : { ...stale, head: { text: `${p.title} for ${ageText(p.staleForMs)}`, tone: "warn", room: [`${p.title} for ${ageText(AGE_ROOM_MS)}`] } };
 		}
-		if (missing) return state("missing", missingWord(settings.readingKey, p.source), "warn", { tone: "warn", ...lost });
 
 		const from = p.source === "gadget" ? "Gadget registry" : "Shared Memory";
 		// With no reading the heading says so; this line says there is data to
 		// pick from. A dial in a strip draws its slice, not its own reading.
 		const [text, tone] = picked ? [`Live · ${from}`, "ok"] : [`HWiNFO ready · ${from}`, "muted"];
-		const listed = tree?.state === "ok" && Array.isArray(tree.groups) ? tree.groups.length : null;
+		// The header speaks for the first reading alone, which may be live.
+		if (missing) return state("missing", ...(lostAt.slot === "1" ? [missingWord(lostAt.key, p.source), "warn"] : [text, tone]), { tone: "warn", ...lost });
 		if (kind === "key" && !picked && settings.detailRole !== "back" && listed > 0) return state("empty", text, tone);
-		if (listed === 0) return state("no-readings", text, tone, { tone: "warn", lines: ["HWiNFO is running but publishes no readings."], actions: [steps] });
+		if (listed === 0) return state("no-readings", text, tone, { tone: "warn", lines: [NOTHING_LISTED], actions: [steps] });
 		// One line on every healthy Gadget panel; the plugin's whole account
 		// sits under Advanced > Connection (#source-now). A withheld-reading
 		// note asks the person to act, so when the plugin sends one the whole
@@ -1741,6 +1856,8 @@ self.hwModel = (() => {
 		stripJoined,
 		missingWord,
 		statusOf,
+		standInsFor,
+		lostName,
 		savedAsWith,
 		rolesOf,
 		offersOf,

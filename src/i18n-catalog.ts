@@ -140,6 +140,33 @@ export const EN = {
 			more: "{name} +{count}",
 			everyUnit: "Every {unit}"
 		}
+	},
+	/** A reading shown in place of one HWiNFO no longer lists: the panel's
+	 * list under Reading links and the answers to a press
+	 * (src/editors/stand-in-editor.ts). */
+	standin: {
+		unnamed: "{kind}, saved as {key}",
+		notAKey: "not a reading key",
+		state: {
+			inForce: "In use: it shows wherever the missing reading was saved.",
+			resting: "Resting: HWiNFO lists the missing reading again, so it shows itself.",
+			waiting: "Waiting: HWiNFO does not list the reading to show right now.",
+			changed: "Not applied: the reading to show now reports another unit or type.",
+			ignored: "Ignored by the plugin: not a valid row, a missing reading in two rows, or more than 128 rows. Kept as stored.",
+			unknown: "No HWiNFO data to check it against right now."
+		},
+		refused: {
+			malformed: "This needs two different Shared Memory readings.",
+			unreadableList: "The stored readingStandIns value is not a list. Fix or remove it in Configuration documents first.",
+			cap: "The list holds 128 of these, the most it can hold. Remove one first.",
+			notStored: "That one is no longer stored.",
+			notLive: "This needs live Shared Memory readings to check against. Nothing changed.",
+			listed: "HWiNFO lists that reading again, so it shows itself. Nothing changed.",
+			toMissing: "HWiNFO does not list the reading to show right now. Nothing changed.",
+			kind: "The two are different kinds of reading, so one cannot show in place of the other.",
+			staleBasis: "The list changed in another panel or document since it was shown. Check it and press again.",
+			failed: "The Stream Deck app did not take the change. Nothing changed; try again."
+		}
 	}
 } as const;
 

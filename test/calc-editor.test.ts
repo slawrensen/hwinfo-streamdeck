@@ -10,6 +10,7 @@ import type { JsonObject } from "@elgato/utils";
 import { CalcEditor, calcDraftOf, type CalcWorkspace } from "../src/editors/calc-editor";
 import { EditorService } from "../src/editors/editor-service";
 import { LinkEditor } from "../src/editors/link-editor";
+import { StandInEditor } from "../src/editors/stand-in-editor";
 import { globalFieldSignature, GlobalSettingsWriter } from "../src/global-writer";
 import { parseCalculatedReadings, withCalculatedReadings } from "../src/hwinfo/calculated";
 import { ReadingCatalog } from "../src/hwinfo/link-pairing";
@@ -47,7 +48,7 @@ function rig(initial: JsonObject = {}, options: { drop?: readonly string[]; unav
 	const writer = new GlobalSettingsWriter({ read: async () => structuredClone(doc.value), write: async (next) => { writes.push(structuredClone(next)); doc.value = structuredClone(next); } });
 	const links = new LinkEditor({ status, raw: () => null, mode: () => "auto", catalog: new ReadingCatalog(), now: () => 0, globals: () => doc.value, peek: () => { throw new Error("never"); }, dataUnits: () => "decimal" });
 	const sent: JsonObject[] = [];
-	const service = new EditorService({ links, calc, writer, send: (p) => sent.push(structuredClone(p)) });
+	const service = new EditorService({ links, standIns: new StandInEditor({ status, catalog: new ReadingCatalog(), globals: () => doc.value }), calc, writer, send: (p) => sent.push(structuredClone(p)) });
 	return { calc, doc, writes, sent, service };
 }
 

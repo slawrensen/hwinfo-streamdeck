@@ -176,6 +176,14 @@ export const PANEL = {
 			/** An empty key's card: this PC's readings, one press each. */
 			pressAReading: "Press a reading for this key",
 			gpuOfTheRows: "GPU the GPU rows read",
+			cpuTemperature: "CPU temperature",
+			cpuUsage: "CPU usage",
+			cpuPower: "CPU power",
+			ramUsage: "RAM usage",
+			gpuTemperature: "GPU temperature",
+			gpuUsage: "GPU usage",
+			gpuPower: "GPU power",
+			fanOrPump: "Fan or pump",
 			fillKeys: "Fill {count} empty keys on this page",
 			searchAll: "Search all readings",
 			/** The row after a press there. */

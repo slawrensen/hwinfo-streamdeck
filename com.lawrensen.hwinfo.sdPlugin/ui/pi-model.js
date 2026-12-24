@@ -343,22 +343,22 @@ self.hwModel = (() => {
 	// they search; its kind ("temp", "load") every row answers to already.
 	const TYPE = { temp: 1, fan: 3, power: 5, usage: 7, other: 8 };
 	const ROLES = {
-		gpuTemp: { words: "GPU temperature", find: "gpu", type: TYPE.temp, source: /\b(gpu|graphics|geforce|radeon|nvidia|arc)\b/i, label: /\bgpu\b/i, prefer: [/^gpu temperature$/i, /gpu (core )?temp/i], avoid: /hot ?spot|memory|junction|vrm|mem\b/i },
+		gpuTemp: { find: "gpu", type: TYPE.temp, source: /\b(gpu|graphics|geforce|radeon|nvidia|arc)\b/i, label: /\bgpu\b/i, prefer: [/^gpu temperature$/i, /gpu (core )?temp/i], avoid: /hot ?spot|memory|junction|vrm|mem\b/i },
 		// The GPU's own load: "GPU Core Load" (NVIDIA), "GPU Utilization"
 		// (AMD), "GPU D3D Usage" (Intel); never its memory, an engine, the
 		// bus or a fan's duty in %.
-		gpuLoad: { words: "GPU usage", find: "gpu", type: TYPE.usage, source: /\b(gpu|graphics|geforce|radeon|nvidia|arc)\b/i, label: /\bgpu\b.*\b(load|usage|utili[sz]ation)\b/i, prefer: [/gpu core load/i, /gpu utili[sz]ation/i, /gpu (core )?usage/i, /gpu d3d usage/i], avoid: null, named: true, excludes: /memory|\bmem\b|controller|video|\bbus\b|encod|decod|\bfan|copy|comput/i },
+		gpuLoad: { find: "gpu", type: TYPE.usage, source: /\b(gpu|graphics|geforce|radeon|nvidia|arc)\b/i, label: /\bgpu\b.*\b(load|usage|utili[sz]ation)\b/i, prefer: [/gpu core load/i, /gpu utili[sz]ation/i, /gpu (core )?usage/i, /gpu d3d usage/i], avoid: null, named: true, excludes: /memory|\bmem\b|controller|video|\bbus\b|encod|decod|\bfan|copy|comput/i },
 		// The card's own power: "GPU Power" (NVIDIA), "Total Board Power (TBP)"
 		// (AMD); never a limit, one rail of it or its memory.
-		gpuPower: { words: "GPU power", find: "gpu", type: TYPE.power, source: /\b(gpu|graphics|geforce|radeon|nvidia|arc)\b/i, label: /\bgpu\b.*\bpower\b|\bboard power\b/i, prefer: [/^gpu power$/i, /total board power/i, /asic power/i, /(core|chip|package) power/i], avoid: null, named: true, excludes: /limit|input|output|rail|misc|memory|\bmem\b|\bsoc\b|tdp/i },
-		cpuTemp: { words: "CPU temperature", find: "cpu", type: TYPE.temp, source: /\b(cpu|processor)\b/i, label: /\bcpu\b|tctl|tdie|package/i, prefer: [/tctl|tdie/i, /package/i, /^cpu$/i, /core max/i], avoid: /ccd|core \d|socket|vrm/i },
-		cpuUsage: { words: "CPU usage", find: "cpu", type: TYPE.usage, source: /\b(cpu|processor)\b/i, label: /cpu usage|total cpu|max cpu/i, prefer: [/total cpu usage/i, /cpu usage/i], avoid: /thread|core \d/i },
-		cpuPower: { words: "CPU power", find: "cpu", type: TYPE.power, source: /\b(cpu|processor)\b/i, label: /package power|cpu power|ppt/i, prefer: [/package power/i, /cpu power/i], avoid: /core \d|soc|misc/i },
-		cooling: { words: "Fan or pump", find: "cooling", type: TYPE.fan, source: /.*/, label: /fan|pump|aio/i, prefer: [/pump|aio/i, /cpu fan/i, /gpu fan/i], avoid: null },
+		gpuPower: { find: "gpu", type: TYPE.power, source: /\b(gpu|graphics|geforce|radeon|nvidia|arc)\b/i, label: /\bgpu\b.*\bpower\b|\bboard power\b/i, prefer: [/^gpu power$/i, /total board power/i, /asic power/i, /(core|chip|package) power/i], avoid: null, named: true, excludes: /limit|input|output|rail|misc|memory|\bmem\b|\bsoc\b|tdp/i },
+		cpuTemp: { find: "cpu", type: TYPE.temp, source: /\b(cpu|processor)\b/i, label: /\bcpu\b|tctl|tdie|package/i, prefer: [/tctl|tdie/i, /package/i, /^cpu$/i, /core max/i], avoid: /ccd|core \d|socket|vrm/i },
+		cpuUsage: { find: "cpu", type: TYPE.usage, source: /\b(cpu|processor)\b/i, label: /cpu usage|total cpu|max cpu/i, prefer: [/total cpu usage/i, /cpu usage/i], avoid: /thread|core \d/i },
+		cpuPower: { find: "cpu", type: TYPE.power, source: /\b(cpu|processor)\b/i, label: /package power|cpu power|ppt/i, prefer: [/package power/i, /cpu power/i], avoid: /core \d|soc|misc/i },
+		cooling: { find: "cooling", type: TYPE.fan, source: /.*/, label: /fan|pump|aio/i, prefer: [/pump|aio/i, /cpu fan/i, /gpu fan/i], avoid: null },
 		// The PC's memory in use: HWiNFO's "Physical Memory Load", an Other
 		// reading (8), never the page file's "Virtual Memory Load" or a GPU's
 		// memory.
-		ramLoad: { words: "RAM usage", find: "ram memory usage load", type: TYPE.other, source: /.*/, label: /\b(physical memory|memory|ram) (load|usage)\b/i, prefer: [/^physical memory load$/i], avoid: null, named: true, excludes: /virtual|\bgpu\b|vram|d3d|dedicated|dynamic|commit|page|swap|controller|\bbus\b/i }
+		ramLoad: { find: "ram memory usage load", type: TYPE.other, source: /.*/, label: /\b(physical memory|memory|ram) (load|usage)\b/i, prefer: [/^physical memory load$/i], avoid: null, named: true, excludes: /virtual|\bgpu\b|vram|d3d|dedicated|dynamic|commit|page|swap|controller|\bbus\b/i }
 	};
 
 	/** How well a reading fits a role, or -1 when it does not fit at all. */
@@ -388,9 +388,9 @@ self.hwModel = (() => {
 				if (best === null || score > best.score) best = { score, group, reading };
 			}
 		}
-		if (best === null) return { role: roleId, words: role.words, key: null, label: "", source: "", unit: "" };
+		if (best === null) return { role: roleId, key: null, label: "", source: "", unit: "" };
 		used.add(best.reading.key);
-		return { role: roleId, words: role.words, key: best.reading.key, label: best.reading.label, source: best.group.name, unit: best.reading.unit ?? "" };
+		return { role: roleId, key: best.reading.key, label: best.reading.label, source: best.group.name, unit: best.reading.unit ?? "" };
 	}
 
 	/** This PC's readings once each (a linked alias counts once), with
@@ -449,7 +449,7 @@ self.hwModel = (() => {
 		}
 		const warm = (g) => g.picks[0].key !== null;
 		const gpu = Math.max(0, gpus.findIndex((g) => warm(g) && !INTEGRATED_GPU.test(g.name)));
-		const fans = rankedFans(groups, used).map(({ reading, group }) => ({ role: "cooling", words: ROLES.cooling.words, key: reading.key, label: reading.label, source: group.name, unit: reading.unit }));
+		const fans = rankedFans(groups, used).map(({ reading, group }) => ({ role: "cooling", key: reading.key, label: reading.label, source: group.name, unit: reading.unit }));
 		const find = new Map([...cpu, ram, ...[gpus[gpu], ...gpus].flatMap((g) => g.picks), ...fans.slice(0, 1)].filter((p) => p.key !== null).map((p) => [p.key, ROLES[p.role].find]));
 		return { cpu, ram, gpus, gpu, fans, find };
 	}
@@ -460,13 +460,25 @@ self.hwModel = (() => {
 		return rolesFound.get(groups);
 	}
 
+	/** What the card calls a role, before HWiNFO's own name for the reading. */
+	const roleWords = (role) =>
+		({
+			cpuTemp: T("pi.guide.cpuTemperature", "CPU temperature"),
+			cpuUsage: T("pi.guide.cpuUsage", "CPU usage"),
+			cpuPower: T("pi.guide.cpuPower", "CPU power"),
+			ramLoad: T("pi.guide.ramUsage", "RAM usage"),
+			gpuTemp: T("pi.guide.gpuTemperature", "GPU temperature"),
+			gpuLoad: T("pi.guide.gpuUsage", "GPU usage"),
+			gpuPower: T("pi.guide.gpuPower", "GPU power"),
+			cooling: T("pi.guide.fanOrPump", "Fan or pump")
+		})[role];
 	const OFFERS_MAX = 8;
 	/** What an empty key's card offers: one reading per role, for GPU number
 	 * `gpu` (the starting one when absent), without those in `shown` (on
 	 * this page already); more fans take the places left. */
 	function offersOf(groups, { gpu, shown = [] } = {}) {
 		const { cpu, ram, gpus, gpu: first, fans } = rolesOf(groups);
-		return [...cpu, ram, ...(gpus[gpu] ?? gpus[first]).picks, ...fans].filter((p) => p.key !== null && !shown.includes(p.key)).slice(0, OFFERS_MAX);
+		return [...cpu, ram, ...(gpus[gpu] ?? gpus[first]).picks, ...fans].filter((p) => p.key !== null && !shown.includes(p.key)).slice(0, OFFERS_MAX).map((p) => ({ ...p, words: roleWords(p.role) }));
 	}
 
 	/** A GPU's name without HWiNFO's numbering and the board maker's half:

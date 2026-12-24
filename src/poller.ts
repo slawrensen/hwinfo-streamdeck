@@ -836,9 +836,15 @@ class HwinfoPoller extends EventEmitter {
 					this.status = { state: "stale", snapshot: last, source, staleForMs };
 				}
 			} else if (snapshot !== null) {
-				this.status = this.provider.source === "gadget" && snapshot.pollTime === 0
-					? { state: "stale", snapshot, source: "gadget", staleForMs }
-					: { state: "ok", snapshot, source: this.provider.source };
+				// Past the usual window the reopen check below keeps handing over
+				// new sessions, and each counts its value revision from 1 again.
+				// What they read until the next scan is the scan already on the
+				// faces, so its status stands, as it does on a skipped read.
+				if (!overdue || evidenceChanged || this.status.state !== "ok" || this.status.source !== this.provider.source) {
+					this.status = this.provider.source === "gadget" && snapshot.pollTime === 0
+						? { state: "stale", snapshot, source: "gadget", staleForMs }
+						: { state: "ok", snapshot, source: this.provider.source };
+				}
 				historyTick = this.status.state === "ok"
 					? { kind: "ok", at: tickAt, snapshot, source: this.status.source, evidence: historyEvidence, stampAdvanced: historyStampAdvanced, evidenceAgeMs: historyEvidenceAgeMs, restMs: this.gadgetRestOf(this.provider) }
 					: { kind: "stale", at: tickAt, snapshot };

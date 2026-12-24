@@ -39,7 +39,7 @@ const stale = (source) => statusScreen({ state: "stale", snapshot: {}, source, s
 
 async function statusBoard() {
 	const items = [
-		["not running", unavailable("not-running")],
+		["closed, or not sharing", unavailable("not-running")],
 		["busy", unavailable("busy")],
 		["shared memory off", unavailable("disabled")],
 		["access denied", unavailable("access-denied")],
@@ -47,7 +47,7 @@ async function statusBoard() {
 		["stale (shared memory)", stale("shared-memory")],
 		["stale (gadget)", stale("gadget")],
 		["no selection", noSelectionScreen()],
-		["sensor missing", missingReadingScreen()]
+		["sensor missing", missingReadingScreen("GPU Temperature")]
 	];
 
 	const KEY = 288; // 144 * 2

@@ -180,8 +180,8 @@ async function hero() {
 
 // Row one is the default look (type accents on, one sensor type per column);
 // row two the same themes with type accents off, on the other displays;
-// row three the alert palettes, which never tint per theme: keys flip the
-// whole face, dials flip the bar or the alerting row's value. Dials sit at
+// row three the alert palettes, which never tint per theme: keys fill the
+// whole face, dials color the number and the bar. Dials sit at
 // the Stream Deck +'s own proportion, a segment about 1.7 keys wide.
 async function themes() {
 	const K = 288;
@@ -224,7 +224,7 @@ async function themes() {
 	for (let c = 0; c < 7; c++) layers.push({ input: text(K, HEAD, K / 2, 34, "middle", 28, strong(titleCase(THEMES[c]))), left: PAD + c * (K + GAP), top: PAD });
 	caption(row1 - CAP, `${strong("Type accents on")} (default): each graph takes its sensor type's color; Paper keeps its ink`);
 	caption(row2 - CAP, `${strong("Type accents off")}: each theme's own signal color`);
-	caption(row3 - CAP, `${strong("Alerts")} look the same on every theme: keys flip the whole face, dials the number and the bar`);
+	caption(row3 - CAP, `${strong("Alerts")}: a key fills with amber or red; a dial colors its number and bar, and fills on Ember`);
 	for (let c = 0; c < 7; c++) {
 		layers.push({ input: await keyPng(accentsOn[c], K), left: PAD + c * (K + GAP), top: row1 });
 		layers.push({ input: await keyPng(accentsOff[c], K), left: PAD + c * (K + GAP), top: row2 });

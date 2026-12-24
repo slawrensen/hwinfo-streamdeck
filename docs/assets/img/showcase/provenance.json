@@ -144,7 +144,7 @@
     },
     {
       "source": ".github/readme/dials.png",
-      "sourceSha256": "dcc0ecc6db971ebf23488d2f39767f704ebe60c29b2d2b544999a81b42c69d36",
+      "sourceSha256": "b0961720aa4cd3c1b7182924e94c7ebd6f39e6f0e062594d3e7e428b08a18753",
       "sourceSize": [
         1312,
         880
@@ -155,17 +155,18 @@
           "file": "dials.webp",
           "width": 1312,
           "height": 880,
-          "bytes": 112768,
-          "sha256": "e0f49fdcef95d75e69e2edec97fd9fda9150478b7d466835abcb32e9e40d67bb"
+          "bytes": 113506,
+          "sha256": "b479fb88b2951a375b51388bcccbdb330779126bcf6c797ce34d80c6d80a6e3f"
         },
         {
           "file": "dials.png",
           "width": 1312,
           "height": 880,
-          "bytes": 163867,
-          "sha256": "dcc0ecc6db971ebf23488d2f39767f704ebe60c29b2d2b544999a81b42c69d36"
+          "bytes": 163593,
+          "sha256": "b0961720aa4cd3c1b7182924e94c7ebd6f39e6f0e062594d3e7e428b08a18753"
         }
-      ]
+      ],
+      "release": "v1.9.0"
     },
     {
       "source": ".github/readme/dials.png",

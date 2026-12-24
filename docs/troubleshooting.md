@@ -12,7 +12,7 @@ Start with the exact message on your key, dial or settings header. HWiNFO must b
 | Shared Memory off, often after 12 hours | [Re-enable sharing](#keys-show-shared-memory-off) |
 | Not updating / check sharing | [Check freshness](#values-are-frozen--not-updating) |
 | Age unknown / check Gadget | [Check HWiNFO and Gadget reporting](#age-unknown) |
-| Sensor missing / pick again | [Check the saved reading](#keys-show-sensor-missing) |
+| Sensor missing / pick again, or the reading's name | [Check the saved reading](#keys-show-sensor-missing) |
 | Access denied | [Collect the access evidence](#keys-show-access-denied) |
 | Bridge failed | [Check for a blocked file](#a-scanner-or-smart-app-control-blocks-a-file) |
 
@@ -24,15 +24,15 @@ When a key cannot show a reading, it shows a two-line status message. A dial sho
 
 | Key shows | Dial shows | Meaning |
 | --- | --- | --- |
-| **Start HWiNFO** / not detected | Start HWiNFO / not detected | No data from the selected source; in Auto, from neither Shared Memory nor Gadget. |
+| **Start HWiNFO** / check sharing | Start HWiNFO / check sharing | No data from the selected source; in Auto, from neither Shared Memory nor Gadget. HWiNFO is closed, or it is not sharing its sensors. |
 | **Source busy** / retrying | Source busy / retrying | The sensor source was busy or changed during a read. The plugin retries automatically on the next poll. |
-| **Shared Memory** / is off | Shared Memory off / enable in HWiNFO | Mapping exists but HWiNFO marked it disabled. |
+| **Shared Memory** / is off | Shared Memory off / enable in HWiNFO | Mapping exists but HWiNFO marked it disabled. In Auto, also a reading saved on Shared Memory while the plugin reads Gadget. |
 | **Not updating** / check sharing | Not updating / check sharing | No new Shared Memory measurement evidence has been observed within the grace period. Check HWiNFO and Shared Memory Support; a busy connection can also prevent reads. |
 | **Age unknown** / check Gadget | Age unknown / check Gadget | Gadget has no heartbeat. Steady readings look the same as ones a killed or crashed HWiNFO left. |
 | **Access denied** / open settings | Access denied / open settings | Windows denied access needed to read the sensor source; the error does not identify which access rule failed. Open settings and choose **Copy support report** for support. Review the Windows account, session and privilege settings of HWiNFO and Stream Deck. |
 | **Tick sensors** / in Gadget | Tick sensors / in Gadget | The Gadget registry is present but has no readable sensor rows. In HWiNFO, open Configure Sensors and the HWiNFO Gadget tab; check Enable reporting to Gadget and tick the readings you need. |
 | **Pick a sensor** / in settings | Pick a sensor / rotate to pick | No sensor selected on this key/dial yet. |
-| **Sensor missing** / pick again | Sensor missing / waiting | The saved sensor isn't in HWiNFO's current output. |
+| **Sensor missing** / pick again, or the key's label or the reading's name | Sensor missing / waiting | The saved sensor isn't in HWiNFO's current output. |
 | **Needs x64** / Windows | Needs x64 Windows | 32-bit or Windows-on-ARM: unsupported. |
 | **Source error** / open settings | Source error / open settings | The sensor source could not be opened or validated. Open settings and choose **Copy support report** for support. |
 | **Bridge failed** / reinstall | Bridge failed / reinstall it | The native HWiNFO bridge (`bin/hwsm.node`) could not load; this does not identify the cause. Reinstall the plugin from its release package. If Windows or security software reports a block, keep that report and the package hash for support. A checksum identifies bytes; it does not establish safety. |
@@ -62,6 +62,8 @@ HWiNFO's shared-memory mapping exists but its header is flagged **disabled** (in
 2. **Free version's 12-hour timer expired.** The free build auto-disables shared memory 12 hours after start and leaves the dead mapping behind. Toggle **Shared Memory Support** off and on to restart the timer, or restart HWiNFO. HWiNFO **Pro** removes the limit entirely.
 3. **Use Gadget reporting.** Under **Configure Sensors → HWiNFO Gadget**, tick **Enable reporting to Gadget**, then **Report value in Gadget** for the readings you need. Auto can switch to Gadget and back, but does not match saved readings by name. Select Gadget readings directly or use 1.7's [explicit links](data-sources.md#link-readings-across-providers).
 
+In **Auto**, a key saved on Shared Memory also shows this while the plugin reads Gadget. Turn sharing on again, or press **Link it to a Gadget reading** in the key's settings.
+
 > **Shared Memory only** never falls back. **Auto** can switch providers; reading identity, freshness and available statistics still depend on the selected source.
 
 ## Values are frozen / "Not updating"
@@ -69,7 +71,7 @@ HWiNFO's shared-memory mapping exists but its header is flagged **disabled** (in
 No Shared Memory producer timestamp or value revision advanced for more than ~15 seconds, or 2.5 of HWiNFO's own polling periods when that is longer (since 1.9; up to 150 seconds). Gadget instead shows **Age unknown / check Gadget** until a value change is observed, and again after 15 seconds without value evidence. A steady reading is not proof that HWiNFO stopped; the registry cannot establish its age. Once either screen shows, sparklines clear and dial sessions end; the first live frame afterwards shows **stats reset: data gap** once. The screen names the source the held values came from, even after a source switch.
 
 1. **HWiNFO's Sensors window was closed or HWiNFO was minimised to tray without sensor polling.** Reopen the Sensors window; HWiNFO must keep polling to update either interface.
-2. **Check for the free version's 12-hour timer.** Expiry marks Shared Memory disabled. The plugin shows **Shared Memory off**, or tries Gadget in Auto mode. An unlinked Shared Memory selection will be missing on Gadget.
+2. **Check for the free version's 12-hour timer.** Expiry marks Shared Memory disabled. The plugin shows **Shared Memory off**, or tries Gadget in Auto mode. An unlinked Shared Memory selection shows **Shared Memory off** then too.
 3. **HWiNFO itself crashed or hung.** Restart it. On Shared Memory the plugin checks a fresh connection about every 5 seconds while stale; on Gadget the next value change brings the keys back. Both recover on their own.
 4. **The machine's clock stepped backwards** (a virtual machine resuming, the first time sync after a boot with a flat CMOS battery, a Windows and Linux dual boot that disagree about UTC). Before 1.5.0.0 that could delay this screen for as long as the correction: elapsed time was measured against the wall clock, so a frozen reading was not reported as frozen. Fixed in 1.5.0.0; on older builds the screen catches up once the clock settles.
 5. **Confusing a slow refresh for a freeze.** HWiNFO updates on its own poll cycle (default ~2 s). If **Read every** is shorter than HWiNFO's interval, you'll see the same number repeat between HWiNFO updates; that's expected, not a freeze. An unchanged value with an advancing producer timestamp can still be current.
@@ -122,24 +124,26 @@ A sensor *is* selected, but it isn't in HWiNFO's current output. The saved ident
 
 1. **Hardware or driver change**: you added/removed a GPU, drive, or peripheral, or a driver update renamed the sensor.
 2. **You renamed the sensor or its reading in HWiNFO** (custom labels change the resolved identity on the Gadget source).
-3. **HWiNFO profile / config change**, or you switched between shared memory and Gadget sources (the two expose different sensor sets).
+3. **HWiNFO profile / config change**, or the plugin now reads the other source: a Gadget reading while Shared Memory is in use, or a Shared Memory reading with **Data source** on **Gadget registry only**. The two expose different sensor sets.
 4. **The sensor simply isn't present yet**, e.g. a GPU that's asleep, or a drive that spun down.
 5. **An old Gadget selection with no alias** after the 1.7 upgrade: a label spelled exactly `Reading 0` through `Reading 1023`, any literal tilde (`~`) in the source name or reading label (including a unique name such as `Hot~Spot`), or a key carrying the old `~n` duplicate suffix needs one reselection. An old spelling that now matches two readings also stays unresolved while it is ambiguous. Most 1.6.0 Gadget selections keep working; see [Data sources](data-sources.md#enabling-gadget-reporting).
 6. **Two ticked Gadget readings share a source name and label** (1.7). Both are withheld while both are ticked: the key and the settings panel call the reading missing, and the panel's note under **Advanced → Connection** says that names are withheld. A key saved on the first of the two comes back once the second is unticked or relabelled; one saved on a 1.6.0 `~1` copy needs one reselection. See [below](#only-some-of-the-readings-i-ticked-in-gadget-show-up).
 7. **Shared Memory reports an ambiguous or ownerless identity** (1.7). Rows sharing the same `sensor-id : instance : reading-id`, or pointing to a missing sensor owner, are withheld. A saved unique identity recovers when the producer repairs it. An older selection carrying a duplicate suffix (`~n`) or an ownerless key (`?:...`) needs reselection once a valid unique reading is available. See [Data sources](data-sources.md#enabling-shared-memory).
 
-The settings panel tells this apart from HWiNFO being down: its header reads **Saved reading not found**, and the message under the header says the reading stays saved with its label and colors and shows again if HWiNFO publishes it, with **Reload sensor list** and **Pick another reading** buttons. While HWiNFO itself is unavailable the panel never calls a reading missing; it says the reading and every setting stay saved and no data is coming in.
+The settings panel tells this apart from HWiNFO being down: the box under its header names the reading HWiNFO no longer lists. A reading picked before 1.9 has no saved name, so the box names its kind, such as *a temperature saved here*. While HWiNFO itself is unavailable the panel never calls a reading missing. Either way the reading and every setting stay saved.
 
-**Fix:** open the key's settings and **pick the sensor again** (**Pick another reading** takes you to the picker). A dial shows **Sensor missing / waiting** and ignores turns while the sensor is gone, so a temporary dropout (an HWiNFO restart, a sleeping GPU) can't move it off your saved pick; it recovers by itself when the sensor returns. If the sensor is gone for good, pick a new reading in the dial's settings panel.
+**Fix:** if the part was replaced, open the settings of one key or dial that shows it and press **Show this instead** beside a reading. [Replace a reading HWiNFO no longer lists](data-sources.md#replace-a-reading-hwinfo-no-longer-lists) says how far that reaches and how to take it back. For one key alone, use **Pick another for this key only**.
+
+A reading that is only away for a while (an HWiNFO restart, a sleeping GPU or drive) shows again by itself. Until then a dial shows **Sensor missing / waiting** and ignores turns, so it stays on your saved pick.
 
 ## Picker is empty or shows "No sensors reported"
 
 The settings-panel sensor list is populated live from whatever source is active. The current panel says "HWiNFO publishes no readings right now" in the list, and the message under the panel's header explains why (older versions said "No sensors reported"):
 
-1. **HWiNFO isn't up yet.** Start HWiNFO, then click **Check again** in that message (or the reload button beside the search box, labelled "Reload the sensor list"). **HWiNFO setup steps** there opens the setup checklist under Advanced, Connection.
-2. **On the Gadget source with nothing ticked**: the key shows **Start HWiNFO / not detected** while HWiNFO is running, because HWiNFO 8.48 creates the registry key only once a reading is ticked. In HWiNFO's sensor window, click **Configure Sensors**, open the **HWiNFO Gadget** tab, tick **Enable reporting to Gadget**, then tick **"Report value in Gadget"** for each value you want. **Tick sensors / in Gadget** means the key is there but holds no rows, which unticking everything can leave.
+1. **HWiNFO isn't up yet.** Start HWiNFO, then click **Check again** in that message (or the reload button beside the search box, labelled "Reload the sensor list"). **All setup steps** there opens the setup checklist under Advanced, Connection.
+2. **On the Gadget source with nothing ticked**: the key shows **Start HWiNFO / check sharing** while HWiNFO is running, because HWiNFO 8.48 creates the registry key only once a reading is ticked. In HWiNFO's sensor window, click **Configure Sensors**, open the **HWiNFO Gadget** tab, tick **Enable reporting to Gadget**, then tick **"Report value in Gadget"** for each value you want. **Tick sensors / in Gadget** means the key is there but holds no rows, which unticking everything can leave.
 3. **Data source is set to one provider only**, and that provider has no data (for example **Shared Memory only** after the free version's 12-hour expiry). The message says so, and its **Data source setting** button opens **Advanced → Connection**; set **Data source** back to **Auto**, or enable that provider in HWiNFO.
-4. **HWiNFO is running but publishes no readings.** The message says exactly that, with **HWiNFO setup steps**: enable Shared Memory Support, or tick readings for Gadget as in item 2.
+4. **HWiNFO is running but publishes no readings.** The message says exactly that, with **All setup steps**: enable Shared Memory Support, or tick readings for Gadget as in item 2.
 5. **Search filter too narrow.** The list then says "No readings match" with your search. Clear the search box; the list groups readings by source (CPU, GPU, drives…).
 
 <figure class="settings-detail">
@@ -277,7 +281,7 @@ Run through this first; most problems resolve here:
 - At least one interface is enabled: **Shared Memory Support** *or* **Gadget reporting** ("Report value in Gadget" on the sensors you need).
 - **Data source** (**Advanced → Connection**) is **Auto** unless you have a specific reason otherwise.
 - **Stream Deck 6.9+**, **64-bit Windows 10+**.
-- You **re-picked the sensor** if it went missing after a hardware/driver change.
+- You pressed **Show this instead** or picked the sensor again if it went missing after a hardware or driver change.
 - Threshold values use the **displayed temperature unit**, or HWiNFO's **original byte/rate unit** before Data units changes the display scale, and **Alert when the value drops to or below these numbers** is ticked where low is bad.
 
 If it still fails, open an issue at the [project repository](https://github.com/slawrensen/hwinfo-streamdeck) and include:

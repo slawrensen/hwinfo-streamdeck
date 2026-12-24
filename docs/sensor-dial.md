@@ -271,9 +271,9 @@ When HWiNFO isn't delivering data, the touchscreen shows a short two-line messag
 
 | Touchscreen | Meaning / fix |
 | --- | --- |
-| **Start HWiNFO** / not detected | HWiNFO isn't publishing to the selected data source (in Auto, to neither). Start it (Shared Memory Support or Gadget reporting), or check **Data source**. |
+| **Start HWiNFO** / check sharing | HWiNFO is closed, or it isn't sharing with the selected data source (in Auto, with neither). Start it, turn on Shared Memory Support or Gadget reporting, or check **Data source**. |
 | **Source busy** / retrying | The sensor source was busy or changed during a read. The plugin retries automatically on the next poll. |
-| **Shared Memory off** / enable in HWiNFO | HWiNFO reports sharing disabled. Re-enable it. Auto can switch to Gadget when Gadget reporting is on; saved readings need [explicit links](data-sources.md#link-readings-across-providers) to work there. |
+| **Shared Memory off** / enable in HWiNFO | HWiNFO reports sharing disabled. Re-enable it. Auto can switch to Gadget when Gadget reporting is on; a reading saved on Shared Memory keeps saying this there until you add an [explicit link](data-sources.md#link-readings-across-providers). |
 | **Not updating** / check sharing | No new Shared Memory measurement evidence has been observed within the grace period. Check HWiNFO and Shared Memory Support; a busy connection can also prevent reads. |
 | **Age unknown** / check Gadget | Gadget has no producer timestamp. Before the first observed value change, or after 15 seconds without another, the plugin cannot tell whether the source is steady or stopped. Check HWiNFO and Gadget reporting. |
 | **Tick sensors** / in Gadget | The Gadget registry is present but has no readable sensor rows. In HWiNFO, open Configure Sensors and the HWiNFO Gadget tab; check Enable reporting to Gadget and tick the readings you need. |
@@ -281,7 +281,7 @@ When HWiNFO isn't delivering data, the touchscreen shows a short two-line messag
 | **Source error** / open settings | The sensor source could not be opened or validated. In Auto mode a Gadget failure shows this only while Shared Memory is not running. Open settings and choose **Copy support report** for support. |
 | **Bridge failed** / reinstall it | The native HWiNFO bridge (`bin/hwsm.node`) could not load. Reinstall the plugin from its release package, then restart it. Keep any Windows or security-software report for support. |
 
-Before you've picked a sensor, the dial shows **Pick a sensor** / **rotate to pick** with the hint *or use the settings panel*. If a saved sensor is no longer in HWiNFO's output, it shows **Sensor missing** / **waiting** with the hint *reselect in settings*, and turns are ignored so your saved pick survives the outage; reselect in settings if the sensor is gone for good.
+Before you've picked a sensor, the dial shows **Pick a sensor** / **rotate to pick** with the hint *or use the settings panel*. If a saved sensor is no longer in HWiNFO's output, it shows **Sensor missing** / **waiting** with the hint *reselect in settings*, and turns are ignored so your saved pick survives the outage. If the sensor is gone for good, the settings offer [another reading in its place](data-sources.md#replace-a-reading-hwinfo-no-longer-lists), on every page at once.
 
 ## Advanced (shared by all keys and dials)
 

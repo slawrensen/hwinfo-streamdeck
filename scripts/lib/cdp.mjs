@@ -19,6 +19,10 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import WebSocket from "ws";
+// A suite that imports the plugin gets its SDK logger, which swallows the first
+// uncaught error: a browser that could not start left the run waiting in
+// silence. This prints the reason.
+import "./script-failures.mjs";
 import { browserDebuggerPort, cleanupBrowser } from "./process-ownership.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

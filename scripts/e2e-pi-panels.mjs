@@ -65,7 +65,14 @@ const sim = await startPiSim({
 		"/__e2e/slow-connect.js": () => ({ type: "text/javascript", body: "(() => { const f = window.connectElgatoStreamDeckSocket; window.connectElgatoStreamDeckSocket = (...a) => setTimeout(() => f(...a), 3000); })();" })
 	}
 });
-const b = await launch({ width: 400, height: 900 });
+// A browser that cannot start ends the run with its reason. Left alone, the
+// rejection goes to the plugin SDK's logger, which the simulated host
+// imports, and the open simulator keeps a silent run alive.
+const b = await launch({ width: 400, height: 900 }).catch(async (err) => {
+	console.error("e2e-pi-panels: the browser did not start:", err);
+	await sim.stop();
+	process.exit(1);
+});
 const pageErrors = [];
 b.on("Runtime.exceptionThrown", (p) => pageErrors.push(p.exceptionDetails?.exception?.description ?? p.exceptionDetails?.text));
 // A hang guard, not a speed check: a normal run takes about seven minutes

@@ -153,6 +153,7 @@ export function paneSeriesInputs(config: StripConfigV1, encoders: StripEncoders,
 		const value = reading?.value;
 		return {
 			key: s.key,
+			...(reading?.linkedKeys === undefined ? {} : { linkedKeys: reading.linkedKeys }),
 			name: names[i] as string,
 			unit: reading?.unit ?? history?.unit ?? "",
 			state,

@@ -188,6 +188,9 @@ export type SeriesState = "ok" | "stale" | "missing" | "unavailable";
 export type StripSeriesInput = {
 	/** The pane series' saved key. */
 	readonly key: string;
+	/** Every key the reading answers to (Reading.linkedKeys): what the strip
+	 * keeps under the other source's key of a confirmed pair is still its. */
+	readonly linkedKeys?: readonly string[];
 	/** Display name: the pane's own name for it, else the reading's label. */
 	readonly name: string;
 	/** Native unit ("" when unknown); a view's unit wins when present. */
@@ -836,12 +839,12 @@ export class SceneBuilder {
 	 * key's or a dial's). The strip's measure itself when it keeps none, so
 	 * a reading with no format takes exactly the path it took before.
 	 */
-	measureOf(d: { readonly input: { readonly key: string }; readonly unit: string }): MeasureOptions {
+	measureOf(d: { readonly input: Pick<StripSeriesInput, "key" | "linkedKeys">; readonly unit: string }): MeasureOptions {
 		if (this.formats === undefined) return this.measure;
 		const id = `${d.input.key}\u0000${d.unit}`;
 		let m = this.measures.get(id);
 		if (m === undefined) {
-			m = measureFor(this.measure, this.formats, { key: d.input.key, unit: d.unit });
+			m = measureFor(this.measure, this.formats, { key: d.input.key, linkedKeys: d.input.linkedKeys, unit: d.unit });
 			this.measures.set(id, m);
 		}
 		return m;
@@ -3489,9 +3492,9 @@ function bandNumber(value: number, unit: string, measure: MeasureOptions): strin
 /** The measure the strip's limits of one reading print with: the strip's
  * Decimals, °F and Data units, and the reading's own unit and decimals
  * when `formats` (the strip's readingFormats) holds them (issue #59). */
-function limitMeasure(measure: { readonly fahrenheit: boolean; readonly decimals: MeasureOptions["decimals"]; readonly dataUnits?: DataUnitsPref }, formats: unknown, key: string, unit: string): MeasureOptions {
+function limitMeasure(measure: { readonly fahrenheit: boolean; readonly decimals: MeasureOptions["decimals"]; readonly dataUnits?: DataUnitsPref }, formats: unknown, s: Pick<StripSeriesInput, "key" | "linkedKeys">, unit: string): MeasureOptions {
 	const base: MeasureOptions = { decimals: measure.decimals, fahrenheit: measure.fahrenheit, dataUnits: measure.dataUnits ?? "decimal" };
-	return formats === undefined ? base : measureFor(base, formats, { key, unit });
+	return formats === undefined ? base : measureFor(base, formats, { key: s.key, linkedKeys: s.linkedKeys, unit });
 }
 
 /**
@@ -3515,7 +3518,7 @@ export function stripBandsFor(pane: StripPaneV1, series: readonly StripSeriesInp
 		if (limits === null) continue;
 		const displayUnit = convertUnit(0, unit, measure.fahrenheit).unit;
 		const data = isDataUnit(unit);
-		const own = limitMeasure(measure, formats, s.key, unit);
+		const own = limitMeasure(measure, formats, s, unit);
 		const label = (level: "warn" | "crit", value: number): string => `${named ? `${s.name || s.key} ` : ""}${level} ${bandNumber(value, unit, own)}${data || displayUnit === "" ? "" : ` ${displayUnit}`}`;
 		const { warn, crit } = limits;
 		if (!band.below) {
@@ -3545,7 +3548,7 @@ function groupBandsFor(pane: StripPaneV1, series: readonly StripSeriesInput[], m
 		const shown = stampedLimits(limits, unit, measure.fahrenheit);
 		if (shown === null) continue;
 		const displayUnit = convertUnit(0, unit, measure.fahrenheit).unit;
-		const own = limitMeasure(measure, formats, s.key, unit);
+		const own = limitMeasure(measure, formats, s, unit);
 		const label = (level: "warn" | "crit", value: number): string => `${level} ${bandNumber(value, unit, own)}${isDataUnit(unit) || displayUnit === "" ? "" : ` ${displayUnit}`}`;
 		const { warn, crit } = shown;
 		if (!limits.below) {

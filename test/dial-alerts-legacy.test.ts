@@ -7,10 +7,12 @@
  * SHA-256 of every face test/dial-alerts-legacy-driver.ts composed against
  * the integration base (claude/release-1.8.0 at 616964b).
  *
- * The one deliberate change is Ember Option B: on Ember's single view, while
- * a level whose fill sits within CIEDE2000 10 of the bar's normal color
- * shows, the face is the 1.7.1 face plus exactly one track rectangle in the
- * level's zone shade.
+ * Two deliberate changes, each proved by taking its rectangles out again and
+ * finding the 1.7.1 face. Ember Option B: on Ember's single view, while a
+ * level whose fill sits within CIEDE2000 10 of the bar's normal color shows,
+ * the bar's track is one rectangle in the level's zone shade. The empty bar
+ * (1.9): a fan at its session low, past its low limit, drew an empty bar; the
+ * track lights in the level's zone shade and the fill keeps its smallest size.
  */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -29,14 +31,26 @@ const sha = (svg: string): string => createHash("sha256").update(svg).digest("he
 
 /** Ember's warning zone shade, the one track color Option B adds. */
 const EMBER = resolvePalette(loadThemes(), "ember", null, "normal");
-const EMBER_TRACK = alertTrackFill(EMBER.accent, "warn", loadThemes().alerts, EMBER.bg);
+const EMBER_TRACK = alertTrackFill(EMBER.accent, "warn", loadThemes().alerts, EMBER.bg, 0.5);
 const TRACK_RECT = new RegExp(`<rect x="[\\d.]+" y="[\\d.]+" width="[\\d.]+" height="[\\d.]+" rx="[\\d.]+" fill="${EMBER_TRACK ?? "none"}"/>`, "g");
 
+/** The two cases whose fan reads 300 RPM, its lowest and past the critical
+ * 400, at ticks 5 and 9: the 1.7.1 bar was empty there. Both faces are on
+ * black, whose critical zone shade is #70120B. */
+const EMPTY_BAR = new Set(["single, fan below", "single, Ember fan below"].flatMap((name) => [5, 9].map((tick) => `${name} tick ${tick}`)));
+const LIT_BAR: readonly string[] = ['<rect x="12" y="84" width="176" height="6" rx="3" fill="#70120B"/>', '<rect x="12" y="84" width="6.0" height="6" rx="3" fill="#CB2114"/>'];
+
 /** Either the 1.7.1 face, or (Ember's single view only) the 1.7.1 face plus
- * one track rectangle. Returns whether the track was there. */
+ * one track rectangle, or (EMPTY_BAR) plus the lit track and the smallest
+ * fill. Returns whether Ember's track was there. */
 function assertLegacy(name: string, tick: number, svg: string): boolean {
 	const expected = golden[name]?.[tick];
 	assert.notEqual(expected, undefined, `${name} tick ${tick} is in the golden`);
+	if (EMPTY_BAR.has(`${name} tick ${tick}`)) {
+		for (const rect of LIT_BAR) assert.equal(svg.split(rect).length, 2, `${name} tick ${tick}: ${rect} once`);
+		assert.equal(sha(LIT_BAR.reduce((face, rect) => face.replace(rect, ""), svg)), expected, `${name} tick ${tick}: without the two rectangles it is the 1.7.1 face`);
+		return false;
+	}
 	if (sha(svg) === expected) return false;
 	const emberSingle = (DIAL_CASES[name]?.theme === "ember") && DIAL_CASES[name]?.dialView === undefined;
 	assert.ok(emberSingle, `${name} tick ${tick}: the face changed from 1.7.1`);

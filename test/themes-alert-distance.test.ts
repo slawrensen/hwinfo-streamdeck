@@ -81,9 +81,11 @@ describe("normal bar color against the alert fills, as shipped", () => {
 
 describe("alertTrackFill", () => {
 	const ember = config.themes.ember!;
+	/** A bar half full: the fill itself is long enough to read. */
+	const HALF = 0.5;
 
 	it("paints Ember's track in the warning zone shade while warning", () => {
-		const fill = alertTrackFill(ember.accent, "warn", config.alerts, ember.bg);
+		const fill = alertTrackFill(ember.accent, "warn", config.alerts, ember.bg, HALF);
 		assert.equal(fill, "#805107");
 		// The same shade drawnZones gives a warning zone on that face.
 		assert.equal(fill, drawnZones([{ from: 0, to: 1, level: "warn" }], config.alerts, ember.bg)[0]?.color);
@@ -92,20 +94,31 @@ describe("alertTrackFill", () => {
 	});
 
 	it("keeps the ordinary track at normal, at critical on Ember, and on every other bar color", () => {
-		assert.equal(alertTrackFill(ember.accent, "normal", config.alerts, ember.bg), null);
-		assert.equal(alertTrackFill(ember.accent, "crit", config.alerts, ember.bg), null);
+		assert.equal(alertTrackFill(ember.accent, "normal", config.alerts, ember.bg, HALF), null);
+		assert.equal(alertTrackFill(ember.accent, "crit", config.alerts, ember.bg, HALF), null);
 		for (const [name, palette] of Object.entries(config.themes)) {
 			const accents = name === "ember" ? Object.values(config.typeAccents) : [palette.accent, ...Object.values(config.typeAccents)];
 			for (const accent of accents) {
 				for (const level of ["normal", "warn", "crit"] as const) {
-					assert.equal(alertTrackFill(accent, level, config.alerts, palette.bg), null, `${name} ${accent} ${level}`);
+					assert.equal(alertTrackFill(accent, level, config.alerts, palette.bg, HALF), null, `${name} ${accent} ${level}`);
 				}
 			}
 		}
 	});
 
+	it("lights the track on every theme while the fill is no longer than its round end, 6 of 176 px, and never at normal", () => {
+		for (const [name, palette] of Object.entries(config.themes)) for (const level of ["warn", "crit"] as const) {
+			const shade = drawnZones([{ from: 0, to: 1, level }], config.alerts, palette.bg)[0]?.color;
+			for (const fraction of [0, 0.01, 6 / 176]) {
+				assert.equal(alertTrackFill(palette.accent, level, config.alerts, palette.bg, fraction), shade, `${name} ${level} ${fraction}`);
+				assert.equal(alertTrackFill(palette.accent, "normal", config.alerts, palette.bg, fraction), null, `${name} normal ${fraction}`);
+			}
+		}
+		assert.equal(alertTrackFill(config.themes.void!.accent, "crit", config.alerts, "#000000", 7 / 176), null, "one pixel longer reads on its own");
+	});
+
 	it("follows the face background it is given", () => {
-		assert.equal(alertTrackFill(ember.accent, "warn", config.alerts, "#FFFFFF"), drawnZones([{ from: 0, to: 1, level: "warn" }], config.alerts, "#FFFFFF")[0]?.color);
+		assert.equal(alertTrackFill(ember.accent, "warn", config.alerts, "#FFFFFF", HALF), drawnZones([{ from: 0, to: 1, level: "warn" }], config.alerts, "#FFFFFF")[0]?.color);
 	});
 
 	it("draws the line at the limit itself", () => {
@@ -121,7 +134,7 @@ describe("alertTrackFill", () => {
 			if (inside !== undefined) break;
 		}
 		assert.ok(inside !== undefined && outside !== undefined);
-		assert.notEqual(alertTrackFill(inside, "warn", alerts, "#000000"), null);
-		assert.equal(alertTrackFill(outside, "warn", alerts, "#000000"), null);
+		assert.notEqual(alertTrackFill(inside, "warn", alerts, "#000000", HALF), null);
+		assert.equal(alertTrackFill(outside, "warn", alerts, "#000000", HALF), null);
 	});
 });

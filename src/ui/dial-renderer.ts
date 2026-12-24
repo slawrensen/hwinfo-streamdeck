@@ -25,6 +25,9 @@ import type { Palette } from "./themes";
 import { timelineSvg } from "./timeline";
 
 const BAR = { x: 12, y: 84, w: 176, h: 6, r: 3 } as const;
+/** The smallest fill the bar draws, as a fraction of the track: one full
+ * round end. Shorter fractions draw this wide, except an exact zero. */
+export const DIAL_BAR_MIN_FILL = BAR.h / BAR.w;
 
 /**
  * The snoozed cue on a dial: the key's 3 px edge band (snoozeBandSvg),
@@ -631,9 +634,9 @@ export interface DialRenderOptions {
 	/** Threshold zones on the bar track, colors resolved by the caller;
 	 * absent or empty keeps the established track+fill bar untouched. */
 	zones?: readonly DrawnZone[];
-	/** The whole track's color while alerting, when the bar's normal color
-	 * is too close to the alert fill for the fill alone to show the change
-	 * (alertTrackFill, Ember's accent). Drawn over the track and under the
+	/** The whole track's color while alerting, when the fill alone cannot
+	 * show the alert: it is at its smallest, or the bar's normal color is
+	 * too close to it (alertTrackFill). Drawn over the track and under the
 	 * zones and the fill; absent keeps the bar byte for byte. */
 	trackColor?: string;
 	/** Resolved textual fills; defaults to the palette's own text tokens. */

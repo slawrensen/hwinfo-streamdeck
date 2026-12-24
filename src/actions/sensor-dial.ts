@@ -55,7 +55,7 @@ import { isStripRequest } from "../strip/pi";
 import { artPlace, paintArt, withArtSky } from "../ui/deck-art";
 import { dialPictureText, dialTextColors, dialTextPalette, lookOn } from "../ui/dial-background";
 import { countOwnLooks, dialAccentWordsFor, dialBackgroundFor, dialSkyFor, NO_OWN_LOOKS, OWN_LOOK_FIELDS, ownLooksOf, registerLooksPort, sharedLooks, staleLooksReset, STRIP_LOOK_FIELDS, type OwnLooksCount } from "../ui/shared-looks";
-import { dialStatsLineFits, footerFits, overviewStatsFit, renderDial, renderDialOverview, renderDialTwoRow, type OverviewRow } from "../ui/dial-renderer";
+import { DIAL_BAR_MIN_FILL, dialStatsLineFits, footerFits, overviewStatsFit, renderDial, renderDialOverview, renderDialTwoRow, type OverviewRow } from "../ui/dial-renderer";
 import { dialViewOf, overviewRowColors, rotationKeysOf, stepListOf } from "../ui/dial-overview";
 import { alertTrackFill } from "../ui/alert-track";
 import { convertUnit, dedupeSharedLabelPrefix, nextStatMode, parseThreshold, STAT_BADGE, thresholdsApplyTo, type DecimalsSetting, type StatMode } from "../ui/format";
@@ -1742,13 +1742,16 @@ function composeDialFace(state: DialRenderState, status: PollerStatus, historyOf
 		valueText: shown.valueText,
 		unitText: `${shown.unitText}${badge !== "" ? " · " + badge : ""}`.trim(),
 		statsText: statsLine,
-		fraction,
+		// A reading at the low end of its bar has no fill to recolor, so an
+		// alert always draws at least the smallest one.
+		fraction: level !== "normal" ? Math.max(fraction, DIAL_BAR_MIN_FILL) : fraction,
 		palette,
 		barColor: level !== "normal" ? config.alerts[level].bg : palette.accent,
-		// Ember's accent sits 3.26 (CIEDE2000) from the warning fill: when the
-		// normal bar color is that close, the alert lights the whole track
-		// in its zone shade (no palette change, owner decision Option B).
-		trackColor: alertTrackFill(palette.accent, level, config.alerts, palette.bg) ?? undefined,
+		// The alert lights the whole track in its zone shade when that fill
+		// alone cannot show it: at its smallest, or in a normal bar color as
+		// close as Ember's accent, 3.26 (CIEDE2000) from the warning fill (no
+		// palette change, owner decision Option B).
+		trackColor: alertTrackFill(palette.accent, level, config.alerts, palette.bg, fraction) ?? undefined,
 		zones: drawnZones(gauge.zones, config.alerts, palette.bg),
 		text: textOf(palette),
 		background,

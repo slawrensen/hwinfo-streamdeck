@@ -26,6 +26,7 @@ import { buildPreview } from "../src/pi-protocol";
 import { poller, type PollerStatus } from "../src/poller";
 import { SessionStatsStore } from "../src/stats";
 import { alertTrackFill } from "../src/ui/alert-track";
+import { DIAL_BACKGROUNDS } from "../src/ui/dial-background";
 import { dialSnoozeBandSvg } from "../src/ui/dial-renderer";
 import { overviewRowColors } from "../src/ui/dial-overview";
 import { alertLevel, convertUnit, parseThreshold, thresholdsApplyTo } from "../src/ui/format";
@@ -395,6 +396,68 @@ describe("the snoozed cue on a dial face", () => {
 	});
 });
 
+describe("a one-reading dial in alert never shows an empty calm bar", () => {
+	// A pump that ran at 2800 RPM in this session, on a floor: warn at 1200,
+	// critical at 600. A stopped pump sits at the session low, where the bar
+	// has no fill left to turn red.
+	const LOW: DialSettings = { readingKey: FAN, warnValue: "1200", critValue: "600", alertBelow: true, alertUnit: "RPM" };
+	const face = (settings: DialSettings, rpm: number, alertShown?: DialAlertView, visited: readonly number[] = [2800]): string => {
+		const stats = new SessionStatsStore();
+		for (const v of [...visited, rpm]) stats.sample(FAN, v);
+		return composeDialSvg({ settings, stats, statMode: "current", overlay: null, pinned: false, cyclePaused: false, alertShown }, ok({ [FAN]: rpm }));
+	};
+	/** The bar as painted: the color of its whole track, and its fill as
+	 * [width, color], or null while it draws none. The limit zones between
+	 * the two are shades, never a fill. */
+	const bar = (svg: string, theme = "void"): { track: string | undefined; fill: [number, string] | null } => {
+		const rects = [...svg.matchAll(/<rect x="12" y="84" width="([\d.]+)" height="6" rx="3" fill="(#[0-9A-F]{6})"\/>/g)].map((m): [number, string] => [Number(m[1]), m[2] as string]);
+		const zones = [WARN_FILL, CRIT_FILL].map((fill) => mixToward(fill, resolvePalette(CONFIG, theme, null, "normal").bg, ZONE_BG_BLEND));
+		return { track: rects.filter(([w]) => w === 176).at(-1)?.[1], fill: rects.filter(([w, color]) => w !== 176 && !zones.includes(color)).at(-1) ?? null };
+	};
+	const DARK_TRACK = "#161A21";
+	// The zone shades test/gauge.test.ts pins on black.
+	const ZONE_ON_BLACK = { warn: "#805107", crit: "#70120B" } as const;
+
+	it("at the session low the bar keeps its smallest fill in the alert color and its track lights in the level's zone shade", () => {
+		assert.deepEqual(bar(face(LOW, 0)), { track: ZONE_ON_BLACK.crit, fill: [6, CRIT_FILL] }, "a stopped pump, critical");
+		assert.deepEqual(bar(face({ ...LOW, critValue: "" }, 900)), { track: ZONE_ON_BLACK.warn, fill: [6, WARN_FILL] }, "900 RPM, the lowest yet: a warning");
+	});
+
+	it("on every theme and every background look, at both levels", () => {
+		for (const theme of Object.keys(CONFIG.themes)) for (const dialBackground of DIAL_BACKGROUNDS) for (const [rpm, fill] of [[0, CRIT_FILL], [900, WARN_FILL]] as const) {
+			const svg = face({ ...LOW, ...(rpm === 900 ? { critValue: "" } : {}), theme, dialBackground }, rpm);
+			assert.deepEqual(bar(svg, theme), { track: mixToward(fill, resolvePalette(CONFIG, theme, null, "normal").bg, ZONE_BG_BLEND), fill: [6, fill] }, `${theme} ${dialBackground} ${rpm} RPM`);
+		}
+	});
+
+	it("a value under a pinned Bar from is lit too, whichever way the limit points", () => {
+		const high: DialSettings = { readingKey: FAN, warnValue: "1000", critValue: "3000", alertUnit: "RPM", barMin: "1500", barMax: "3500" };
+		assert.deepEqual(bar(face(high, 1200)), { track: ZONE_ON_BLACK.warn, fill: [6, WARN_FILL] });
+	});
+
+	it("holds still while a slow pump wobbles just above its session low", () => {
+		// 300 RPM is the lowest seen; a few RPM more draw the same smallest
+		// fill, so the track must not blink between lit and dark with them.
+		const bars = [300, 301, 304, 302].map((rpm) => bar(face(LOW, rpm, undefined, [2800, 300])));
+		for (const drawn of bars) assert.deepEqual(drawn, { track: ZONE_ON_BLACK.crit, fill: [6, CRIT_FILL] });
+	});
+
+	it("a healthy, held or snoozed reading at its session low keeps the empty bar", () => {
+		const { warnValue: _w, critValue: _c, ...noLimits } = LOW;
+		assert.deepEqual(bar(face(noLimits, 0)), { track: DARK_TRACK, fill: null }, "no limits: the plain track alone");
+		for (const shown of [NORMAL, { level: "normal", snoozed: "crit" }] as ShownAlert[]) {
+			assert.deepEqual(bar(face(LOW, 0, new Map([[FAN, shown]]))), { track: DARK_TRACK, fill: null }, JSON.stringify(shown));
+		}
+	});
+
+	it("a fill long enough to read keeps the ordinary track", () => {
+		// 580 RPM with 300 as the session low: 20 px of red on the plain track.
+		const { track, fill } = bar(face(LOW, 580, undefined, [2800, 300]));
+		assert.equal(track, DARK_TRACK);
+		assert.ok(fill !== null && fill[0] > 6 && fill[1] === CRIT_FILL);
+	});
+});
+
 describe("a dial's stamped Warn at and Critical at", () => {
 	const face = (settings: DialSettings, values: Values): string => composeDialSvg({ settings, stats: new SessionStatsStore(), statMode: "current", overlay: null, pinned: false, cyclePaused: false }, ok(values));
 
@@ -414,7 +477,7 @@ describe("a dial's stamped Warn at and Critical at", () => {
 
 describe("the single view's bar and Ember Option B", () => {
 	const ember = resolvePalette(CONFIG, "ember", null, "normal");
-	const zone = alertTrackFill(ember.accent, "warn", CONFIG.alerts, ember.bg) as string;
+	const zone = alertTrackFill(ember.accent, "warn", CONFIG.alerts, ember.bg, 0.5) as string;
 	const face = (settings: DialSettings, values: Values, alertShown?: DialAlertView): string => composeDialSvg({ settings, stats: new SessionStatsStore(), statMode: "current", overlay: null, pinned: false, cyclePaused: false, alertShown }, ok(values));
 
 	it("the bar fill follows the shown level, not the raw value", () => {
@@ -443,8 +506,8 @@ describe("the single view's bar and Ember Option B", () => {
 	it("every other theme's bar stays the established track and fill", () => {
 		for (const theme of ["void", "graphite", "ultraviolet", "midnight", "forest", "paper"]) {
 			const palette = resolvePalette(CONFIG, theme, null, "normal");
-			assert.equal(alertTrackFill(palette.accent, "warn", CONFIG.alerts, palette.bg), null, theme);
-			assert.equal(alertTrackFill(palette.accent, "crit", CONFIG.alerts, palette.bg), null, theme);
+			assert.equal(alertTrackFill(palette.accent, "warn", CONFIG.alerts, palette.bg, 0.5), null, theme);
+			assert.equal(alertTrackFill(palette.accent, "crit", CONFIG.alerts, palette.bg, 0.5), null, theme);
 		}
 	});
 

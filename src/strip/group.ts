@@ -119,6 +119,12 @@ export function unitRuleTakes(ruleUnit: string, unit: string): boolean {
 	return valueBetweenUnits(0, ruleUnit, unit) !== undefined;
 }
 
+/** The unit a unit rule's readings are in now, for its name: the first one
+ * listed that it takes, else the rule's own. */
+export function ruleUnitIn(ruleUnit: string, snapshot: SensorSnapshot | null): string {
+	return snapshot?.readings.find((r) => unitRuleTakes(ruleUnit, r.unit))?.unit ?? ruleUnit;
+}
+
 /** A pane's rule against one snapshot (null: HWiNFO is not available). */
 export function resolveGroup(snapshot: SensorSnapshot | null, pane: StripPaneV1): GroupResolution {
 	const rule = groupRuleOf(pane);

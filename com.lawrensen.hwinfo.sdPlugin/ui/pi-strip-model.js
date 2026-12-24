@@ -990,7 +990,7 @@ self.hwStripModel = (() => {
 	 * screen draws. "" when there is nothing to name it by yet (an empty
 	 * filter, a reading HWiNFO does not list). The plugin's rules exactly
 	 * (src/strip/screens.ts autoScreenName). `ctx.readingOf(key)` gives
-	 * { label, source, found }.
+	 * { label, source, found }; `ctx.groups` is the panel's sensor list.
 	 */
 	function autoName(raw, ctx = {}) {
 		const p = paneOf(raw);
@@ -1008,7 +1008,7 @@ self.hwStripModel = (() => {
 		}
 		const rule = ruleOf(p);
 		if (rule.from === "filter") return rule.filter ?? "";
-		if (rule.from === "unit") return typeof rule.unit === "string" && rule.unit !== "" ? T("pi.strip.screenEveryUnit", "Every {unit}", { unit: displayUnit(rule.unit, ctx.fahrenheit === true) }) : "";
+		if (rule.from === "unit") return typeof rule.unit === "string" && rule.unit !== "" ? T("pi.strip.screenEveryUnit", "Every {unit}", { unit: displayUnit(ruleUnitIn(rule, ctx.groups), ctx.fahrenheit === true) }) : "";
 		if (rule.from === "list") return ticked(rule.keys);
 		const first = p.series.length === 0 ? null : look(p.series[0].key);
 		return first !== null && first !== undefined && first.found !== false && typeof first.source === "string" ? first.source : "";
@@ -1084,6 +1084,11 @@ self.hwStripModel = (() => {
 		const p = hwModel.detailFilterGlob(alternative);
 		return (units) => hwModel.globMatch(p, units);
 	}
+
+	/** The unit a Unit rule's readings are in now, for its name and the Unit
+	 * select: the first one listed that it takes, else the rule's own
+	 * (ruleUnitIn in src/strip/group.ts). */
+	const ruleUnitIn = (rule, groups) => localReadings(groups).find(({ reading }) => unitRuleTakes(rule, reading.unit))?.reading.unit ?? rule.unit ?? "°C";
 
 	/** The candidates a Filter rule matches against, from the panel's
 	 * sensor list: "<source> <label>" of each reading, one per measurement. */
@@ -1916,6 +1921,7 @@ self.hwStripModel = (() => {
 		proposeScreens,
 		buildProposal,
 		ruleRingsOf,
+		ruleUnitIn,
 		buildScreensOps,
 		originsOfOps,
 		buildScreenLine,

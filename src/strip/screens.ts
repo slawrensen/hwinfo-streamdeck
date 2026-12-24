@@ -22,7 +22,7 @@ import type { PollerStatus } from "../poller";
 import { convertUnit } from "../ui/format";
 import { toNative } from "./graph";
 import type { ScreenLabel } from "./scene";
-import { groupRuleOf, resolveGroup } from "./group";
+import { groupRuleOf, resolveGroup, ruleUnitIn } from "./group";
 import { stampedLimits } from "./scale";
 import { drawnSeries, isRuleStyle, type StripPaneV1 } from "./settings";
 
@@ -62,8 +62,9 @@ export type ScreenNameOptions = { readonly fahrenheit?: boolean };
  * with "+N" for the others; "" when it has no readings yet, or when its
  * first reading has no name here (HWiNFO does not list it and it was
  * never seen): a saved key is never a name. A unit rule names the unit
- * the strip shows ("Every °F" for °C readings with °F ticked). The panel
- * names screens by the same rules (ui/pi-strip-model.js autoName). */
+ * the strip shows its readings in ("Every °F" with °F ticked, or once
+ * HWiNFO itself reports °F). The panel names screens by the same rules
+ * (ui/pi-strip-model.js autoName). */
 export function autoScreenName(pane: StripPaneV1, snapshot: SensorSnapshot | null, labelOf: (key: string) => string | undefined = () => undefined, options: ScreenNameOptions = {}): string {
 	const { name, more } = autoScreenParts(pane, snapshot, labelOf, options);
 	return more > 0 ? t("strip.screen.more", { name, count: more }) : name;
@@ -78,7 +79,7 @@ export function autoScreenParts(pane: StripPaneV1, snapshot: SensorSnapshot | nu
 	if (isRuleStyle(pane.style)) {
 		const rule = groupRuleOf(pane);
 		if (rule.from === "filter") return named(rule.filter ?? "");
-		if (rule.from === "unit") return named(rule.unit === undefined ? "" : t("strip.screen.everyUnit", { unit: convertUnit(0, rule.unit, options.fahrenheit === true).unit }));
+		if (rule.from === "unit") return named(rule.unit === undefined ? "" : t("strip.screen.everyUnit", { unit: convertUnit(0, ruleUnitIn(rule.unit, snapshot), options.fahrenheit === true).unit }));
 		if (rule.from === "list") {
 			const first = rule.keys[0];
 			return first === undefined ? named("") : named(label(first), rule.keys.length - 1);

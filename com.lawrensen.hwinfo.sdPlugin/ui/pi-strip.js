@@ -1426,7 +1426,7 @@
 	function screenNames(list) {
 		const fahrenheit = isDoc(st?.group?.config) && st.group.config.fahrenheit === true;
 		const config = shownConfig ?? st?.group?.config;
-		return list.map((screen) => model.screenNameOf(screen, working !== null && working.screenId === screen.id ? working.panes[0] : model.screenPaneOf(config, screen.index), { readingOf, fahrenheit }));
+		return list.map((screen) => model.screenNameOf(screen, working !== null && working.screenId === screen.id ? working.panes[0] : model.screenPaneOf(config, screen.index), { readingOf, fahrenheit, groups: hw.state.tree?.groups }));
 	}
 
 	/**
@@ -1617,7 +1617,7 @@
 			if (pane.view.value !== rule.view) pane.view.value = rule.view;
 			if (pane.from.value !== rule.from) pane.from.value = rule.from;
 			if ((freshScreen || document.activeElement !== pane.filter) && pane.filter.value !== (rule.filter ?? "")) pane.filter.value = rule.filter ?? "";
-			if (rule.from === "unit") renderUnits(pane, rule.unit ?? "°C");
+			if (rule.from === "unit") renderUnits(pane, model.ruleUnitIn(rule, hw.state.tree?.groups));
 		}
 		if (pane.readout.value !== p.readout) pane.readout.value = p.readout;
 		if (pane.look.value !== p.look) pane.look.value = p.look;
@@ -2193,7 +2193,7 @@
 		if (ops === null || ops.length === 0) return null;
 		const risk = model.fillRisk(config, splitStarts() ?? []);
 		const fahrenheit = isDoc(config) && config.fahrenheit === true;
-		return { start, ops, rev: shownRev, asks: model.fillAsk(config, risk, start, { readingOf, fahrenheit }) };
+		return { start, ops, rev: shownRev, asks: model.fillAsk(config, risk, start, { readingOf, fahrenheit, groups: hw.state.tree?.groups }) };
 	}
 
 	/** Use over a half a person made: the question under the preview, Cancel
@@ -2710,7 +2710,7 @@
 		disarmRemove();
 		// Named as the list names it (screenNames): a unit rule in the unit the strip shows.
 		const fahrenheit = isDoc(st?.group?.config) && st.group.config.fahrenheit === true;
-		const auto = model.screenNameOf({ ...screen, name: "" }, model.screenPaneOf(shownConfig ?? st.group.config, index), { readingOf, fahrenheit });
+		const auto = model.screenNameOf({ ...screen, name: "" }, model.screenPaneOf(shownConfig ?? st.group.config, index), { readingOf, fahrenheit, groups: hw.state.tree?.groups });
 		const input = ui.screenName;
 		input.value = screen.name;
 		input.dataset.original = screen.name;

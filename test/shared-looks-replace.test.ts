@@ -9,7 +9,9 @@
  * a pasted look chosen after this PC's last Use it everywhere is dropped on
  * the action's next appear. And it must say Replaced, and reload, only once
  * the write is made: the reload would drop a write still waiting, after the
- * panel had said it was done.
+ * panel had said it was done. Use it everywhere raises this PC's count of
+ * resets from the one in the shared settings, so it waits for them too: a
+ * count that went down would let older looks outlive the next presses.
  *
  * The config section is sliced out of the shipped ui/pi-common.js and run
  * in a node vm over stubs, as test/pi-shared-settings.test.mjs does.
@@ -20,6 +22,7 @@ import { describe, it } from "node:test";
 import vm from "node:vm";
 
 import { staleLooksReset, type LooksKind } from "../src/ui/shared-looks";
+import { panelPage } from "./panel-page";
 
 const UI = new URL("../com.lawrensen.hwinfo.sdPlugin/ui/", import.meta.url);
 const SOURCE = readFileSync(new URL("pi-common.js", UI), "utf8");
@@ -41,7 +44,10 @@ type Handler = (ev: Record<string, unknown>) => unknown;
 class FakeElement {
 	value = "";
 	hidden = true;
+	checked = false;
 	textContent = "";
+	/** How often focus was moved here. */
+	focused = 0;
 	readonly dataset: Record<string, string> = {};
 	private readonly handlers = new Map<string, Handler[]>();
 	constructor(readonly id: string) {}
@@ -49,6 +55,9 @@ class FakeElement {
 		this.handlers.set(type, [...(this.handlers.get(type) ?? []), fn]);
 	}
 	select(): void {}
+	focus(): void {
+		this.focused++;
+	}
 	async fire(type: string, ev: Record<string, unknown> = {}): Promise<void> {
 		for (const fn of this.handlers.get(type) ?? []) await fn({ type, target: this, ...ev });
 	}
@@ -193,5 +202,44 @@ describe("Replace says Replaced, and reloads, only after its write", () => {
 			assert.equal(panel.note(), `Replaced the ${what} settings; reloading the panel.`);
 			assert.deepEqual(panel.reloads, [350]);
 		});
+	}
+});
+
+/** Advanced, Shared defaults over the shipped client and shell: what a
+ * confirmed Use it everywhere sends the app. */
+async function useItEverywhere(kind: LooksKind & ("key" | "dial"), stored: Record<string, unknown>, late: boolean): Promise<{ sent: Record<string, unknown>[]; focused: number[] }> {
+	const elements = new Map(["shared-background", "shared-accent-words", "own-looks", "own-looks-text", "own-looks-use"].map((id) => [id, new FakeElement(id)]));
+	const sent: Record<string, unknown>[] = [];
+	let now = 1000;
+	const page = panelPage({ kind, context: "ctx", now: () => now, elements, sent: (event, payload) => void (event === "setGlobalSettings" && sent.push(payload)) });
+	const section = slice("\tconst sharedLookEl = document.getElementById(", "\t// An unbound checkbox (no data-setting)");
+	page.run(`(() => { const { streamDeckClient, useGlobalSettings } = SDPIComponents; const hw = hwShell; const model = hw.model; const ownDrawnLook = null; const fitPair = () => {}; const watchPair = () => {}; const offerOff = () => {};\n${section}\n})()`);
+	await page.connect({});
+	const arrive = (): Promise<void> => page.deliver("didReceiveGlobalSettings", { settings: stored });
+	if (!late) await arrive();
+	const use = elements.get("own-looks-use") as FakeElement;
+	const focused: number[] = [];
+	for (let press = 0; press < 2; press++) {
+		now += 1000;
+		void use.fire("click", { detail: 1 }); // a browser waits for no handler
+		await new Promise((resolve) => setImmediate(resolve));
+	}
+	focused.push(elements.get("shared-background")?.focused ?? 0);
+	if (late) await arrive();
+	focused.push(elements.get("shared-background")?.focused ?? 0);
+	return { sent, focused };
+}
+
+describe("Use it everywhere pressed before the panel hears the shared settings", () => {
+	for (const kind of ["key", "dial"] as const) {
+		for (const late of [false, true]) {
+			it(`${kind}, ${late ? "the settings after the press" : "the settings there"}: one write, the count one up, both kinds on the look this panel shows`, async () => {
+				const stored = { theme: "void", looksResetGen: 3, keyBackground: "glass", dialBackground: "nebula", laterShared: { keep: 1 } };
+				const { sent, focused } = await useItEverywhere(kind, stored, late);
+				const look = kind === "key" ? "glass" : "nebula";
+				assert.deepEqual(sent, [{ ...stored, looksResetGen: 4, keyBackground: look, dialBackground: look }]);
+				assert.deepEqual(focused, [1, 1], "focus moves with the press, not when the settings arrive");
+			});
+		}
 	}
 });

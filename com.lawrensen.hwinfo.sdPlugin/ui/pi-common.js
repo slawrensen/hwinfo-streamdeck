@@ -5221,7 +5221,7 @@
 			ownLooksUse.textContent = USE_WORDS();
 		};
 		ownLooksUse?.addEventListener("blur", disarmUse);
-		ownLooksUse?.addEventListener("click", (ev) => {
+		ownLooksUse?.addEventListener("click", async (ev) => {
 			if (ownLooksUse.dataset.armed !== "true") {
 				ownLooksUse.dataset.armed = "true";
 				ownLooksUse.textContent = ARMED_WORDS();
@@ -5231,6 +5231,12 @@
 			}
 			if ((ev?.detail ?? 0) > 1 || performance.now() - useArmedAt < 450) return;
 			disarmUse();
+			// The link goes with the line; focus stays in the section.
+			sharedLookEl.focus();
+			// The count goes up from the stored one, so the press waits for the
+			// shared settings: before they arrive the panel holds none, and a
+			// count back at 1 would let older looks outlive the next presses.
+			await hw.globalsReady;
 			// Both pairs take what is shown (only a field that differs is
 			// staged), and the generation goes up, in one write.
 			const globals = hw.state.globals ?? {};
@@ -5247,8 +5253,6 @@
 				if (now.tone !== shared.tone) stage[`${kind}SkyColor`](shared.tone);
 			}
 			saveGen(model.looksGenOf(globals.looksResetGen) + 1);
-			// The link goes with the line; focus stays in the section.
-			sharedLookEl.focus();
 			setTimeout(askCount, 150);
 		});
 		renderShared();

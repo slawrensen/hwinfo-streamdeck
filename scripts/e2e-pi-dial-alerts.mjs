@@ -27,7 +27,8 @@
 //             same write (the unit the plugin compares them in), an edit on
 //             a °F dial keeps a °C stamp, and with no reading reporting the
 //             number goes alone; with a reading of another unit on the dial,
-//             the same Warn at typed again moves the limits to it
+//             the same Warn at typed again moves the limits to it, and Clear
+//             by alone leaves them where they are
 //   gestures  Snooze alerts is offered on every push and touch gesture and
 //             writes exactly that gesture's field
 //   control   the Control key offers both snooze commands and shows its
@@ -290,6 +291,11 @@ try {
 	await open("dial-configured", { settings: typedForTemp });
 	await expandAlerts();
 	check("stamp: limits typed for °C judge the temperature alone", same(levels(), ["warn", "normal"]), JSON.stringify(levels()));
+	before = structuredClone(sim.settings);
+	await typeInto("f-hyst", "3");
+	check("stamp: Clear by typed with a reading in % on the dial stays with the limits, in °C", same(changedKeys(before, sim.settings), ["alertDisplayUnitFor", "alertHysteresis"]) && sim.settings.alertDisplayUnit === "°C" && same(levels(), ["warn", "normal"]), JSON.stringify({ changed: changedKeys(before, sim.settings), unit: sim.settings.alertDisplayUnit, levels: levels() }));
+	await open("dial-configured", { settings: typedForTemp });
+	await expandAlerts();
 	before = structuredClone(sim.settings);
 	await typeInto("f-warn", past);
 	sim.pushPreview();

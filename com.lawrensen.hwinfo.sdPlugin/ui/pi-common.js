@@ -4777,7 +4777,9 @@
 	// plugin compares them in (readingAlert.legacyUnit), staged to ride the
 	// field's own save, or saved here when the text is the stored one,
 	// exactly as reading 1 on a key does. A later °C/°F switch then converts
-	// them instead of reinterpreting them. Without a
+	// them instead of reinterpreting them. A Warn at or Critical at edit is
+	// meant for the reading on the dial; Clear by alone moves no limit, so
+	// it takes the unit they are in, whatever is on the dial. Without a
 	// current answer about the reading on the dial (not reporting, or a
 	// preview built for the reading before it) nothing is staged and any
 	// stamp already saved stays. Opening, a tick or a preview writes nothing.
@@ -4789,10 +4791,11 @@
 			const input = document.getElementById(id);
 			if (input === null) continue;
 			const stampDialLegacyUnit = () => {
-				const ra = hw.state.preview?.effective?.readingAlert;
+				const effective = hw.state.preview?.effective;
+				const ra = effective?.readingAlert;
 				const key = hw.state.settings.readingKey;
 				const current = ra !== undefined && ra !== null && typeof key === "string" && ra.key === key;
-				const unit = current ? ra.legacyUnit : undefined;
+				const unit = !current ? undefined : id === "f-hyst" ? effective.alert.unit : ra.legacyUnit;
 				if (typeof unit === "string" && hw.state.settings.alertDisplayUnit !== unit) dialUnitStage[1](unit);
 				const stamp = typeof unit === "string" && hw.state.settings[input.dataset.setting] === input.value ? dialUnitProofSave : dialUnitProofStage;
 				if (typeof unit === "string" || model.provenDisplayUnit(hw.state.settings) !== undefined) stamp[1](model.alertStampProof(hw.state.settings, input.dataset.setting, input.value));

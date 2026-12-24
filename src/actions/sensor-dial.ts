@@ -36,6 +36,7 @@ import { isStripCommand, registerDialCommandHandler, type ControlCommandId, type
 import { parseResetScope, resolveControls, schemeCanSwitchGroups, triggerDescriptions, type ControlScheme, type GestureCommandId, type ResetScope } from "../controls";
 import { tickSignature } from "../detail/tick-signature";
 import { deviceCapabilities, tapCanvasWidth } from "../devices";
+import { drawnOnScreen, drawnReadingKeys } from "../drawn-readings";
 import { registerDiagnostics } from "../diagnostics";
 import { IDLE_GESTURE, routeGesture, type GestureState } from "../gestures";
 import type { HistoryView, HistoryWindowId } from "../history/types";
@@ -344,6 +345,8 @@ export class SensorDialAction extends SingletonAction<DialSettings> {
 
 	constructor() {
 		super();
+		// The panel's count of the dials on screen that draw a reading.
+		drawnOnScreen("dial", () => [...this.instances].map(([id, state]) => drawnReadingKeys("dial", state.settings, this.strip.readingKeysOf(id))));
 		// Isolated so a rendering bug in one action class can't starve the other
 		// listeners on the shared "tick" event.
 		poller.onTick((status) => {
@@ -805,7 +808,7 @@ export class SensorDialAction extends SingletonAction<DialSettings> {
 				const state = this.instances.get(id);
 				// The overflow note measures what the face draws after a tap.
 				const dialStats = state === undefined ? undefined : { mode: state.statMode, stats: (key: string) => state.stats.get(key) };
-				return { ...(strip === undefined ? {} : { strip }), ...(dialStats === undefined ? {} : { dialStats }) };
+				return { ...(strip === undefined ? {} : { strip }), stripKeys: this.strip.readingKeysOf(id), ...(dialStats === undefined ? {} : { dialStats }) };
 			}
 		);
 	}

@@ -25,6 +25,7 @@ import { PressEngine } from "../detail/press-engine";
 import { tickSignature } from "../detail/tick-signature";
 import type { DetailNavigator, DeviceDetailState } from "../detail/navigation";
 import { deviceCapabilities } from "../devices";
+import { drawnOnScreen, drawnReadingKeys } from "../drawn-readings";
 import type { HistoryWindowId } from "../history/types";
 import { parseHistoryWindow } from "../history/window";
 import { buildThemesPayload, forgetPanelFace, handlePiRequest, pushPreviewToPi } from "../pi-protocol";
@@ -283,6 +284,8 @@ export class SensorReadingAction extends SingletonAction<ReadingSettings> {
 
 	constructor(private readonly detailNavigator: DetailNavigator) {
 		super();
+		// The panel's count of the keys on screen that draw a reading.
+		drawnOnScreen("key", () => [...this.instances.values()].map((state) => drawnReadingKeys("key", state.settings)));
 		// Advanced, Shared defaults: the count line and "Use it everywhere".
 		registerLooksPort({
 			count: () => {

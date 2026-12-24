@@ -40,7 +40,7 @@ import { besideOf, SLICE_W, spreadCells, type PaneExtent, type SpreadCell } from
 import { endText } from "./scale";
 import { bandsOpenUpward, extentOf, toNative } from "./graph";
 import { bandEdge, CellPaths, fillOf, ownBands, tidyRungs, windowWords } from "./patterned";
-import { fitNameRung, nameRungs, READOUT_OVERFLOW } from "./readout";
+import { fitNameRung, nameRungs, READOUT_OVERFLOW, wordSizeFor } from "./readout";
 import type { PaneFrame, SceneBuilder, SeriesDraw } from "./scene";
 
 /** The largest and smallest value size: 43 px puts the digits' cap height
@@ -75,6 +75,9 @@ const METER_SCREEN_SIZE = 11;
 export const METER_SCALE_SIZE = 12;
 export const METER_VALUE_BASELINE = 56;
 export const METER_UNIT_SIZE = 14;
+/** A status word in the number's place, smaller where it would leave its
+ * slot (wordSizeFor). */
+export const METER_WORD_SIZE = 18;
 export const METER_BAR_Y = 63;
 export const METER_BAR_H = 8;
 export const METER_RANGE_Y = 77;
@@ -284,7 +287,8 @@ export function metersStyle(b: SceneBuilder, f: PaneFrame, draws: readonly Serie
 			const end = inkEnd + Math.max(0, span.advance - span.right);
 			b.inkText(end, METER_VALUE_BASELINE, "end", valueSize, 700, color, valueText);
 		} else {
-			b.inkText(valueRight, METER_VALUE_BASELINE, "end", 18, 600, t0.unit, text.word ?? "no data");
+			const word = text.word ?? "no data";
+			b.inkText(valueRight, METER_VALUE_BASELINE, "end", wordSizeFor(word, METER_WORD_SIZE, valueRight - (cell.slotX0 + METER_PAD)), 600, t0.unit, word);
 		}
 		// Where the cell leaves room beside the number: its window as a line on
 		// the bar's own scale, so a wobble keeps the size it has on the bar.

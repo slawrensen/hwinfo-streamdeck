@@ -30,7 +30,7 @@ import { mixToward } from "../ui/text-colors";
 import { eventsTimeline, SLICE_W } from "./geometry";
 import { bandsOpenUpward } from "./graph";
 import { bandEdge, CellPaths, fillOf, isYesNo, LABEL_SIZE, ownBands, PAD, ROW_SIZE, tidyRungs, windowWords } from "./patterned";
-import { fitNameRung, nameRungs } from "./readout";
+import { fitNameRung, nameRungs, wordSizeFor } from "./readout";
 import type { PaneFrame, SceneBuilder, SeriesDraw } from "./scene";
 
 /** The band the rows share, top to bottom: the strip's height, the bottom
@@ -41,6 +41,9 @@ export const EVENTS_BOTTOM = 94;
  * which "GPU Performance Limit" stays whole beside "No" in the slot (14 px
  * drops it to "GPU"). */
 const EVENTS_NAME_3 = 13;
+/** The widest a status word draws beside a name (wordSizeFor), about what a
+ * clock or a fan speed takes, so "Hot Spot" stays beside it, not "GPU". */
+const EVENTS_WORD_W = 84;
 
 export type EventLevel = "warn" | "crit";
 
@@ -166,7 +169,8 @@ export function eventsStyle(b: SceneBuilder, f: PaneFrame, draws: readonly Serie
 			const baseline = n === 1 ? 52 : Math.round(cy + nameSize * 0.36);
 			const state = stateText(b, f, d, kind);
 			const right = legend.x1 - PAD;
-			const prim = b.inkText(right, baseline, "end", nameSize, 700, state.color, state.text);
+			const stateSize = state.word === true ? wordSizeFor(state.text, nameSize, EVENTS_WORD_W) : nameSize;
+			const prim = b.inkText(right, baseline, "end", stateSize, 700, state.color, state.text);
 			const room = (prim?.bx0 ?? right) - 6 - (legend.x0 + PAD);
 			if (f.pane.overlays.legend) {
 				const name = fitNameRung(tidyRungs(nameRungs(d.input.name || d.input.key, peers)), nameSize, room);
@@ -195,10 +199,10 @@ export function eventsStyle(b: SceneBuilder, f: PaneFrame, draws: readonly Serie
 
 /** A row's state as the legend shows it: Yes or No, the value past its
  * limit or not, "no limit", or the reading's status word. */
-function stateText(b: SceneBuilder, f: PaneFrame, d: SeriesDraw, kind: EventKind): { text: string; color: string } {
+function stateText(b: SceneBuilder, f: PaneFrame, d: SeriesDraw, kind: EventKind): { text: string; color: string; word?: true } {
 	const t0 = b.look.text;
 	const value = b.readoutValue(f, d);
-	if (value === undefined) return { text: b.statusOf(d) ?? "no data", color: t0.unit };
+	if (value === undefined) return { text: b.statusOf(d) ?? "no data", color: t0.unit, word: true };
 	if (kind === "none") return { text: t("strip.events.noLimit"), color: t0.unit };
 	if (kind === "yes") return value >= 0.5 ? { text: "Yes", color: b.alertColors.warn } : { text: "No", color: t0.unit };
 	const m = b.formatOf(d, value);

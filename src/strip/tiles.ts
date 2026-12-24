@@ -90,6 +90,7 @@ import { faceFont } from "../ui/face-font";
 import { inkEdges, inkSpan, type InkSpan } from "../ui/format";
 import { formatMeasurement, isDataUnit, type MeasureOptions, type Measurement } from "../ui/measure";
 import { luminance, mixToward } from "../ui/text-colors";
+import { everyReadingStopped } from "./ambient";
 import { SLICE_W, type PaneExtent, type PanePlot } from "./geometry";
 import { bucketX, MARK_INKS, markInkOf, markPoints, runPoints, type YMap } from "./graph";
 import { snap, type AreasPrim, type CellsPrim, type SkeinPrim, type Word, type WordsPrim } from "./prims";
@@ -805,11 +806,14 @@ export function tilesPane(b: SceneBuilder, f: PaneFrame, draws: readonly SeriesD
 	// The bottom row: the Group's own, and the unit before LIVE (a
 	// percentage needs none, and numbers that carry their own have no one word).
 	const d0 = draws.find((d) => d.input.state !== "missing");
-	const unit = d0 === undefined || !f.pane.overlays.unit || unitPerValue(b, f, draws) ? "" : formatMeasurement(hi, d0.unit, tileMeasure(b, d0)).unitText;
+	// While every reading has stopped no tile prints a number, so no unit
+	// stands there, and why stands in LIVE's place.
+	const stopped = f.pane.overlays.current && everyReadingStopped(draws.map((d) => d.input));
+	const unit = d0 === undefined || stopped || !f.pane.overlays.unit || unitPerValue(b, f, draws) ? "" : formatMeasurement(hi, d0.unit, tileMeasure(b, d0)).unitText;
 	// Under Names, a highlighted thread by the label HWiNFO gives it: its tile
 	// prints only the core's number.
 	const thread = lit === undefined || (shape.cores[lit.column] ?? null) === null || !f.pane.overlays.legend ? undefined : threadPlaceOf(draws[lit.index]?.input.name ?? "");
-	b.groupBottomRow(f, info, draws, unit === "" || unit === "%" ? [] : [[{ kind: "text", text: unit, fill: b.rowColors.unit, gap: 0 }]], thread);
+	b.groupBottomRow(stopped && d0 !== undefined ? { ...f, stopped: b.statusOf(d0) } : f, info, draws, unit === "" || unit === "%" ? [] : [[{ kind: "text", text: unit, fill: b.rowColors.unit, gap: 0 }]], thread);
 }
 
 /**

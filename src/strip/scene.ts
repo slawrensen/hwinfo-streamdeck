@@ -203,6 +203,9 @@ export type StripSeriesInput = {
 	/** The history budget refused this window: no line can draw, and the
 	 * strip names the reading "no history room" instead. */
 	readonly noRoom?: true;
+	/** Stale on Gadget, which gives no producer time: how old the value is
+	 * cannot be known, and the strip says that instead of "stale". */
+	readonly ageUnknown?: true;
 };
 
 /**
@@ -642,7 +645,7 @@ export type SeriesDraw = {
 function statusWord(s: StripSeriesInput, bins: Bins): string | undefined {
 	if (s.state === "missing") return "not found";
 	if (s.state === "unavailable") return "unavailable";
-	if (s.state === "stale") return "stale";
+	if (s.state === "stale") return s.ageUnknown === true ? t("face.staleGadget.title") : "stale";
 	if (s.noRoom === true && bins.n === 0) return noHistoryRoom();
 	return bins.n === 0 && !Number.isFinite(s.current ?? Number.NaN) ? "no data" : undefined;
 }
@@ -700,6 +703,9 @@ export type PaneFrame = {
 	/** Overlay anchors: the edges of the present slots of this pane. */
 	readonly left: number;
 	readonly right: number;
+	/** What stands in LIVE's place while every reading has stopped, on a pane
+	 * with no value of its own to say it (Tiles). */
+	readonly stopped?: string | undefined;
 };
 
 /** The pane being drawn: what the runtime holds for its scales, how its
@@ -944,7 +950,7 @@ export class SceneBuilder {
 	 * of the row and leave the window's words or a color scale no room. */
 	badge(f: PaneFrame): { text: string; left: number; size: number } {
 		const view = f.input.view;
-		const text = view.mode === "paused" ? `PAUSED${view.label !== undefined ? ` ${view.label}` : ""}` : "LIVE";
+		const text = view.mode === "paused" ? `PAUSED${view.label !== undefined ? ` ${view.label}` : ""}` : (f.stopped ?? "LIVE");
 		const size = view.mode === "paused" ? pausedBadgeSize(f) : BADGE_SIZE;
 		return { text, left: f.right - PAD - widthOf(text, size, 700), size };
 	}
@@ -957,7 +963,7 @@ export class SceneBuilder {
 		const badge = this.badge(f);
 		// LIVE would contradict readings that have all stopped; its slot stays
 		// reserved, so nothing beside it moves.
-		if (f.input.view.mode === "paused" || !everyReadingStopped(f.input.series)) this.rowText(f.right - PAD, BOTTOM_BASELINE, "end", badge.size, 700, f.input.view.mode === "paused" ? t.badge : t.unit, badge.text);
+		if (f.input.view.mode === "paused" || f.stopped !== undefined || !everyReadingStopped(f.input.series)) this.rowText(f.right - PAD, BOTTOM_BASELINE, "end", badge.size, 700, f.input.view.mode === "paused" ? t.badge : t.unit, badge.text);
 		const room = badge.left - ROW_BADGE_GAP - reserve - (f.left + PAD);
 		const words = f.input.notice ?? this.screenWords(f, f.left + PAD, room, ROW_SIZE, 600, this.afterWindow(f, leftText)) ?? leftText;
 		this.flowWords(f.left + PAD, BOTTOM_BASELINE, ROW_SIZE, t.unit, words, room);
@@ -1030,17 +1036,17 @@ export class SceneBuilder {
 		return undefined;
 	}
 
-	/** The current value (or a status word) right-aligned on the top row, at
-	 * `size`, in `color` until it is past its limit (valueOnRows). Returns its
-	 * left edge; with `dry`, draws nothing. */
-	currentValue(f: PaneFrame, draw: SeriesDraw | undefined, value: number | undefined, color: string, size = VALUE_SIZE, dry = false): number {
+	/** The current value (or a status word, at `wordSize`) right-aligned on the
+	 * top row, at `size`, in `color` until it is past its limit (valueOnRows).
+	 * Returns its left edge; with `dry`, draws nothing. */
+	currentValue(f: PaneFrame, draw: SeriesDraw | undefined, value: number | undefined, color: string, size = VALUE_SIZE, dry = false, wordSize: number = LABEL_SIZE): number {
 		const pane = f.pane;
 		if (!pane.overlays.current || draw === undefined) return f.right - PAD;
 		const word = value === undefined ? (statusWord(draw.input, draw.bins) ?? "no data") : undefined;
 		const t = this.rowColors;
 		if (word !== undefined) {
-			if (!dry) this.rowText(f.right - PAD, TOP_BASELINE, "end", LABEL_SIZE, 600, t.unit, word);
-			return f.right - PAD - widthOf(word, LABEL_SIZE, 600);
+			if (!dry) this.rowText(f.right - PAD, TOP_BASELINE, "end", wordSize, 600, t.unit, word);
+			return f.right - PAD - widthOf(word, wordSize, 600);
 		}
 		const m = this.formatOf(draw, value as number);
 		let x = f.right - PAD;
@@ -1949,7 +1955,8 @@ export class SceneBuilder {
 	 * one plain unit; with two units or a data unit each value carries its
 	 * own. Trend and Area keep the highlighted reading's value
 	 * large at the right while every name still fits beside it; otherwise
-	 * its legend value draws in its own color instead.
+	 * its legend value draws in its own color instead. While every reading
+	 * has stopped, one status word stands there for them all.
 	 */
 	legendRow(f: PaneFrame, rows: PaneFrame, draws: readonly SeriesDraw[], drawable: readonly SeriesDraw[], highlightDraw: SeriesDraw | undefined, unitCount: number): void {
 		const style = f.pane.style;
@@ -1985,6 +1992,16 @@ export class SceneBuilder {
 			this.rowText(limit, TOP_BASELINE, "end", LABEL_SIZE, 600, this.rowColors.unit, unitText);
 			return limit - widthOf(unitText, LABEL_SIZE, 600) - 8;
 		};
+		// A source that has stopped is one fact, not one for each reading: its
+		// word stands once, where the value stood, and steps down in a pane too
+		// narrow for it beside a name.
+		if (highlightDraw !== undefined && everyReadingStopped(draws.map((d) => d.input))) {
+			const gone = (d: SeriesDraw): string => (d.input.state === "missing" ? (statusWord(d.input, d.bins) as string) : "");
+			const leftAt = (wordSize: number, dry: boolean): number => this.currentValue(f, highlightDraw, undefined, "", VALUE_SIZE, dry, wordSize) - 10;
+			const wordSize = [LABEL_SIZE, ...ROW_STEPS].find((s) => this.legend(rows, draws, highlight, leftAt(s, true), gone, { dry: true })) ?? LABEL_SIZE;
+			this.legend(rows, draws, highlight, leftAt(wordSize, false), gone);
+			return;
+		}
 		// Compare's values share one scale, and its top end says the unit.
 		if (style === "compare") {
 			this.legend(rows, draws, highlight, f.right - PAD, shown, { levelOf });
@@ -2218,7 +2235,9 @@ export class SceneBuilder {
 			const room = Math.max(0, right - (f.left + PAD));
 			// A limit in the header is never cut: the name shortens by whole
 			// words beside it, then goes, then the limit gives way to the name.
-			const limited = band === undefined ? [] : [...nameRungs(name, this.peerNames(draws)).map((rung) => `${rung} (${band.label})${tail}`), `(${band.label})${tail}`];
+			// Beside a status word, which can be long, it shortens by whole words too.
+			const rungs = band === undefined && d.input.state === "ok" ? [] : nameRungs(name, this.peerNames(draws));
+			const limited = band === undefined ? rungs.map((rung) => `${rung}${tail}`) : [...rungs.map((rung) => `${rung} (${band.label})${tail}`), `(${band.label})${tail}`];
 			const label = limited.find((text) => widthOf(text, headerSize, 600) <= room) ?? fitText(`${name}${tail}`, headerSize, 600, room);
 			this.rowText(f.left + PAD, headerY, "start", headerSize, 600, i === highlight ? t.label : t.unit, label);
 		});

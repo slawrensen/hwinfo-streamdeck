@@ -8,20 +8,20 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { bucketsOf, fixtureCase, groupFixture, makeView, STRIP_STYLES_ALL, type FixtureCase } from "../scripts/lib/strip-fixtures";
+import { ambientFixture, bucketsOf, fixtureCase, groupFixture, makeView, STRIP_STYLES_ALL, type FixtureCase } from "../scripts/lib/strip-fixtures";
 import { busyCpu, threadLabels, tilesFixture, tilesSamples } from "../scripts/lib/tiles-fixtures";
 import type { HistoryView } from "../src/history/types";
-import { SensorType } from "../src/hwinfo/types";
+import { SensorType, type SensorSnapshot } from "../src/hwinfo/types";
 import { estimateKeyTextWidth } from "../src/ui/format";
 import { setFaceFont } from "../src/ui/face-font";
 import { alertValueColor, loadThemes, resolvePalette } from "../src/ui/themes";
 import { cursorAgoMs, laneHeight, LANES_TOP, paneExtents, panePlot, plotFor } from "../src/strip/geometry";
 import { binView, heatCells, observedSpans, scaleOf, valueAt, yOf } from "../src/strip/graph";
 import type { LinePrim, Prim, TextPrim } from "../src/strip/prims";
-import { stripLookOf } from "../src/strip/frame";
+import { frameInput, freshView, stripLookOf } from "../src/strip/frame";
 import { eventRows } from "../src/strip/events";
 import { GROUP_BAND_OPACITY, GROUP_BAR_OPACITY, GROUP_BOTTOM, GROUP_TOP, groupRows, ICE_RAMP } from "../src/strip/group";
-import { alignedNow, blendOver, buildStripScene, historyWidthFor, renderLogical, ROW_SURFACE_OPACITY, STRIP_ROWS, STRIP_SERIES_COLORS, stripBandsFor, stripMessageFace, unitBands, type StripPaneInput, type StripSceneInput, type StripSeriesInput } from "../src/strip/scene";
+import { alignedNow, blendOver, buildStripScene, historyWidthFor, renderLogical, ROW_SURFACE_OPACITY, STRIP_ROWS, STRIP_SERIES_COLORS, stripBandsFor, stripMessageFace, textInkBox, unitBands, type StripPaneInput, type StripSceneInput, type StripSeriesInput } from "../src/strip/scene";
 import { ciede2000, hexToLab } from "../src/ui/color-difference";
 import { DIAL_BACKGROUNDS, dialTextColors, dialTextPalette, lookOn, type DialBackground } from "../src/ui/dial-background";
 import { GLASS_INK_OPACITY, GLASS_OPACITY, TINT_OPACITY } from "../src/ui/glass";
@@ -406,6 +406,129 @@ describe("a value past its own limit now takes the alert color, on every graph",
 		assert.ok(name !== undefined && reads(name.fill) === "calm", "the name keeps its word color");
 		const compare = drawn("compare", BANDS(80, 90));
 		assert.ok(textsOf(compare).includes("Hot Spot") && textsOf(compare).includes("Board 41.0"), textsOf(compare).join(" | "));
+	});
+});
+
+describe("a source that has stopped says so in its own words, whole, wherever a number stood", () => {
+	// Gadget gives no producer time, so keys and dials say "Age unknown" where
+	// Shared Memory, whose age is measured, has gone stale. The strip says the same.
+	const stopped = (c: FixtureCase, patch: Partial<StripSeriesInput>): StripSceneInput => ({ ...c.input, panes: c.input.panes.map((p) => ({ ...p, series: p.series.map((s) => ({ ...s, current: undefined, ...patch }) as StripSeriesInput) })) });
+	const GADGET = { state: "stale", ageUnknown: true } as const;
+	const words = (input: StripSceneInput): TextPrim[] => buildStripScene(input).prims.filter((p): p is TextPrim => p.k === "text");
+	const GRAPHS = ["trend", "area", "compare", "lanes", "heat", "meters", "events"] as const;
+	/** Every style, Meters' three looks, every Group view and Ambient. */
+	const faces = (encoders: 4 | 6, layout: "whole" | "split", present?: boolean[]): { site: string; c: FixtureCase }[] => {
+		const at = { layout, encoders, ...(present === undefined ? {} : { present }) };
+		const out: { site: string; c: FixtureCase }[] = [];
+		for (const style of GRAPHS) {
+			for (const readout of [undefined, "left", "only"] as const) {
+				for (const list of [["cpu", "gpu"], ["cpu", "gpu", "hot"], ["cpu", "gpu", "hot", "load"], ["cpu", "gpu", "hot", "load", "power", "fan"]]) {
+					if (readout !== undefined && (style === "meters" || style === "events")) continue;
+					const extras = { series: style === "heat" ? list.slice(0, 1) : list, ...(readout === undefined ? {} : { readout }) };
+					const c = fixtureCase({ styles: [style, style], ...at, background: "theme", accent: false, extras: [extras, extras] });
+					out.push({ site: `${style} ${readout ?? "graph"}`, c });
+					if (style === "meters") for (const meterLook of ["full", "liquid"] as const) out.push({ site: `meters ${meterLook}`, c: { ...c, input: { ...c.input, config: { ...c.input.config, panes: [{ ...c.input.config.panes[0], meterLook }, { ...c.input.config.panes[1], meterLook }] } } } });
+				}
+			}
+		}
+		for (const view of ["auto", "rows", "now", "spread", "tiles"] as const) for (const n of [3, 16]) out.push({ site: `group ${view}`, c: groupFixture({ n, view, ...at }) });
+		out.push({ site: "ambient", c: ambientFixture({ n: 8, ...at }) });
+		return out;
+	};
+
+	it("the frame says Age unknown for Gadget and stale for Shared Memory, on every graph", () => {
+		const reading = { key: "g:GPU:Hot Spot", type: SensorType.Temperature, sensorIndex: 0, id: 1, label: "Hot Spot", unit: "°C", value: 60, valueMin: 60, valueMax: 60, valueAvg: 60 };
+		const other = { ...reading, key: "g:GPU:Core", id: 2, label: "Core" };
+		const snapshot = { pollTime: 0, version: 1, revision: 1, sensors: [{ index: 0, id: 1, instance: 0, name: "GPU" }], readings: [reading, other], byKey: new Map([[reading.key, reading], [other.key, other]]) } as SensorSnapshot;
+		const view = makeView({ windowMs: 300_000, widthPx: 200, unit: "°C", value: () => 60 });
+		for (const pane of [...GRAPHS.map((style) => ({ style, series: [{ key: reading.key }, { key: other.key }] })), ...["auto", "rows", "now", "spread", "tiles"].map((v) => ({ style: "group", group: { from: "unit", unit: "°C", keys: [], view: v } })), { style: "ambient" }]) {
+			for (const [source, says, never] of [["gadget", "Age unknown", "stale"], ["shared-memory", "stale", "Age unknown"]] as const) {
+				const config = stripConfigOf({ layout: "whole", encoders: 6, panes: [pane] });
+				const input = frameInput({ config, encoders: 6, view: freshView(), sources: { status: { state: "stale", snapshot, source, staleForMs: 20_000 }, history: { view: () => view, refused: () => false }, now: 60_000 } });
+				const said = words(input).map((p) => p.text);
+				assert.ok(said.includes(says), `${JSON.stringify(pane)} on ${source}: ${said.join(" | ")}`);
+				assert.ok(!said.some((t) => t.includes(never)), `${JSON.stringify(pane)} on ${source}: ${said.join(" | ")}`);
+			}
+		}
+	});
+
+	it("the longer word fits every graph, Meters look, readout and Group view, whole and split, one dial or all, in both face fonts", () => {
+		const misses: string[] = [];
+		let seen = 0;
+		try {
+			for (const font of ["tahoma", "segoe-ui"] as const) {
+				setFaceFont(font);
+				for (const encoders of [4, 6] as const) {
+					for (const layout of ["whole", "split"] as const) {
+						for (const present of [undefined, Array.from({ length: encoders }, (_, c) => c === 1), Array.from({ length: encoders }, (_, c) => c % 3 !== 1)]) {
+							for (const { site, c } of faces(encoders, layout, present)) {
+								const where = `${font} ${encoders} ${layout} ${present === undefined ? "all" : present.map((p) => (p ? "x" : "-")).join("")} ${site} of ${c.input.panes[0]?.series.length}`;
+								const all = words(stopped(c, GADGET));
+								const said = all.filter((p) => p.text.includes("Age"));
+								// (A page without the dial that holds the large values shows none, live or not.)
+								if (said.length === 0 && present === undefined) misses.push(`${where}: not said`);
+								for (const p of said) {
+									seen++;
+									const box = textInkBox(p);
+									if (!p.text.endsWith("Age unknown")) misses.push(`${where}: "${p.text}"`);
+									if (p.size < 11) misses.push(`${where}: ${p.size} px`);
+									// Inside dials on the page; in one dial's slot where a number stood.
+									const slots = [Math.floor((box.x0 + 1) / 200), Math.floor((box.x1 - 1) / 200)] as const;
+									if (box.x0 < 0 || slots.some((s) => c.input.present?.[s] === false)) misses.push(`${where}: ${box.x0.toFixed(0)} to ${box.x1.toFixed(0)}`);
+									if (p.layer === "marks" && slots[0] !== slots[1]) misses.push(`${where}: across a seam, ${box.x0.toFixed(0)} to ${box.x1.toFixed(0)}`);
+									for (const q of all) {
+										// Ambient's word stands on its own shadow; Events with one dial puts its count under its names, whatever they say.
+										if (q === p || q.text === p.text || (site.startsWith("events") && present !== undefined)) continue;
+										const o = textInkBox(q);
+										if (box.x0 < o.x1 - 0.5 && o.x0 < box.x1 - 0.5 && box.y0 < o.y1 - 1 && o.y0 < box.y1 - 1) misses.push(`${where}: over "${q.text}"`);
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+		} finally {
+			setFaceFont("tahoma");
+		}
+		assert.ok(seen > 2000, String(seen));
+		assert.deepEqual(misses.slice(0, 20), [], `${misses.length} misses`);
+	});
+
+	it("large values keep the names they had beside their numbers", () => {
+		const isName = (p: TextPrim): boolean => /CPU|GPU|Pump|Hot|Fan/.test(p.text);
+		for (const encoders of [4, 6] as const) {
+			for (const layout of ["whole", "split"] as const) {
+				for (const { site, c } of faces(encoders, layout).filter((f) => /left|only|meters/.test(f.site))) {
+					const count = (input: StripSceneInput): number => words(input).filter((p) => p.layer === "marks" && isName(p)).length;
+					assert.ok(count(stopped(c, GADGET)) >= count(c.input), `${encoders} ${layout} ${site} of ${c.input.panes[0]?.series.length}: ${words(stopped(c, GADGET)).map((p) => p.text).join(" | ")}`);
+				}
+			}
+		}
+		const events = fixtureCase({ styles: ["events"], layout: "whole", encoders: 6, background: "theme", accent: false, extras: [{ series: ["cpu", "hot"] }] });
+		assert.deepEqual(words(stopped(events, GADGET)).filter((p) => p.layer === "marks" && isName(p)).map((p) => p.text), ["CPU Pkg", "Hot Spot"], "Events: a name that still says which reading");
+	});
+
+	it("a Trend, Area or Compare says it once for all its readings, and a reading that is gone still says so itself", () => {
+		for (const style of ["trend", "area", "compare"] as const) {
+			const c = fixtureCase({ styles: [style, style], layout: "split", encoders: 4, background: "theme", accent: false, extras: [{ series: ["cpu", "gpu", "hot"] }, { series: ["cpu", "gpu", "hot"] }] });
+			const said = words(stopped(c, GADGET)).filter((p) => p.x < 400).map((p) => p.text);
+			assert.equal(said.filter((t) => t.includes("Age unknown")).length, 1, said.join(" | "));
+			assert.equal(said.filter((t) => /^(CPU|GPU|Hot)/.test(t) && !/(warn|crit)/.test(t)).length, 3, `${style}: every reading named in ${said.join(" | ")}`);
+			const [first] = stopped(c, GADGET).panes as [StripPaneInput];
+			const gone = { ...first, series: first.series.map((s, i) => (i === 1 ? { key: s.key, name: s.name, unit: "", state: "missing" as const } : s)) };
+			const half = words({ ...stopped(c, GADGET), panes: [gone, gone] }).filter((p) => p.x < 400).map((p) => p.text);
+			assert.ok(half.some((t) => t.endsWith("not found")) && half.includes("Age unknown"), half.join(" | "));
+		}
+	});
+
+	it("Tiles, which prints no number then, says it in LIVE's place with no unit left standing; a live or paused strip keeps its own", () => {
+		const c = groupFixture({ n: 6, view: "tiles", encoders: 4 });
+		const bottom = (input: StripSceneInput): string[] => words(input).filter((p) => p.y === STRIP_ROWS.bottomBaseline && p.anchor === "end").map((p) => p.text);
+		assert.deepEqual(bottom(c.input).sort(), ["LIVE", "°C"]);
+		assert.deepEqual(bottom(stopped(c, GADGET)), ["Age unknown"]);
+		assert.deepEqual(bottom(stopped(c, { state: "stale" })), ["stale"]);
+		assert.deepEqual(bottom(stopped(groupFixture({ n: 6, view: "tiles", encoders: 4, paused: true }), GADGET)), ["PAUSED 14:02:51"]);
 	});
 });
 

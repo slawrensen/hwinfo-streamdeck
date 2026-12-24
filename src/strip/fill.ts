@@ -47,10 +47,10 @@ import { estimateKeyTextWidth, inkSpan } from "../ui/format";
 import { contrastRatio, luminance, mixToward, readableValueColor } from "../ui/text-colors";
 import { GUTTER_HALF, SLICE_W, spreadCells, type SpreadCell } from "./geometry";
 import { bandsOpenUpward, extentOf, toNative } from "./graph";
-import { meterCells, meterScale, METER_NAME_SIZE, METER_PAD, METER_VALUE_MIN } from "./meters";
+import { meterCells, meterScale, METER_NAME_SIZE, METER_PAD, METER_VALUE_MIN, METER_WORD_SIZE } from "./meters";
 import { bandEdge, CellPaths, fillOf, ownBands, tidyRungs } from "./patterned";
 import type { AreaPrim, EnvelopePrim, LinePrim } from "./prims";
-import { fitNameRung, nameRungs, READOUT_OVERFLOW } from "./readout";
+import { fitNameRung, nameRungs, READOUT_OVERFLOW, wordSizeFor } from "./readout";
 import type { PaneFrame, SceneBuilder, SeriesDraw } from "./scene";
 import type { StripMeterLook } from "./settings";
 
@@ -414,7 +414,8 @@ export function fillStyle(b: SceneBuilder, f: PaneFrame, draws: readonly SeriesD
 			if (text.unit !== "") word(VALUE_BASELINE, unitSize, 600, t0.unit, text.unit, first ? col.x1 : col.x0 + inkWidth(valueText, valueSize) + UNIT_GAP);
 			word(VALUE_BASELINE, valueSize, 700, valueColor, valueText, first ? col.x1 - unitGap : col.x0);
 		} else {
-			word(VALUE_BASELINE, 18, 600, t0.unit, text.word ?? "no data");
+			const said = text.word ?? "no data";
+			word(VALUE_BASELINE, wordSizeFor(said, METER_WORD_SIZE, col.x1 - col.x0), 600, t0.unit, said);
 		}
 		const room = col.x1 - col.x0;
 		const fitted = (words: string, s: number, weight: 600 | 700): boolean => b.widthOf(words, s, weight) <= room;

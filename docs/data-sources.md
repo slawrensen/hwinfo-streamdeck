@@ -209,11 +209,11 @@ alias for the same measurement resets nothing.
 
 > **New in 1.9.**
 
-After a new graphics card, for example, the keys and dials that showed the old
-one say **Sensor missing**, and a strip says **not found**. Their settings name
-the reading, or its kind, and offer up to two others to show in its place.
+After a new graphics card, for example, keys and dials that showed the old one
+can say **Sensor missing**, and a strip **not found**. Their settings name the
+reading, or its kind, and offer up to two others to show in its place.
 
-<a class="image-link" data-image-viewer href="{{ '/assets/img/replace-reading-1.9.png' | relative_url }}" aria-label="Enlarge image"><img src="{{ '/assets/img/replace-reading-1.9.png' | relative_url }}" width="800" height="628" loading="lazy" decoding="async" alt="The settings of a key whose GPU Temperature HWiNFO no longer lists. The header says Sensor missing. A card offers the GPU Temperature of the graphics card in this PC with its value and the button &quot;Show this instead&quot;, and under it the link &quot;Pick another for this key only&quot;."></a>
+<a class="image-link" data-image-viewer href="{{ '/assets/img/replace-reading-1.9.png' | relative_url }}" aria-label="Enlarge image"><img src="{{ '/assets/img/replace-reading-1.9.png' | relative_url }}" width="800" height="620" loading="lazy" decoding="async" alt="The settings of a key whose GPU Temperature HWiNFO no longer lists. The header says Sensor missing. A card offers the GPU Temperature of the graphics card in this PC with its value and the button &quot;Show this instead&quot;, and under it the link &quot;Pick another for this key only&quot;."></a>
 
 *The settings of a key whose reading HWiNFO no longer lists.*
 

@@ -16,11 +16,11 @@ Show one to four HWiNFO readings on a display key. Add a graph to the single-rea
 | Press behavior | [Cycle statistics or open details](#pressing-the-key) |
 
 <details markdown="1">
-<summary>See the complete Sensor Reading settings panel</summary>
+<summary>See a key's settings in one picture</summary>
 
 <a class="image-link" data-image-viewer href="{{ '/assets/img/settings-panel.png' | relative_url }}" aria-label="Enlarge image"><img src="{{ '/assets/img/settings-panel.png' | relative_url }}" width="800" height="4800" loading="lazy" decoding="async" alt="Sensor Reading settings: Theme, Reading, Display, Alerts, Press and Advanced."></a>
 
-*Every section of a key's settings. Open the image to read individual controls.*
+*A key's settings, from the top to **Calculated readings**. Open the image to read individual controls.*
 
 </details>
 
@@ -32,7 +32,7 @@ The header shows the last rendered key face, reading and data state. A message b
 
 ### Reading
 
-Search by reading or sensor name, or in everyday words such as `cpu temp`, `ram`, `gpu usage`, `graphics card` or `case fan`. The main CPU, GPU, memory and fan readings that match come first, under **Suggested**. Each result shows its value when the list loaded; **Reload the sensor list** refreshes it. Arrow keys browse, Enter selects, and Tab, another click in the box or a click elsewhere closes the list. Stream Deck keeps Escape for its own use. Enter with an empty search leaves the selection unchanged.
+Search by reading or sensor name, or in everyday words such as `cpu temp`, `ram`, `gpu usage`, `graphics card`, `case fan`, `fan speed`, `vram`, `fps`, `disk` or `download`. The main CPU, GPU, memory and fan readings that match come first, under **Suggested**. Each result shows its value when the list loaded; **Reload the sensor list** refreshes it. Arrow keys browse, Enter selects, and Tab, another click in the box or a click elsewhere closes the list. Stream Deck keeps Escape for its own use. Enter with an empty search leaves the selection unchanged.
 
 Shared Memory stores HWiNFO's `sensor-id : instance : reading-id`; Gadget uses its source name and reading label. Selections survive reordering and restarts while that identity remains valid. Renaming a Gadget source or reading changes its identity.
 

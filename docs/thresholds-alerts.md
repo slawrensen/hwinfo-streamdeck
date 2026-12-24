@@ -29,7 +29,7 @@ Thresholds have a second, quieter effect on any face that draws a range. A key w
 <details markdown="1">
 <summary>See the Alerts controls in the settings panel</summary>
 
-<a class="image-link" data-image-viewer href="{{ '/assets/img/settings-panel.png' | relative_url }}" aria-label="Enlarge image"><img src="{{ '/assets/img/settings-panel.png' | relative_url }}" width="800" height="4800" loading="lazy" decoding="async" alt="The whole settings panel with every section open, Alerts among them: Warn at 80, Critical at 89 and the checkbox that alerts on a drop, with the help line under them and the Timing group (Alert after, Clear by and Snooze lasts)."></a>
+<a class="image-link" data-image-viewer href="{{ '/assets/img/settings-panel.png' | relative_url }}" aria-label="Enlarge image"><img src="{{ '/assets/img/settings-panel.png' | relative_url }}" width="800" height="4800" loading="lazy" decoding="async" alt="A key's settings with every section open, Alerts among them: Warn at 80, Critical at 89 and the checkbox that alerts on a drop, with the help line under them and the Timing group (Alert after, Clear by and Snooze lasts)."></a>
 
 </details>
 

@@ -19,7 +19,7 @@ change.
 While a Sensor Reading key has no reading, its settings list up to eight of this PC's readings with their values: the CPU's temperature, usage and power, RAM usage, the GPU's temperature, usage and power, and the pump or a fan. Press one and the key shows it.
 
 - **Fill 8 empty keys on this page** sets one on each empty key, up to eight. It adds no keys: first drag **Sensor Reading** onto each key you want filled. For up to ten minutes, **Undo** takes them off again.
-- The reading search takes everyday words: `cpu temp`, `ram`, `gpu usage`, `graphics card`, `case fan`.
+- The reading search takes everyday words: `cpu temp`, `ram`, `gpu usage`, `graphics card`, `fps`, `fan speed`.
 
 See [An empty key](sensor-reading.md#an-empty-key).
 
@@ -29,11 +29,11 @@ See [An empty key](sensor-reading.md#an-empty-key).
 
 ## A part that was replaced
 
-After a new graphics card, the keys and dials that showed the old one say **Sensor missing**, and a strip says **not found**. Their settings now name the reading, or its kind, and on Shared Memory offer up to two others. **Show this instead** shows one of them wherever the old reading was saved, on every page.
+After a new graphics card, for example, keys and dials that showed the old one can say **Sensor missing**, and a strip **not found**. Their settings now name the reading, or its kind, and on Shared Memory offer up to two others. **Show this instead** shows one of them wherever the old reading was saved, on every page.
 
 Your labels, colors, limits and detail lists stay, and no key, dial or strip is changed. If the old reading comes back, it shows itself again. See [Replace a reading HWiNFO no longer lists](data-sources.md#replace-a-reading-hwinfo-no-longer-lists).
 
-<a class="image-link" data-image-viewer href="{{ '/assets/img/replace-reading-1.9.png' | relative_url }}" aria-label="Enlarge image"><img src="{{ '/assets/img/replace-reading-1.9.png' | relative_url }}" width="800" height="628" loading="lazy" decoding="async" alt="The settings of a key whose GPU Temperature HWiNFO no longer lists. The header says Sensor missing. A card offers the GPU Temperature of the graphics card in this PC with its value and the button &quot;Show this instead&quot;, and under it the link &quot;Pick another for this key only&quot;."></a>
+<a class="image-link" data-image-viewer href="{{ '/assets/img/replace-reading-1.9.png' | relative_url }}" aria-label="Enlarge image"><img src="{{ '/assets/img/replace-reading-1.9.png' | relative_url }}" width="800" height="620" loading="lazy" decoding="async" alt="The settings of a key whose GPU Temperature HWiNFO no longer lists. The header says Sensor missing. A card offers the GPU Temperature of the graphics card in this PC with its value and the button &quot;Show this instead&quot;, and under it the link &quot;Pick another for this key only&quot;."></a>
 
 *The settings of a key whose reading HWiNFO no longer lists.*
 
@@ -83,7 +83,7 @@ These show after the update without a press.
 ## Upgrading and going back
 
 - 1.9 only adds settings, and reads every 1.8.0 setting as before, apart from the alert rules in the table above.
-- Going back to 1.8.0 takes [one step more](installation.md#updating-and-removing), because Stream Deck puts no older version over a newer one. 1.8.0 keeps what 1.9 saved. A key filled by 1.9 is an ordinary key there. A replaced reading says **Sensor missing** until you pick another or come back to 1.9.
+- Going back to 1.8.0 takes [one step more](installation.md#updating-and-removing), because Stream Deck puts no older version over a newer one. I have not tried that step in the app. 1.8.0 keeps what 1.9 saved. A key filled by 1.9 is an ordinary key there. A replaced reading says **Sensor missing** until you pick another or come back to 1.9.
 - Requirements are unchanged.
 
 The 1.9.0.0 entry of the [changelog](changelog.md) says what has been checked so far.

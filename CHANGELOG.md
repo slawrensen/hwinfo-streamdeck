@@ -30,7 +30,7 @@ shows both.
   While **Auto** reads Gadget, a reading saved on Shared Memory says **Shared
   Memory is off** (before: **Sensor missing**).
 - The reading search takes everyday words: **cpu temp**, **ram**,
-  **gpu usage**, **graphics card**, **case fan**.
+  **gpu usage**, **graphics card**, **fps**, **fan speed**.
 
 Alerts:
 
@@ -104,7 +104,8 @@ Compatibility:
 - 1.8.0 keeps what 1.9 saved. A key filled by 1.9 is an ordinary key there.
   A replaced reading shows **Sensor missing** again, until you pick another
   or come back to 1.9. Stream Deck puts no older version over a newer one, so
-  [remove the plugin first](https://docs.slawrensen.com/hwinfo-streamdeck/installation.html#updating-and-removing).
+  the plugin has to be removed first, which I have not tried:
+  [what to save before](https://docs.slawrensen.com/hwinfo-streamdeck/installation.html#updating-and-removing).
 - Requirements are unchanged: Windows 10 or later (x64), Stream Deck 6.9 or
   later, HWiNFO.
 

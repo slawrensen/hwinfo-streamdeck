@@ -74,7 +74,7 @@ try {
 	await browser.goto(`${BASE}/ui/sensor-reading.html`);
 	await until("the offer", `${shown("#guide .hw-guide-pick .hw-guide-value")}.some((el) => /\\d/.test(el.textContent)) && /missing/i.test(document.getElementById("face-img").alt)`);
 	await capture("replace-reading-1.9.png", "The settings of a Sensor Reading key whose saved GPU Temperature HWiNFO no longer lists: the status box and the card with a reading to show in its place.",
-		`[document.getElementById("head-state").textContent, ...${shown("#guide .hw-guide-title")}.map((el) => el.textContent), ...${shown("#guide .hw-guide-pick button")}.map((el) => el.textContent), ...${shown("#guide > .hw-guide-card > button")}.map((el) => el.textContent)]`);
+		`[document.getElementById("head-state").textContent, ...${shown("#guide .hw-guide-pick button")}.map((el) => el.textContent), ...${shown("#guide .hw-guide-notes > span")}.slice(0, 2).map((el) => el.textContent), ...${shown("#guide > .hw-guide-card > button")}.map((el) => el.textContent)]`);
 
 	const record = { command: "node scripts/capture-pi-guide.mjs", kind: "settings-panel capture", note: "The shipped panel files and the built plugin in a local test host with live HWiNFO, 400 CSS pixels at DPR 2; not a physical-device photograph. The missing reading is a saved key of a graphics card this PC does not have.", captureTime: new Date().toISOString(), captures };
 	writeFileSync(path.join(out, "panel-captures-1.9.provenance.json"), `${JSON.stringify(record, null, "\t")}\n`);

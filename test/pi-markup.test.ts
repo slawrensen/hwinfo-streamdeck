@@ -373,7 +373,11 @@ describe("Unit and decimals per reading sits under Decimals in both panels (issu
 		assert.match(readFileSync(join(UI_DIR, "sensor-reading.html"), "utf8"), /id="alerts-help">[^<]*HWiNFO's number and unit, even where the key shows another/);
 		const dial = readFileSync(join(UI_DIR, "sensor-dial.html"), "utf8");
 		assert.match(dial, /id="alerts-help">[^<]*HWiNFO's number and unit, even where the dial shows another/);
-		assert.match(dial, /id="bar-help">[^<]*HWiNFO's unit for the reading/);
+	});
+	it("the bar's help says which number its ends are compared with: HWiNFO's, or °F where the dial shows °F (test/dial-alerts.test.ts draws both)", () => {
+		const help = /id="bar-help">([^<]*)</.exec(readFileSync(join(UI_DIR, "sensor-dial.html"), "utf8"))?.[1] ?? "";
+		assert.match(help, /Type ends in HWiNFO's unit for the reading, or in °F when the dial shows °F\.$/);
+		assert.equal((help.match(/\.(\s|$)/g) ?? []).length, 2, "two sentences, as before");
 	});
 });
 

@@ -463,6 +463,17 @@ describe("a dial's limits when HWiNFO itself changes between °C and °F", () =>
 	});
 });
 
+describe("Bar from and Bar to are typed as the panel's help says", () => {
+	const faceOf = (settings: DialSettings, status: PollerStatus): string => composeDialSvg({ settings, stats: new SessionStatsStore(), statMode: "current", overlay: null, pinned: false, cyclePaused: false }, status);
+
+	it("in °F when the dial shows °F, whether its own °F box or HWiNFO makes it", () => {
+		const ends: DialSettings = { readingKey: T1, barMin: "86", barMax: "194" };
+		const boxed = faceOf({ ...ends, fahrenheit: true }, ok({ [T1]: 60 }));
+		assert.equal(boxed, faceOf(ends, okInF({ [T1]: 60 })), "60 °C sits half way from 86 °F to 194 °F on both");
+		assert.notEqual(boxed, faceOf({ ...ends, fahrenheit: true }, ok({ [T1]: 80 })), "and the bar moves with the reading");
+	});
+});
+
 describe("the single view's bar and Ember Option B", () => {
 	const ember = resolvePalette(CONFIG, "ember", null, "normal");
 	const zone = alertTrackFill(ember.accent, "warn", CONFIG.alerts, ember.bg) as string;

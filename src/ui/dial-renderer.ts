@@ -150,8 +150,11 @@ export function footerFits(text: string): boolean {
 
 /**
  * Ladder fit: the largest step where every visible value stays inside the
- * shared column. Character counts quantize up to even so the most common
- * length flicker (99.9 to 100) cannot re-truncate labels every tick.
+ * shared column. Character counts quantize up to even, so the most common
+ * length flicker (99.9 to 100) cannot step the size, nor re-cut a Segoe UI
+ * label. A Tahoma label fits this row's real ink and may gain a letter at
+ * 100: holding that room free would cost every reading that rests between
+ * 100 and 999 the same letter for good.
  * Returns the chosen size and the estimated width the column books.
  */
 /** One value's booked column width at `size`. Segoe UI: the even-quantized

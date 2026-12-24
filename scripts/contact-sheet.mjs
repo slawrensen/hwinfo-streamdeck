@@ -9,6 +9,7 @@ import { drawnZones } from "../src/ui/gauge";
 import { renderDualKey, renderQuadKey, renderReadingKey, renderTripleKey } from "../src/ui/key-renderer";
 import { classifyTypeAccent, loadThemes, resolvePalette } from "../src/ui/themes";
 import { SensorType } from "../src/hwinfo/types";
+import { dialAlertText } from "./lib/dial-alert-text";
 
 const outDir = process.argv[2] ?? ".";
 const config = loadThemes();
@@ -187,7 +188,8 @@ const dials = [
 		statsText: "▼ 61.0   ▲ 104.0   session",
 		fraction: 0.97,
 		palette: resolvePalette(config, "void", "temperature", "normal"),
-		barColor: config.alerts.crit.bg
+		barColor: config.alerts.crit.bg,
+		text: dialAlertText(config, "crit", resolvePalette(config, "void", "temperature", "normal"))
 	})]
 ];
 for (let i = 0; i < dials.length; i++) {

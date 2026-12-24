@@ -11,6 +11,7 @@
 import "./lib/script-failures.mjs";
 import path from "node:path";
 import sharp from "sharp";
+import { dialAlertText } from "./lib/dial-alert-text";
 import { renderGalleryDial } from "./lib/dial-gallery";
 
 import { composeBackFace, composePagerFace, composeReadingFace, composeTitleFace } from "../src/detail/detail-faces";
@@ -173,7 +174,8 @@ function dialSingle() {
 		statsText: `▼ ${formatValue(r.valueMin, "auto")}   ▲ 106.2   session`,
 		fraction: 0.97,
 		palette: multiPalette(K.gpuHot),
-		barColor: config.alerts.crit.bg
+		barColor: config.alerts.crit.bg,
+		text: dialAlertText(config, "crit", multiPalette(K.gpuHot))
 	});
 }
 
@@ -313,7 +315,7 @@ async function themes() {
 
 // ---------- shot 4: dials (Stream Deck +) ----------
 async function dials() {
-	const mk = (key, label, statMode, fraction, { forceValue, forceBar } = {}) => {
+	const mk = (key, label, statMode, fraction, { forceValue, level } = {}) => {
 		const r = byKey(key);
 		const accent = classifyTypeAccent(r.type, r.unit, r.label);
 		const palette = resolvePalette(config, "void", accent, "normal");
@@ -324,14 +326,15 @@ async function dials() {
 			statsText: `▼ ${formatValue(r.valueMin, "auto")}   ▲ ${formatValue(Math.max(r.valueMax, forceValue ?? 0), "auto")}   session`,
 			fraction,
 			palette,
-			barColor: forceBar ?? palette.accent
+			barColor: level ? config.alerts[level].bg : palette.accent,
+			...(level ? { text: dialAlertText(config, level, palette) } : {})
 		});
 	};
 	const strip = [
 		mk(K.cpuTemp, "CPU Temp", "", 0.58, { forceValue: 71.4 }),
 		mk(K.gpuPower, "GPU Power", "", 0.53, { forceValue: 316.4 }),
 		mk(K.pump, "Pump", "", 0.92),
-		mk(K.gpuHot, "GPU Hot Spot", "MAX", 0.97, { forceValue: 106.2, forceBar: config.alerts.crit.bg })
+		mk(K.gpuHot, "GPU Hot Spot", "MAX", 0.97, { forceValue: 106.2, level: "crit" })
 	];
 	const keys = [
 		face({ key: K.cpuTemp, label: "CPU Temp", forceValue: 71.4 }),
@@ -561,7 +564,8 @@ async function dialViews() {
 		statsText: "▼ 50.2   ▲ 106   session",
 		fraction: 0.97,
 		palette: base,
-		barColor: config.alerts.crit.bg
+		barColor: config.alerts.crit.bg,
+		text: dialAlertText(config, "crit", base)
 	});
 
 	const SLOT_W = 480;
@@ -669,7 +673,8 @@ async function thumbnail() {
 		statsText: `▼ ${formatValue(r.valueMin, "auto")}   ▲ 106.2   session`,
 		fraction: 0.97,
 		palette,
-		barColor: config.alerts.crit.bg
+		barColor: config.alerts.crit.bg,
+		text: dialAlertText(config, "crit", palette)
 	});
 
 	const chrome = [

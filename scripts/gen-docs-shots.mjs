@@ -23,6 +23,7 @@ import { QUAD_DEFAULT_COLORS, renderDualKey, renderQuadKey, renderReadingKey, re
 import { missingReadingScreen, noSelectionScreen, statusScreen } from "../src/ui/state-screens.ts";
 import { effectiveTextSettings, parseTextSettings, resolveTextColors } from "../src/ui/text-colors.ts";
 import { classifyTypeAccent, loadThemes, resolvePalette } from "../src/ui/themes.ts";
+import { dialAlertText } from "./lib/dial-alert-text.ts";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const outDir = process.argv[2] ?? path.join(repoRoot, "docs", "assets", "img");
@@ -109,7 +110,7 @@ const K = {
 /**
  * One dial face exactly as `renderSlot` composes it in production: live value,
  * `▼ min   ▲ max   <tag>` stats line, session bar fraction, themed palette,
- * bar fill flipped to the alert field only when a threshold would trip.
+ * bar fill and number in the alert colors only when a threshold would trip.
  */
 function dialFace({ key, label, tag = "session", level = "normal", forceValue, statMode = "" }) {
 	const r = byKey(key);
@@ -126,7 +127,8 @@ function dialFace({ key, label, tag = "session", level = "normal", forceValue, s
 		statsText: `▼ ${formatValue(min, "auto")}   ▲ ${formatValue(max, "auto")}   ${tag}`,
 		fraction,
 		palette,
-		barColor: level !== "normal" ? config.alerts[level].bg : palette.accent
+		barColor: level !== "normal" ? config.alerts[level].bg : palette.accent,
+		...(level !== "normal" ? { text: dialAlertText(config, level, palette) } : {})
 	});
 }
 

@@ -418,12 +418,15 @@ export function stripReadingFormatsOf(raw: unknown): StripReadingFormats | undef
 	return n === 0 ? undefined : out;
 }
 
-/** The map in its stored form (own data entries, the known fields). */
-export function stripReadingFormatsToJson(formats: StripReadingFormats): JsonObject {
+/** The map in its stored form (own data entries): each entry's known
+ * fields, after the unknown ones of the entry under the same key in
+ * `preserve`, the stored map it replaces. */
+export function stripReadingFormatsToJson(formats: StripReadingFormats, preserve?: unknown): JsonObject {
+	const stored = isObject(preserve) ? preserve : {};
 	const out: JsonObject = {};
 	for (const key of Object.keys(formats)) {
 		const entry = formats[key] as StripReadingFormat;
-		Object.defineProperty(out, key, { value: { ...(entry.unit === undefined ? {} : { unit: entry.unit }), ...(entry.decimals === undefined ? {} : { decimals: entry.decimals }) }, enumerable: true, writable: true, configurable: true });
+		Object.defineProperty(out, key, { value: { ...extrasOf(Object.hasOwn(stored, key) ? stored[key] : undefined, FORMAT_KEYS), ...(entry.unit === undefined ? {} : { unit: entry.unit }), ...(entry.decimals === undefined ? {} : { decimals: entry.decimals }) }, enumerable: true, writable: true, configurable: true });
 	}
 	return out;
 }
@@ -820,6 +823,7 @@ const SERIES_KEYS = new Set(["key", "name", "color"]);
 // on the next rewrite, as it proves nothing.
 const SCALE_KEYS = new Set(["min", "max", "displayUnit", "displayUnitFor"]);
 const BAND_KEYS = new Set(["key", "warn", "crit", "below", "unit", "displayUnit", "displayUnitFor"]);
+const FORMAT_KEYS = new Set(["unit", "decimals"]);
 
 /** A stamp in its stored form: the unit and the record of the numbers it
  * covers, recomputed from the numbers written beside it. */
@@ -843,10 +847,10 @@ export function stripScaleToJson(scale: StripScale): JsonObject {
  * Fields a newer version stored that this one does not know: kept on
  * every rewrite so a deliberate edit here never strips them. That holds at
  * every level: the group, its config, each pane and its overlays and
- * scale, and each series and band entry. An entry takes the unknown fields
- * of the stored entry for the same reading (the first unused valid one, in
- * order, when a reading has several bands); an entry with no stored match,
- * or one an edit removed, has none to carry.
+ * scale, and each series, band and reading format entry. An entry takes the
+ * unknown fields of the stored entry for the same reading (withStoredExtras
+ * says which, when a reading has several bands); an entry with no stored
+ * match, or one an edit removed, has none to carry.
  */
 function extrasOf(preserve: unknown, known: ReadonlySet<string>): JsonObject {
 	if (!isObject(preserve)) return {};
@@ -862,7 +866,7 @@ function seriesToJson(series: StripSeriesV1): JsonObject {
 }
 
 /** A band in its stored form (no unknown fields). */
-export function stripBandToJson(band: StripBandV1): JsonObject {
+function stripBandToJson(band: StripBandV1): JsonObject {
 	return {
 		key: band.key,
 		...(band.warn === undefined ? {} : { warn: band.warn }),
@@ -876,18 +880,38 @@ export function stripBandToJson(band: StripBandV1): JsonObject {
 	};
 }
 
-/** The stored entries of a list that parse, grouped by reading key in
- * order; each rewritten entry takes (and uses up) the first of its key. */
-function storedByKey(raw: unknown, valid: (entry: unknown) => boolean): Map<string, unknown[]> {
-	const out = new Map<string, unknown[]>();
-	if (!Array.isArray(raw)) return out;
-	for (const entry of raw) {
-		if (!isObject(entry) || typeof entry.key !== "string" || !valid(entry)) continue;
-		const list = out.get(entry.key);
-		if (list === undefined) out.set(entry.key, [entry]);
-		else list.push(entry);
-	}
-	return out;
+/** A list's entries, each after the unknown fields of the entry it stands
+ * for in `stored`, the list it replaces: the one that reads exactly the
+ * same, else the first of its reading that no other entry took. Exact ones
+ * first: a reading can have two bands, and one that is removed or moved to
+ * another reading must not hand its fields to the one that stays. */
+function withStoredExtras(next: readonly JsonObject[], stored: unknown, known: ReadonlySet<string>, read: (entry: unknown) => JsonObject | undefined): JsonObject[] {
+	const left = (Array.isArray(stored) ? stored : []).flatMap((entry: unknown) => {
+		const as = read(entry);
+		return as === undefined ? [] : [{ entry, key: as.key, text: JSON.stringify(as) }];
+	});
+	const take = (match: (from: (typeof left)[number]) => boolean): unknown => {
+		const at = left.findIndex(match);
+		return at < 0 ? undefined : left.splice(at, 1)[0]?.entry;
+	};
+	const same = next.map((entry) => take((from) => from.text === JSON.stringify(entry)));
+	return next.map((entry, i) => ({ ...extrasOf(same[i] ?? take((from) => from.key === entry.key), known), ...entry }));
+}
+
+/** A pane's readings in their stored form; `preserve` is the stored list. */
+export function stripSeriesToJson(series: readonly StripSeriesV1[], preserve?: unknown): JsonObject[] {
+	return withStoredExtras(series.map(seriesToJson), preserve, SERIES_KEYS, (entry) => {
+		const parsed = stripSeriesOf(entry);
+		return parsed === undefined ? undefined : seriesToJson(parsed);
+	});
+}
+
+/** A pane's alert bands in their stored form; `preserve` is the stored list. */
+export function stripBandsToJson(bands: readonly StripBandV1[], preserve?: unknown): JsonObject[] {
+	return withStoredExtras(bands.map(stripBandToJson), preserve, BAND_KEYS, (entry) => {
+		const parsed = stripBandOf(entry);
+		return parsed === undefined ? undefined : stripBandToJson(parsed);
+	});
 }
 
 /** A Group rule in its stored form, with any fields a newer version kept
@@ -922,16 +946,14 @@ export function stripGroupRuleToJson(rule: StripGroupRule, preserve?: unknown): 
 
 export function stripPaneToJson(pane: StripPaneV1, preserve?: unknown): JsonObject {
 	const stored = isObject(preserve) ? preserve : {};
-	const series = storedByKey(stored.series, (e) => stripSeriesOf(e) !== undefined);
-	const bands = storedByKey(stored.bands, (e) => stripBandOf(e) !== undefined);
 	return {
 		...extrasOf(preserve, PANE_KEYS),
 		style: pane.storedStyle ?? pane.style,
-		series: pane.series.map((s) => ({ ...extrasOf(series.get(s.key)?.shift(), SERIES_KEYS), ...seriesToJson(s) })),
+		series: stripSeriesToJson(pane.series, stored.series),
 		...(pane.window === undefined ? {} : { window: pane.window }),
 		overlays: { ...extrasOf(stored.overlays, OVERLAY_KEYS), ...pane.overlays },
 		scale: { ...extrasOf(stored.scale, SCALE_KEYS), ...stripScaleToJson(pane.scale) },
-		bands: pane.bands.map((b) => ({ ...extrasOf(bands.get(b.key)?.shift(), BAND_KEYS), ...stripBandToJson(b) })),
+		bands: stripBandsToJson(pane.bands, stored.bands),
 		...(pane.readout === undefined ? {} : { readout: pane.readout }),
 		...(pane.meterLook === undefined ? {} : { meterLook: pane.meterLook }),
 		// A stored Fleet writes its rule back as stored, or none if it had none.
@@ -993,7 +1015,7 @@ export function stripConfigToJson(config: StripConfigV1, preserve?: unknown): Js
 		panes: [stripPaneToJson(config.panes[0], kept.first), stripPaneToJson(config.panes[1], panesRaw[1])],
 		...(config.screens === undefined || config.screens.length === 0 ? {} : { screens: config.screens.map((pane, i) => stripPaneToJson(pane, kept.screens[i])) }),
 		...(config.screenCycle === undefined ? {} : { screenCycle: config.screenCycle }),
-		...(config.readingFormats === undefined ? {} : { readingFormats: stripReadingFormatsToJson(config.readingFormats) })
+		...(config.readingFormats === undefined ? {} : { readingFormats: stripReadingFormatsToJson(config.readingFormats, isObject(source) ? source.readingFormats : undefined) })
 	};
 }
 

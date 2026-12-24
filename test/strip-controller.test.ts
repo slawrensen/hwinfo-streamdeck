@@ -21,6 +21,7 @@ import { StripController, type StripDialHandle, type StripHost } from "../src/st
 import { stripGroupKey } from "../src/strip/registry";
 import { MIN_FRAME_MS, type SchedulerClock } from "../src/strip/scheduler";
 import { stripGroupOf } from "../src/strip/settings";
+import { loadPanelModels } from "./panel-models";
 import { ruleRuntime, type RuleRuntime, type Spec } from "./strip-rule-runtime";
 import { NO_SHARED_LOOKS, setSharedLooks, staleLooksReset } from "../src/ui/shared-looks";
 
@@ -313,6 +314,44 @@ describe("strip runtime: create, edit and the single writer", () => {
 		assert.equal(stale.rev, 2, "the answer carries the current revision");
 		assert.equal((stale.config as JsonObject).panes instanceof Array, true);
 		assert.equal(t.allWrites(), writes, "a refused edit writes nothing");
+	});
+
+	it("a newer version's fields in the strip's formats survive the panel's own Decimals row, twice in a row, and a stale save's repair", () => {
+		// The shipped panel: the working copy it edits, one row's change, the edit it sends.
+		const { hwModel, hwStripModel } = loadPanelModels<{ workingOf(config: unknown): Record<string, unknown>; diffOps(before: unknown, after: unknown): unknown[] }, { patchReadingFormat(map: unknown, keys: string[], key: string, patch: object): { next: unknown } }>();
+		const decimalsRow = (config: unknown, decimals: string): unknown[] => {
+			const working = hwStripModel.workingOf(config);
+			return hwStripModel.diffOps(working, { ...working, readingFormats: hwModel.patchReadingFormat(working.readingFormats, [CPU], CPU, { decimals }).next });
+		};
+		const t = rig();
+		const dials = plusRow(t);
+		const made = created(t, dials[0] as FakeDial, "whole");
+		// A newer version wrote the strip: its own field in both formats.
+		const newer = structuredClone(t.settings.get("a0")?.stripGroup) as { rev: number; config: Record<string, unknown> };
+		newer.rev = 2;
+		newer.config.readingFormats = { [CPU]: { decimals: "2", laterFormat: { keep: 1 } }, [GPU]: { decimals: "1", laterFormat: { keep: 2 } } };
+		for (const d of dials) t.ctl.disappear(d.id, d.coordinates.column);
+		for (const d of dials) t.appear(d, { ...t.settings.get(d.id), stripGroup: structuredClone(newer) });
+		t.flush();
+		const expected = (decimals: string): unknown => ({ [CPU]: { decimals, laterFormat: { keep: 1 } }, [GPU]: { decimals: "1", laterFormat: { keep: 2 } } });
+		const formats = (d: FakeDial): unknown => ((d.writes.at(-1)?.stripGroup as JsonObject).config as JsonObject).readingFormats;
+
+		const state = t.request("a0", { event: "stripGet" });
+		const one = t.request("a0", { event: "stripEdit", opId: "e1", groupId: made.groupId, baseRev: 2, patch: decimalsRow((state.group as JsonObject).config, "0") });
+		assert.equal(one.ok, true, JSON.stringify(one));
+		for (const d of dials) assert.deepEqual(formats(d), expected("0"), d.id);
+		// The next change starts from the plugin's answer.
+		const two = t.request("a0", { event: "stripEdit", opId: "e2", groupId: made.groupId, baseRev: 3, patch: decimalsRow(one.config, "3") });
+		assert.equal(two.ok, true, JSON.stringify(two));
+		for (const d of dials) assert.deepEqual(formats(d), expected("3"), d.id);
+
+		// A panel save from before both edits: the strip's copy goes back whole.
+		const writes = t.allWrites();
+		const stale = { ...t.settings.get("a1"), label: "edited", stripGroup: structuredClone(newer) };
+		t.settings.set("a1", stale);
+		t.ctl.settingsChanged("a1", stale);
+		assert.equal(t.allWrites(), writes + 1);
+		assert.deepEqual([dials[1]?.writes.at(-1)?.label, formats(dials[1] as FakeDial)], ["edited", expected("3")]);
 	});
 
 	it("one bad operation refuses the whole patch", () => {

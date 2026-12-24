@@ -53,7 +53,7 @@ import {
 	STAMP_TEXT_MAX,
 	STAMP_UNIT_MAX,
 	stripBandOf,
-	stripBandToJson,
+	stripBandsToJson,
 	type StripBandV1,
 	stripConfigOf,
 	stripGapModeOf,
@@ -65,6 +65,8 @@ import {
 	STRIP_PASTED_FIELD,
 	stripSeedOf,
 	stripSeriesOf,
+	stripSeriesToJson,
+	type StripSeriesV1,
 	stripGroupRuleOf,
 	stripGroupRuleToJson,
 	stripPaneToJson,
@@ -220,15 +222,7 @@ const TOP_FIELDS: Readonly<Record<string, (value: unknown) => { ok: true; value:
 	stars: (v) => clearable(v, (s) => artStarsOf(s) === s),
 	skyColor: (v) => clearable(v, (s) => artToneOf(s) === s),
 	decimals: (v) => (typeof v === "string" && (DECIMALS as readonly string[]).includes(v) ? { ok: true, value: v } : { ok: false }),
-	linkId: (v) => (typeof v === "string" && v.trim().length <= MAX_LINK_ID_LENGTH ? { ok: true, value: v.trim() === "" ? undefined : v.trim() } : { ok: false }),
-	// The strip's own unit and decimals per reading (issue #59): the whole
-	// map at once, exactly as stored; null or {} clears it.
-	readingFormats: (v) => {
-		if (v === null || (isObject(v) && Object.keys(v).length === 0)) return { ok: true, value: undefined };
-		if (!exactReadingFormats(v)) return { ok: false };
-		const parsed = stripReadingFormatsOf(v);
-		return parsed === undefined ? { ok: false } : { ok: true, value: stripReadingFormatsToJson(parsed) };
-	}
+	linkId: (v) => (typeof v === "string" && v.trim().length <= MAX_LINK_ID_LENGTH ? { ok: true, value: v.trim() === "" ? undefined : v.trim() } : { ok: false })
 };
 
 function boolOnly(v: unknown): { ok: true; value: unknown } | { ok: false } {
@@ -335,6 +329,18 @@ function applierOf(op: unknown, deviceEncoders: StripEncoders | undefined): Appl
 				else d.screenCycle = value;
 			};
 		}
+		if (name === "readingFormats") {
+			// The strip's own unit and decimals per reading (issue #59): the whole
+			// map at once, known fields only; null or {} clears it. A reading that
+			// stays keeps the fields a newer version stored in its entry.
+			const clear = value === null || (isObject(value) && Object.keys(value).length === 0);
+			const formats = !clear && exactReadingFormats(value) ? stripReadingFormatsOf(value) : undefined;
+			if (!clear && formats === undefined) return undefined;
+			return (d) => {
+				if (formats === undefined) delete d.readingFormats;
+				else d.readingFormats = stripReadingFormatsToJson(formats, d.readingFormats);
+			};
+		}
 		const check = Object.hasOwn(TOP_FIELDS, name) ? TOP_FIELDS[name] : undefined;
 		const result = check?.(value);
 		if (result === undefined || !result.ok) return undefined;
@@ -413,21 +419,23 @@ function applierOfPane(parts: readonly string[], field: string | undefined, valu
 				if (!Array.isArray(value) || value.length > MAX_SERIES || !value.every(exactSeries)) return undefined;
 				const keys = value.map((s) => (s as { key: string }).key);
 				if (new Set(keys).size !== keys.length) return undefined;
-				const copy = JSON.parse(JSON.stringify(value)) as unknown[];
+				const series = value.map((s) => stripSeriesOf(s) as StripSeriesV1);
 				// Readings chosen here: the pane is no longer the strip's
-				// untouched start.
+				// untouched start. A reading that stays keeps the fields a newer
+				// version stored with it.
 				return (d) => {
-					pane(d).series = copy;
+					pane(d).series = stripSeriesToJson(series, pane(d).series);
 					delete pane(d).seed;
 				};
 			}
 			case "bands": {
 				if (!Array.isArray(value) || value.length > MAX_BANDS || !value.every(exactBand)) return undefined;
 				// Each band as stored, its stamp's record written from the numbers
-				// it keeps (a stamp that does not count for them is dropped).
-				const copy = value.map((b) => stripBandToJson(stripBandOf(b) as StripBandV1));
+				// it keeps (a stamp that does not count for them is dropped), and
+				// the fields a newer version stored with a band that stays.
+				const bands = value.map((b) => stripBandOf(b) as StripBandV1);
 				return (d) => {
-					pane(d).bands = copy;
+					pane(d).bands = stripBandsToJson(bands, pane(d).bands);
 				};
 			}
 			case "group": {

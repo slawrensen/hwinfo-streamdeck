@@ -24,6 +24,7 @@ import { describe, it } from "node:test";
 import { groupSnapshot, keyOf, sampleSnapshot } from "../scripts/lib/pi-fixtures.mjs";
 import { buildSensorTree } from "../src/pi-protocol.ts";
 import { applyStripEdit, MAX_EDIT_OPS } from "../src/strip/edits.ts";
+import { panelConfigOf } from "../src/strip/pi.ts";
 import { DECIMALS, exactReadingFormats, MAX_READING_FORMATS, newStripConfig, stripConfigOf, stripConfigToJson, stripSeedOf } from "../src/strip/settings.ts";
 import { FIXED_DATA_UNITS } from "../src/ui/measure.ts";
 import { loadPanelModels } from "./panel-models.ts";
@@ -539,8 +540,8 @@ describe("CPU and RAM usage: a liquid meter of each, listed first", () => {
 		];
 		const base = stripConfigToJson(newStripConfig("split", 6, stripSeedOf({})));
 		for (const [n, raw] of raws.entries()) {
-			// The map as the plugin stores it, which is what the panel reads.
-			const stored = stripConfigToJson(stripConfigOf(raw === undefined ? base : { ...base, readingFormats: raw }));
+			// The map as the plugin hands it to the panel.
+			const stored = panelConfigOf(stripConfigOf(raw === undefined ? base : { ...base, readingFormats: raw }));
 			const kept = stored.readingFormats;
 			let expected = kept;
 			for (const k of [CPU_U, RAM_U]) {

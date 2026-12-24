@@ -33,5 +33,20 @@ export default tseslint.config(
 		rules: {
 			"@typescript-eslint/explicit-module-boundary-types": "off"
 		}
+	},
+	{
+		// The settings panels are classic browser scripts, one IIFE each, that
+		// share five names through the page: a name nobody defines is the fault
+		// this finds (no-undef), before anyone opens the panel.
+		files: ["com.lawrensen.hwinfo.sdPlugin/ui/*.js"],
+		languageOptions: {
+			sourceType: "script",
+			globals: { ...globals.browser, SDPIComponents: "readonly", hwModel: "readonly", hwShell: "readonly", hwStripModel: "readonly", hwT: "readonly" }
+		},
+		rules: {
+			"@typescript-eslint/explicit-module-boundary-types": "off",
+			"no-console": "off",
+			"no-redeclare": ["error", { builtinGlobals: false }]
+		}
 	}
 );

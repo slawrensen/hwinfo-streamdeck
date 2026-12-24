@@ -745,9 +745,13 @@ self.hwModel = (() => {
 				return typed ? "Off: the values entered are not numbers" : "Off";
 			}
 			const typedBad = (v) => typeof v === "string" && v.trim() !== "";
+			// Limits typed for a unit this reading does not report are off, and
+			// keep that unit here: 85 °C never reads as 85 RPM.
+			const typedIn = provenDisplayUnit(settings);
+			const unit = typedIn === undefined || a.unit === null || alertUnitUsable(typedIn, a.unit) ? a.unit : typedIn;
 			const parts = [];
-			if (a.warn !== null) parts.push(`warn ${thresholdText(a.warn, a.below, a.unit)}`);
-			if (a.crit !== null) parts.push(`critical ${thresholdText(a.crit, a.below, a.unit)}`);
+			if (a.warn !== null) parts.push(`warn ${thresholdText(a.warn, a.below, unit)}`);
+			if (a.crit !== null) parts.push(`critical ${thresholdText(a.crit, a.below, unit)}`);
 			if (a.warn === null && typedBad(settings.warnValue)) parts.push("warn value is not a number");
 			if (a.crit === null && typedBad(settings.critValue)) parts.push("critical value is not a number");
 			let text = parts.join(" · ");

@@ -192,6 +192,54 @@ describe("dwell, recovery and snooze through the key path", () => {
 	});
 });
 
+describe("a limit typed for one unit never judges a reading in another", () => {
+	// HWiNFO lists a fan twice under one name, in RPM and in percent, and a
+	// Gadget reading is found by its name: untick the RPM row and the saved
+	// key serves the percent.
+	const FAN = "g:Nuvoton NCT6798D:CPU Fan";
+	const slowFan: ReadingSettings = { readingKey: FAN, critValue: "500", alertBelow: true, alertDisplayUnit: "RPM", alertDisplayUnitFor: { crit: "500" } };
+	const rpm = (value: number) => ok(reading(FAN, value, "RPM", "CPU Fan"));
+	const percent = ok(reading(FAN, 35, "%", "CPU Fan"));
+
+	it("Critical at 500 RPM is silent on 35 %, on the face, in its ring and in the live view, and alerts again on the RPM row", () => {
+		const alerts = fresh();
+		alerts.appear("k", slowFan, rpm(480), 0);
+		assert.equal(alerts.view("k").face.level, "crit", "480 RPM is under 500 RPM");
+		alerts.tick(percent, 1000);
+		assert.equal(alerts.view("k").face.level, "normal", "35 % is not under 500 RPM");
+		assert.ok(!compose(slowFan, percent).includes(`fill="${CRIT_BG}"`), "nor on a face with no live view");
+		const ring: ReadingSettings = { ...slowFan, displayMode: "ring" };
+		assert.equal(compose(ring, percent), compose({ ...ring, critValue: "", alertDisplayUnitFor: {} }, percent), "the ring draws no zone for a limit that is off");
+		alerts.tick(rpm(1450), 2000);
+		assert.equal(alerts.view("k").face.level, "normal");
+		alerts.tick(rpm(480), 3000);
+		assert.equal(alerts.view("k").face.level, "crit");
+	});
+
+	it("Critical at 85 °C stays quiet when a fan at 1450 RPM is put on the key, and the panel says why", () => {
+		const hot: ReadingSettings = { readingKey: FAN, critValue: "85", alertDisplayUnit: "°C", alertDisplayUnitFor: { crit: "85" } };
+		const view = immediateKeyView(hot, rpm(1450).snapshot);
+		assert.equal(view.face.level, "normal");
+		assert.deepEqual(keyAlertPanelOf(hot, rpm(1450).snapshot, view).slots[0]?.flags, [{ code: "unit-mismatch", message: "These limits were set for °C. This reading now reports RPM, so they are off until you edit them" }]);
+	});
+
+	it("limits with no unit on record (saved before 1.8, or retyped by an older version) keep comparing with the number on the face", () => {
+		const before18: ReadingSettings = { readingKey: FAN, critValue: "500", alertBelow: true };
+		assert.equal(immediateKeyView(before18, percent.snapshot).face.level, "crit");
+		// 1.7.1 keeps the stamp while the person retypes the number for the percent row.
+		assert.equal(immediateKeyView({ ...slowFan, critValue: "40" }, percent.snapshot).face.level, "crit");
+		assert.equal(immediateKeyView({ ...slowFan, critValue: "30" }, percent.snapshot).face.level, "normal");
+	});
+
+	it("°C and °F stay one family, whichever of the two HWiNFO or the key uses", () => {
+		const typed = (unit: string, crit: string): KeyAlertSettings => ({ readingKey: "a", critValue: crit, alertDisplayUnit: unit, alertDisplayUnitFor: { crit } });
+		assert.equal(immediateKeyView({ ...typed("°C", "85"), fahrenheit: true }, ok(reading("a", 86)).snapshot).face.level, "crit");
+		assert.equal(immediateKeyView({ ...typed("°C", "85"), fahrenheit: true }, ok(reading("a", 84)).snapshot).face.level, "normal");
+		assert.equal(immediateKeyView(typed("°C", "85"), ok(reading("a", 186, "°F")).snapshot).face.level, "crit", "186 °F is 85.6 °C");
+		assert.equal(immediateKeyView(typed("°F", "185"), ok(reading("a", 84)).snapshot).face.level, "normal", "84 °C is 183.2 °F");
+	});
+});
+
 describe("edits and lifecycle", () => {
 	it("a rule edit starts that reading fresh; a dwell change keeps it", () => {
 		const alerts = fresh();

@@ -23,7 +23,7 @@ import type { Reading, SensorSnapshot } from "../hwinfo/types";
 import { alertLevel, convertUnit } from "../ui/format";
 import { drawnKeyLayout, nonEmptyKey } from "../ui/key-layout";
 import { aggregateShown, NORMAL_SHOWN } from "./engine";
-import { alertFlags, alertObservation, hasAnyLimit, parseAlertConfig, readingRuleOf, ruleFor, ruleSignature, ruleValue, valueInUnit, type AlertConfig, type AlertSettings, type LegacyAlertPair, type ParsedAlertRule } from "./rules";
+import { alertFlags, alertObservation, hasAnyLimit, parseAlertConfig, readingRuleOf, ruleFor, ruleSignature, ruleValue, unitsCompare, type AlertConfig, type AlertSettings, type LegacyAlertPair, type ParsedAlertRule } from "./rules";
 import { alertIdentityOf, alertStore, HIDDEN_TTL_MS, type AlertStore } from "./store";
 import type { AlertLevel, AlertSeverity, ShownAlert } from "./types";
 
@@ -421,31 +421,23 @@ function holdsNumbers(limits: { readonly warn?: number; readonly crit?: number; 
 	return limits.warn !== undefined || limits.crit !== undefined || limits.hyst > 0;
 }
 
-/** Whether a saved unit still applies to a reading shown in `displayed`:
- * the same unit, or its °C/°F counterpart (rules.ts converts across that
- * pair and stands down on any other change). */
-function unitApplies(saved: string, displayed: string): boolean {
-	return valueInUnit(0, saved, displayed) !== undefined;
-}
-
 /**
- * The unit the legacy pair's numbers are in for a reading shown in
- * `displayed`: the stamped unit (alertDisplayUnit) while it is the °C/°F
- * counterpart of the displayed one and a number is set, since the plugin
- * then converts (rules.ts ruleUnitFor); otherwise the displayed unit, which
- * is what an unstamped pair is compared in, exactly as 1.7.1. A panel edit
- * stamps this unit, so the numbers the person did not touch keep their
- * meaning.
+ * The unit an edit of the legacy pair is typed in and stamps for a reading
+ * shown in `displayed`: the stamped unit (alertDisplayUnit) while the plugin
+ * compares the pair in it (rules.ts unitsCompare) and a number is set, so
+ * the numbers the person did not touch keep their meaning; otherwise the
+ * displayed unit, which an unstamped pair is compared in, exactly as 1.7.1,
+ * and which turns a pair typed for another unit back on, as its note says.
  */
 export function legacyLimitUnit(legacy: LegacyAlertPair, displayed: string): string {
 	const stamped = legacy.displayUnit;
-	return stamped !== undefined && holdsNumbers(legacy) && unitApplies(stamped, displayed) ? stamped : displayed;
+	return stamped !== undefined && holdsNumbers(legacy) && unitsCompare(stamped, displayed) ? stamped : displayed;
 }
 
 /** The unit an `alertRules` entry's numbers are in for a reading shown in
  * `displayed` (see {@link KeyAlertPanelSlot.limitUnit}). */
 function entryLimitUnit(entry: ParsedAlertRule | undefined, displayed: string): string {
-	return entry?.unit !== undefined && holdsNumbers(entry) && unitApplies(entry.unit, displayed) ? entry.unit : displayed;
+	return entry?.unit !== undefined && holdsNumbers(entry) && unitsCompare(entry.unit, displayed) ? entry.unit : displayed;
 }
 
 /** The panel's alert block for one key: timing, the face, and every drawn

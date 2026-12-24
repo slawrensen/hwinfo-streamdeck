@@ -7,9 +7,9 @@
  * no per-reading rule exists: on a key it covers the first reading only, in
  * the displayed unit; on a dial it covers every reading thresholdsApplyTo
  * admits. A per-reading rule in `alertRules` is filed under a stable reading
- * key and carries the display unit the settings panel captured when it was
- * saved, so a later unit change stands the rule down instead of silently
- * reinterpreting its numbers.
+ * key. Limits of either kind whose unit is on record are only ever compared
+ * in that unit, converted across °C and °F: on any other unit they stand
+ * down instead of silently reinterpreting their numbers.
  */
 import type { Reading } from "../hwinfo/types";
 import { convertUnit, parseThreshold, thresholdsApplyTo, valueBetweenUnits } from "../ui/format";
@@ -90,8 +90,8 @@ export interface AlertConfig {
 
 /** How a resolved rule's numbers relate to the reading's units. */
 export type RuleUnit =
-	/** The legacy pair: the displayed value, as 1.7.1 compares it, unless the
-	 * panel stamped the displayed unit and it differs only by °C/°F. */
+	/** The legacy pair: the displayed value, as 1.7.1 compares it, or, once
+	 * the panel stamped the unit it was typed in, that unit. */
 	| { readonly kind: "legacy"; readonly displayUnit?: string }
 	/** A per-reading rule with the unit captured at save. */
 	| { readonly kind: "captured"; readonly unit: string }
@@ -365,10 +365,10 @@ export function ruleFor(config: AlertConfig, kind: "key" | "dial", reading: Pick
 	};
 }
 
-/** °C and °F, or Δ°C and Δ°F: the two halves of a pair the °F choice
- * converts between. */
-function isTemperaturePair(a: string, b: string): boolean {
-	return a !== b && valueBetweenUnits(0, a, b) !== undefined;
+/** Whether numbers in one unit can be compared in the other: the same unit,
+ * or °C and °F, or Δ°C and Δ°F. */
+export function unitsCompare(a: string, b: string): boolean {
+	return valueBetweenUnits(0, a, b) !== undefined;
 }
 
 /** A value moved between units: identity, °C and °F, or Δ°C and Δ°F (the
@@ -377,35 +377,33 @@ export function valueInUnit(value: number, unit: string, target: string): number
 	return valueBetweenUnits(value, unit, target);
 }
 
-/**
- * The unit a rule's numbers are in for this reading, or undefined when the
- * rule stands down (a captured unit the reading no longer reports, or a
- * unit that was never captured).
- */
-export function ruleUnitFor(rule: ResolvedRule, reading: Pick<Reading, "unit" | "value">, fahrenheit: boolean): string | undefined {
-	const displayed = convertUnit(reading.value, reading.unit, fahrenheit).unit;
-	switch (rule.unit.kind) {
-		case "uncaptured":
-			return undefined;
-		case "captured": {
-			const unit = rule.unit.unit;
-			return unit === displayed || isTemperaturePair(unit, displayed) ? unit : undefined;
-		}
-		default: {
-			const stamped = rule.unit.displayUnit;
-			return stamped !== undefined && isTemperaturePair(stamped, displayed) ? stamped : displayed;
-		}
-	}
+/** The unit a rule's numbers were typed in, when it is on record. */
+function typedUnitOf(rule: ResolvedRule): string | undefined {
+	return rule.unit.kind === "captured" ? rule.unit.unit : rule.unit.kind === "legacy" ? rule.unit.displayUnit : undefined;
 }
 
 /**
- * The number a rule compares. The legacy pair compares the displayed value
- * exactly as 1.7.1 does, except that a stamped display unit converts across
- * °C and °F instead of reinterpreting the typed numbers. A captured rule
- * compares in its own unit, converting only across °C and °F; any other unit
- * change returns undefined, and the rule stands down. Data-unit tiers never
- * enter: the reading's unit is HWiNFO's own. A conversion always starts from
- * HWiNFO's value, so a value at a limit never misses it by a rounding step.
+ * The unit a rule's numbers are in for this reading, or undefined when the
+ * rule stands down: it was typed for a unit the reading does not report (a
+ * Gadget name that now stands for another row, another reading put on the
+ * key), or its unit was never captured. Only the legacy pair compares
+ * without a unit on record: those limits predate the stamp and are in the
+ * displayed unit, as 1.7.1 read them.
+ */
+export function ruleUnitFor(rule: ResolvedRule, reading: Pick<Reading, "unit" | "value">, fahrenheit: boolean): string | undefined {
+	const displayed = convertUnit(reading.value, reading.unit, fahrenheit).unit;
+	const typed = typedUnitOf(rule);
+	if (typed === undefined) return rule.unit.kind === "legacy" ? displayed : undefined;
+	return unitsCompare(typed, displayed) ? typed : undefined;
+}
+
+/**
+ * The number a rule compares: the reading in the unit the limits were typed
+ * in (ruleUnitFor), converting only across °C and °F, or undefined while the
+ * rule stands down. A legacy pair with no unit on record compares the
+ * displayed value exactly as 1.7.1 does. Data-unit tiers never enter: the
+ * reading's unit is HWiNFO's own. A conversion always starts from HWiNFO's
+ * value, so a value at a limit never misses it by a rounding step.
  */
 export function ruleValue(rule: ResolvedRule, reading: Pick<Reading, "unit" | "value">, fahrenheit: boolean): number | undefined {
 	const displayed = convertUnit(reading.value, reading.unit, fahrenheit);
@@ -476,30 +474,28 @@ function unitText(unit: string): string {
 /**
  * Validation notes for the rule a reading resolves to (or, with no reading,
  * for the legacy pair alone): fields that are not numbers, a contradictory
- * pair, a recovery band wider than the gap, a captured unit the reading no
- * longer reports, a rule still waiting for its unit, and limits saved under
- * more than one key of one reading.
+ * pair, a recovery band wider than the gap, limits typed for a unit the
+ * reading does not report, a rule still waiting for its unit, and limits
+ * saved under more than one key of one reading.
  */
 export function alertFlags(config: AlertConfig, kind: "key" | "dial", reading: Pick<Reading, "key" | "linkedKeys" | "unit" | "value"> | undefined, slot: number, fahrenheit: boolean): AlertFlag[] {
 	if (reading === undefined) return limitFlags(config.legacy);
 	const found = readingRuleOf(config, reading);
 	// The legacy notes apply wherever the pair covers this reading, even
 	// when no limit in it parses (a lone junk field still gets its note).
-	if (found === undefined) return legacyCovers(config.legacy, kind, reading, slot) ? limitFlags(config.legacy) : [];
-	const flags = limitFlags(found.rule);
+	if (found === undefined && !legacyCovers(config.legacy, kind, reading, slot)) return [];
+	const flags = limitFlags(found?.rule ?? config.legacy);
 	const owners = walkKeys(reading).filter((key) => config.rules.has(key));
 	// Each spelling uses the first set found from its own key, and the alert
 	// store keeps a separate track per set, so both notes say what happens.
-	if (owners.length > 1) flags.push({ code: "two-limits", message: found.key === reading.key ? TWO_LIMITS_OWN : TWO_LIMITS_LINKED });
+	if (owners.length > 1) flags.push({ code: "two-limits", message: found?.key === reading.key ? TWO_LIMITS_OWN : TWO_LIMITS_LINKED });
 	const rule = ruleFor(config, kind, reading, slot);
-	if (rule === null) return flags;
-	if (rule.unit.kind === "uncaptured") {
-		// Only a reading that reports gets here, so the note asks for the edit
-		// that captures its unit instead of saying it waits.
-		flags.push({ code: "unit-not-captured", message: "These limits were saved without a unit, so they are off until you edit them" });
-	} else if (rule.unit.kind === "captured" && ruleUnitFor(rule, reading, fahrenheit) === undefined) {
-		const displayed = convertUnit(reading.value, reading.unit, fahrenheit).unit;
-		flags.push({ code: "unit-mismatch", message: `These limits were set for ${unitText(rule.unit.unit)}. This reading now reports ${unitText(displayed)}, so they are off until you edit them` });
-	}
+	if (rule === null || ruleUnitFor(rule, reading, fahrenheit) !== undefined) return flags;
+	// Only a reading that reports gets here, so both notes ask for the edit
+	// that saves its unit instead of saying the limits wait.
+	const typed = typedUnitOf(rule);
+	const displayed = convertUnit(reading.value, reading.unit, fahrenheit).unit;
+	if (typed === undefined) flags.push({ code: "unit-not-captured", message: "These limits were saved without a unit, so they are off until you edit them" });
+	else flags.push({ code: "unit-mismatch", message: `These limits were set for ${unitText(typed)}. This reading now reports ${unitText(displayed)}, so they are off until you edit them` });
 	return flags;
 }

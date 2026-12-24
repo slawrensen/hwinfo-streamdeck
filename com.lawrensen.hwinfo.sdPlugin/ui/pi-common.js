@@ -324,11 +324,15 @@
 
 	/** A key and its aliases are one member: the dial steps a measurement
 	 * once however many of its keys the set holds, so a live row whose
-	 * saved twin is in the set ticks as in. */
-	function memberOfRotation(key) {
+	 * saved twin is in the set ticks as in, and so does the row of a reading
+	 * that shows in place of a member HWiNFO no longer lists. */
+	function memberTest(key) {
 		const keys = readingKeysOf(key);
-		const holds = (list) => list.some((k) => keys.includes(k));
-		return rotationGroups !== null ? rotationGroups.some((g) => holds(g.keys)) : holds(rotationKeys);
+		return (member) => keys.includes(member) || treeStandIns.get(member) === key;
+	}
+	function memberOfRotation(key) {
+		const isMember = memberTest(key);
+		return rotationGroups !== null ? rotationGroups.some((g) => g.keys.some(isMember)) : rotationKeys.some(isMember);
 	}
 
 	/** A reading's per-member name: saved under the key it shows as, else
@@ -374,11 +378,11 @@
 		// Already in through the key or an alias of it: nothing to write; a
 		// second endpoint would only be a duplicate the runtime collapses.
 		if (present === memberOfRotation(key)) return;
-		// Leaving takes the key and every alias of its reading out, so one
-		// untick never leaves the same measurement in under another key.
-		const keys = readingKeysOf(key);
+		// Leaving takes out every member the row ticks for, so one untick
+		// never leaves the same measurement in under another key.
+		const isMember = memberTest(key);
 		if (rotationGroups === null) {
-			rotationKeys = present ? [...rotationKeys, key] : rotationKeys.filter((k) => !keys.includes(k));
+			rotationKeys = present ? [...rotationKeys, key] : rotationKeys.filter((k) => !isMember(k));
 		} else if (present) {
 			// New ticks land in the marked collector group.
 			const target = rotationGroups[collectorIndex];
@@ -386,7 +390,7 @@
 		} else {
 			// Unticking removes the reading from every group holding it.
 			for (const group of rotationGroups) {
-				group.keys = group.keys.filter((k) => !keys.includes(k));
+				group.keys = group.keys.filter((k) => !isMember(k));
 			}
 		}
 		if (present) keepLabelOf(key, hw.state.settings);
@@ -3214,7 +3218,7 @@
 				// The box is 198 px wide at the shipped panel width, so the cue is
 				// short enough to read whole and the title carries the rest.
 				searchEl.value = "";
-				searchEl.placeholder = T("pi.guide.pickAnother", "{state}. Search to pick another", { state: model.missingWord(selectedKey, treeSource) });
+				searchEl.placeholder = T("pi.guide.pickAnother", "{state}. Search to pick another", { state: model.missingWord(selectedKey, treeSource, hw.state.globals.source) });
 				searchEl.title = "The reading saved here is not in HWiNFO's current list. Search to pick another.";
 				searchEl.classList.add("missing");
 			} else if (selectedKey !== "" && tree !== null) {
@@ -3276,7 +3280,7 @@
 			const frag = document.createDocumentFragment();
 			const byKey = new Map();
 			const boxes = [];
-			const { find } = model.rolesOf(tree);
+			const { find, gpus } = model.rolesOf(tree);
 			const suggested = [...find.keys()].map(treeEntryOf);
 			const folder = (gi) => ({ name: tree[gi].name, entries: tree[gi].readings.map((reading) => ({ group: tree[gi], reading })) });
 			for (let gi = -1; gi < tree.length; gi++) {
@@ -3342,7 +3346,7 @@
 					label.className = "hw-label";
 					// Two cards' "GPU Temperature" are told apart by the card.
 					const twin = repeats && suggested.some((other) => other.reading !== reading && other.reading.label === reading.label);
-					label.textContent = twin ? `${reading.label} · ${model.gpuName(source.name)}` : reading.label;
+					label.textContent = twin ? `${reading.label} · ${gpus.find((gpu) => gpu.name === source.name)?.short ?? model.gpuName(source.name)}` : reading.label;
 					if (repeats) row.title = `${reading.label} · ${source.name}`;
 					const val = document.createElement("span");
 					val.className = "hw-val";
@@ -7463,7 +7467,7 @@
 	// and tree changes; a tick that changes nothing rewrites nothing.
 	const labelFor = (key) => readingLabelOf(key);
 	if (hw.kind === "key" || hw.kind === "dial") {
-		hw.summary("reading", (st) => model.readingSummary(hw.kind, st.settings, st.preview, labelFor));
+		hw.summary("reading", (st) => model.readingSummary(hw.kind, st.settings, st.preview, labelFor, st.globals.source));
 		hw.summary("display", (st) => {
 			if (!hw.redirected("textMode")) return model.displaySummary(hw.kind, st.settings, st.globals, st.preview);
 			// On a strip: the strip's text, decimals, °F and look, no dial view.

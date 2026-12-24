@@ -176,7 +176,7 @@
 		placing = true;
 		said = "";
 		const heard = await Promise.race([hw.globalsReady.then(() => true), new Promise((done) => setTimeout(done, ANSWER_MS, false))]);
-		const answer = heard ? await hw.applyGlobalField({ event: "editStandIn", opId: newId("place"), op, from, to, baseSignature: basis }) : null;
+		const answer = heard ? await hw.applyGlobalField({ event: "editStandIn", opId: newId("place"), op, from, ...(op === "set" ? { to } : {}), baseSignature: basis }) : null;
 		placing = false;
 		if (answer?.signature) basis = answer.signature;
 		if (answer?.ok === true) {
@@ -198,8 +198,8 @@
 	});
 	servedAct.addEventListener("click", () => {
 		const pairs = state.preview?.standIn ?? [];
-		if (pairs.length === 1) void place("remove", pairs[0], "section");
-		else hw.reveal("sec-links");
+		if (pairs.length === 1) void place("remove", pairs[0], "rows");
+		else hw.emit("standIns");
 	});
 
 	// The rows' values are the reading list's: asked for again when a row is
@@ -247,8 +247,7 @@
 		if (JSON.stringify(names) !== JSON.stringify(gpuNames)) {
 			gpuNames = names;
 			gpu = undefined;
-			const short = names.map(model.gpuName);
-			gpuEl.replaceChildren(...short.map((name, i) => new Option(short.indexOf(name) === short.lastIndexOf(name) ? name : `${name} (${i + 1})`, String(i))));
+			gpuEl.replaceChildren(...roles.gpus.map((g, i) => new Option(g.short, String(i))));
 		}
 		gpuEl.hidden = names.length < 2;
 		gpuEl.value = String(gpu ?? roles.gpu);
@@ -305,7 +304,7 @@
 		const name = model.lostName(state.settings, pairs[0].from);
 		const more = pairs.length - 1;
 		setText(servedWords, more === 0 ? T("pi.guide.inPlaceOf", "In place of {name}, which HWiNFO no longer lists.", { name }) : T("pi.guide.inPlaceOfMore", "In place of {name} and {count} more, which HWiNFO no longer lists.", { name, count: more }));
-		setText(servedAct, more === 0 ? T("pi.links.remove", "Remove") : T("pi.guide.seeLinks", "Reading links"));
+		setText(servedAct, more === 0 ? T("pi.guide.removeEverywhere", "Remove on every page") : T("pi.guide.seeLinks", "Reading links"));
 		const home = model.stripJoined(hw.kind, state.preview) ? document.getElementById("strip-note") : servedHome;
 		if (served.previousElementSibling !== home) home.after(served);
 	}
@@ -339,12 +338,19 @@
 		// A fill's undo comes with the preview, a moment after the answer.
 		if (focusOn === "undo" && undo.hidden) return;
 		if (unsaid) hw.announce("guide", words, { repeat: true });
-		// A press further down is answered up here.
-		if (unsaid && said !== "") done.scrollIntoView({ block: "nearest" });
-		unsaid = false;
 		// A control that went while it held focus hands it on, never to the page.
 		if (focusOn === null && had && !(focused() && onScreen(document.activeElement))) focusOn = "section";
 		if (focusOn !== null) (focusOn === "undo" ? undo : ((focusOn === "rows" && [list.querySelector('[tabindex="0"]'), picks.querySelector("button")].find(onScreen)) || section()))?.focus({ preventScroll: true });
 		focusOn = null;
+		if (!unsaid) return;
+		unsaid = false;
+		// The answer to a press comes into view, wherever the press was, once
+		// the header it must clear has its new height; what moves under the
+		// resting pointer takes no second press.
+		requestAnimationFrame(() => {
+			const top = window.scrollY;
+			(done.hidden ? document.activeElement : done).scrollIntoView({ block: "nearest" });
+			if (window.scrollY !== top) hw.markPanelScroll();
+		});
 	});
 })();

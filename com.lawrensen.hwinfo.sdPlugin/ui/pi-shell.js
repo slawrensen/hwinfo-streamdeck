@@ -213,7 +213,7 @@ self.hwShell = (() => {
 		}
 	};
 	/**
-	 * Sends one explicit global edit (applyLink, applyCalculated) to the
+	 * Sends one explicit global edit (applyLink, editStandIn, applyCalculated) to the
 	 * plugin, which re-reads the latest globals and commits only its row
 	 * (src/global-writer.ts). Pending text is saved first; the panel's own
 	 * whole-document global saves wait for the answer (3 s at most). The
@@ -1429,7 +1429,9 @@ self.hwShell = (() => {
 		} else if (button.dataset.statusAction === "source") {
 			reveal("shared-source");
 		} else if (button.dataset.statusAction === "pick") {
-			// A strip whose graph takes its readings by a rule has no list.
+			// A strip brings up the screen that draws the missing reading; one
+			// whose graph takes its readings by a rule has no list.
+			emit("pick", state.status.lost);
 			const list = document.getElementById(state.status.pickAt ?? "picker-search");
 			reveal(list?.closest("[hidden]") === null ? list : "sec-strip");
 		} else if (button.dataset.statusAction === "support") {

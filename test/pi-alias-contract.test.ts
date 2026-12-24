@@ -2462,6 +2462,18 @@ describe("a saved key HWiNFO no longer lists while another reading shows in its 
 		assert.equal((await copiedDocument(own)).readingKey, `${SM[1]}  ${LABELS[1]}`);
 	});
 
+	it("its row in the rotation list ticks for the missing member: a tick writes nothing, an untick takes that member out", async () => {
+		const p = await openPanel("dial", seed, status);
+		p.el("pickerr-search").fire("focus");
+		const ticked = (): unknown[] => pickerRows(p, "pickerr-list").map((r) => [r.dataset.key, tickOf(r).checked]);
+		assert.deepEqual(ticked(), [[SM[0], true], [SM[1], true]]);
+		clickTick(p, SM[1], true);
+		assert.equal(p.writes.length, 0);
+		clickTick(p, SM[1], false);
+		assert.deepEqual(plain(p.store.rotationKeys), [SM[0]]);
+		assert.deepEqual(ticked(), [[SM[0], true], [SM[1], false]]);
+	});
+
 	it("without the pair the same key is missing, and a pair the tree no longer carries stops resolving", async () => {
 		const bare = await openPanel("dial", seed, shownStatus([]));
 		assert.equal(bare.el("picker-search").placeholder, `Sensor missing. ${PICK_ANOTHER}`);

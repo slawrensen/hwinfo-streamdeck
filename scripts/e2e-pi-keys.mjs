@@ -498,6 +498,8 @@ try {
 			}
 			await sleep(400);
 		};
+		/** Whole, on screen, and not under the pinned header. */
+		const inView = (selector) => b.evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (el === null || el.getClientRects().length === 0) return false; const r = el.getBoundingClientRect(); const hit = (y) => { const top = document.elementFromPoint(r.left + r.width / 2, y); return top !== null && (el.contains(top) || top.contains(el)); }; return r.top > -1 && r.bottom < innerHeight + 1 && hit(r.top + 2) && hit(r.bottom - 2); })()`);
 		const row = (n) => `.hw-guide-row:nth-child(${n})`;
 		const UNDO = ".hw-guide-done button";
 
@@ -625,7 +627,17 @@ try {
 		const gpus = await b.evaluate(`(() => { const s = document.querySelector(".hw-guide-gpu"); return { options: [...s.options].map((o) => o.textContent), title: s.title }; })()`);
 		check("with two GPUs a select names the one the GPU rows read; its choice changes them alone, moves nothing and writes nothing", same(gpus.options, ["Example Graphics 24GB", "Example Graphics 8GB"]) && /Low Profile$/.test(gpus.title) && c.rows.find((r) => r.words === "GPU temperature")?.value === "33.0 °C" && !c.rows.some((r) => r.words === "GPU usage") && c.height === height && same(wrote(), { panel: 0, globals: 0, plugin: 0 }), JSON.stringify({ gpus, rows: c.rows.map((r) => [r.words, r.value]) }));
 
-		// A long name is cut on its row and stands whole over the card.
+		// Two cards of one name: the search numbers them as the select does.
+		const TWIN = "NVIDIA GeForce RTX 5080";
+		const twins = { ...two, sensors: two.sensors.map((s) => (/^GPU/.test(s.name) ? { ...s, name: `GPU [#${s.instance}]: ${TWIN}: Example Maker ${TWIN}` } : s)) };
+		await openEmpty({}, { snapshot: twins });
+		await b.click("#picker-search");
+		await b.type("gpu temp");
+		await sleep(80);
+		const named = await b.evaluate(`({ options: [...document.querySelectorAll(".hw-guide-gpu option")].map((o) => o.textContent), rows: [...document.querySelectorAll('#picker-list .hw-row[data-at^="suggested"]:not([hidden]) .hw-label')].map((l) => l.textContent + (l.scrollWidth > l.clientWidth ? " (cut)" : "")) })`);
+		check("two cards of one name are numbered in the search as in the select, and the number is on screen", same(named, { options: [`${TWIN} (1)`, `${TWIN} (2)`], rows: [`GPU Temperature · ${TWIN} (1)`, `GPU Temperature · ${TWIN} (2)`] }), JSON.stringify(named));
+
+		// A long name is cut on its row, and the row's title has it whole.
 		const long = sampleSnapshot();
 		const renamed = `CPU (Tctl/Tdie) ${"as the embedded controller reports it ".repeat(2)}`.trim();
 		long.readings = long.readings.map((r) => (r.key === cpu ? { ...r, label: renamed } : r));
@@ -728,7 +740,7 @@ try {
 		const inPlaceFace = compose(one, { ...sim.status(), snapshot: applyStandIns(swap, [TEMP_PAIR]) });
 		check("the row after it says where it shows, focus is on Undo, and the key keeps its own theme, limit and the format saved under the missing reading", l.done === "Shown in its place on every page." && l.undo && l.focus === "Undo" && l.title === null && /44\.00/.test(inPlaceFace) && (await face()) === inPlaceFace && l.state === "Live · Shared Memory", JSON.stringify(l));
 		await until("the reading list with the pair", () => b.evaluate(`document.getElementById("picker-search").value.startsWith("GPU Temperature")`));
-		check("the line under Reading says what it stands in for, with Remove", l.served === "In place of GPU Temperature, which HWiNFO no longer lists. Remove", l.served);
+		check("the line under Reading says what it stands in for, and its button how far a press reaches", l.served === "In place of GPU Temperature, which HWiNFO no longer lists. Remove on every page", l.served);
 		const saveCount = sim.globalWrites.length;
 		await choose("#shared-accents", "off");
 		check("a later shared save from this panel keeps the pair", sim.globalWrites.length === saveCount + 1 && sameDoc(sim.globalWrites.at(-1).readingStandIns, [TEMP_PAIR]), JSON.stringify(sim.globalWrites.at(-1)));
@@ -742,7 +754,7 @@ try {
 		await b.click("#reading-standin button");
 		await sleep(200);
 		l = await lost();
-		check("Remove under Reading takes the pair out in one press; the line goes, and focus stays in the section", presses().length === 1 && same(stored(), []) && l.served === null && l.focus === "sec-reading summary" && untouched(one), JSON.stringify({ stored: stored(), l }));
+		check("the button under Reading takes the pair out in one press; the line goes, and focus is on the offer that returned, in view", presses().length === 1 && same(stored(), []) && l.served === null && l.focus === "Show this instead" && (await inView(PRESS)) && untouched(one), JSON.stringify({ stored: stored(), l }));
 		await b.evaluate(`document.querySelector(${JSON.stringify(PRESS)}).focus()`);
 		sim.snapshot = listing([...swap.readings, { ...row1, key: TEMP, id: 0x1000000, type: 1, label: "GPU Temperature", unit: "°C", value: 58 }]);
 		sim.pushPreview();
@@ -821,13 +833,16 @@ try {
 		await b.click(PRESS);
 		await sleep(200);
 		l = await lost();
-		check("after the first press the card is the second reading's, Undo is the first's, and focus is on it", l.done === "Shown in its place on every page. 1 key or dial here still misses a reading." && l.focus === "Undo" && l.picks[0]?.[0] === "GPU Utilization 3.00 %" && l.served === "In place of GPU Temperature, which HWiNFO no longer lists. Remove", JSON.stringify(l));
+		check("after the first press the card is the second reading's, Undo is the first's, and focus is on it", l.done === "Shown in its place on every page." && l.focus === "Undo" && l.picks[0]?.[0] === "GPU Utilization 3.00 %" && l.served === "In place of GPU Temperature, which HWiNFO no longer lists. Remove on every page", JSON.stringify(l));
 		await b.click(PRESS);
 		await sleep(200);
 		l = await lost();
 		check("with both in place the line under Reading names one, counts the rest and leads to the list of them", l.title === null && l.done === "Shown in its place on every page." && l.served === "In place of GPU Temperature and 1 more, which HWiNFO no longer lists. Reading links" && stored().length === 2, JSON.stringify(l));
 		await b.click("#reading-standin button");
-		await until("the list of pairs", () => b.evaluate(`document.getElementById("sec-links").open && document.getElementById("links-standins").children.length === 2`));
+		const PAIRS = "#links-standins li";
+		await until("the list of pairs", () => b.evaluate(`document.getElementById("sec-links").open && document.querySelectorAll(${JSON.stringify(PAIRS)}).length === 2`));
+		await frames();
+		check("that press lands on the first of them, named as the line named it, with its own two-press Remove", (await inView(PAIRS)) && (await textOf(PAIRS)).startsWith("In place of GPU Temperature") && !(await textOf(PAIRS)).includes(TEMP) && (await b.evaluate(`document.querySelector(${JSON.stringify(PAIRS)}).contains(document.activeElement) && document.activeElement.textContent === "Remove"`)), JSON.stringify([await textOf(PAIRS), (await lost()).focus]));
 
 		// No saved name, and nothing like it.
 		await openLost({ readingKey: TEMP });
@@ -847,6 +862,26 @@ try {
 		check("its rotation list names the reading shown", await b.evaluate(`[...document.querySelectorAll("#rotation-set .hw-set-chip")].map((c) => c.classList.contains("missing")).join() === "false,false,true"`));
 		await b.click('.hw-guide [data-status-action="pick"]');
 		await until("the rotation's list", () => b.evaluate(`document.activeElement?.id === "pickerr-search"`));
+		const shownTick = `#pickerr-list .hw-row[data-at="${TEMP_PAIR.to}"] .hw-tick`;
+		check("where the reading shown is ticked: the set holds it as the missing one", await b.evaluate(`document.querySelector(${JSON.stringify(shownTick)}).checked`));
+
+		// The answer to a mouse press comes into view wherever the panel is
+		// scrolled to, at the app's size and at 200 %, and what the panel
+		// moves under the resting pointer takes nothing.
+		for (const [size, zoom] of [[SIZE, "100 %"], [[187, 205], "200 %"]]) {
+			await b.viewport(...size);
+			const scrolled = [];
+			const scrollTo = (selector) => b.evaluate(`(() => { window.scrollBy(0, Math.max(60, document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect().bottom - innerHeight + 30)); return scrollY; })()`);
+			await openEmpty({}, { keysBeside: others(7) });
+			scrolled.push(await scrollTo(".hw-guide-fill"));
+			await twice(".hw-guide-fill");
+			check(`${zoom}: after Fill, what it did and Undo are in view, and a double click filled once`, (await card()).done === "8 keys filled." && (await inView(UNDO)) && (await inView(".hw-guide-done")) && same(wrote(), { panel: 0, globals: 0, plugin: 8 }), JSON.stringify([await card(), wrote()]));
+			await openLost({ readingKey: TEMP, secondaryReadingKey: LOAD, keyLayout: "dual", savedAs: label });
+			scrolled.push(await scrollTo(PRESS));
+			await twice(PRESS);
+			check(`${zoom}: after Show this instead, where it shows and Undo are in view, and a double click left the second reading's offer alone`, (await lost()).done === "Shown in its place on every page." && (await inView(UNDO)) && (await inView(".hw-guide-done")) && same(stored(), [TEMP_PAIR]), JSON.stringify([await lost(), stored()]));
+			console.log(`  scrolled at ${zoom}: ${scrolled.join(", ")} px`);
+		}
 		await b.viewport(400, 900);
 	}
 

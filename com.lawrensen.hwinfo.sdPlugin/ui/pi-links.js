@@ -50,6 +50,7 @@
 	let workspace = null;
 	/** The readings shown in place of missing ones: { signature, rows }. */
 	let standIns = null;
+	let landing = false; // a press asked for their list, which is not drawn yet
 	let latestRequest = "";
 	let focusKey = "";
 	let pairFocus = "";
@@ -328,7 +329,9 @@
 	 * the pair does now, and Remove. No row, no room. */
 	function renderStandIns() {
 		if (els.standIns === null) return;
-		const rows = Array.isArray(standIns?.rows) ? standIns.rows : [];
+		// Where the plugin knows a missing reading by its key alone, the name
+		// this key or dial saved it under.
+		const rows = (Array.isArray(standIns?.rows) ? standIns.rows : []).map((row) => ({ ...row, fromText: (row.fromText.includes(row.from) && hw.model.savedUnder(hw.state.settings.savedAs, row.from).label) || row.fromText }));
 		const signature = JSON.stringify(rows);
 		if (els.standIns.dataset.signature === signature) return;
 		els.standIns.dataset.signature = signature;
@@ -349,7 +352,7 @@
 				if (row.removable) {
 					li.append(
 						twoPressButton(T("pi.links.remove", "Remove"), T("pi.links.removeAgain", "Press again to remove"), () =>
-							commit({ event: "editStandIn", opId: newId(), op: "remove", from: row.from, ...(row.to === null ? {} : { to: row.to }), baseSignature: standIns.signature }, T("pi.links.removed", "Removed. Keys and dials that saved the missing reading show it as missing again."))
+							commit({ event: "editStandIn", opId: newId(), op: "remove", from: row.from, baseSignature: standIns.signature }, T("pi.links.removed", "Removed. Keys and dials that saved the missing reading show it as missing again."))
 						)
 					);
 				}
@@ -402,6 +405,10 @@
 		renderScan();
 		renderList();
 		renderStandIns();
+		if (landing && els.standIns.hidden === false) {
+			landing = false;
+			hw.reveal(els.standIns.firstChild);
+		}
 		renderPrereq();
 		if (workspace?.scan !== null && workspace?.scan !== undefined && els.note !== null && els.note.dataset.scan === "pending") {
 			els.note.dataset.scan = "";
@@ -505,6 +512,12 @@
 		} else {
 			clearInterval(refreshTimer);
 		}
+	});
+	// The line under Reading leads to the list of replaced readings.
+	hw.on("standIns", () => {
+		landing = true;
+		hw.reveal(section);
+		render();
 	});
 	hw.on("pair", (key) => {
 		if (!linkable(key)) return;

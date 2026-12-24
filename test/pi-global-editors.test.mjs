@@ -900,8 +900,8 @@ describe("Reading links panel: readings shown in place of missing ones", () => {
 	const SM_GPU = "f0001234:0:1000002";
 	const ROW = { index: 0, from: GONE, to: SM_GPU, fromText: "GPU Temperature (GPU [#0]: NVIDIA GeForce RTX 3080: GIGABYTE GeForce RTX 3080 GAMING OC 10G (GV-N3080GAMING OC-10GD))", toText: "GPU Temperature (dGPU [#0]: NVIDIA GeForce RTX 5080: GIGABYTE GeForce RTX 5080 WINDFORCE OC SFF 16G (GV-N5080WF3OC-16GD))", state: "in-force", stateText: "In use: it shows wherever the missing reading was saved.", removable: true };
 	const listed = (rows, signature = "sig-in-place-1") => ({ signature, rows });
-	async function opened(standIns, globals = { theme: "void" }) {
-		const m = mount({ globals });
+	async function opened(standIns, globals = { theme: "void" }, settings) {
+		const m = mount({ globals, settings });
 		m.deliverInitial();
 		await m.advance(0);
 		m.openSection("sec-links");
@@ -931,6 +931,12 @@ describe("Reading links panel: readings shown in place of missing ones", () => {
 		noWrites(m, "showing the list");
 	});
 
+	it("a missing reading the plugin knows by its key alone goes by the name this key saved it under", async () => {
+		const unnamed = (from) => ({ ...ROW, from, fromText: `Temperature, saved as ${from}` });
+		const m = await opened(listed([unnamed(GONE), unnamed("e0001000:0:1000002"), ROW]), { theme: "void" }, { readingKey: SM_CPU, savedAs: { [GONE]: { label: "GPU Temperature", unit: "°C" } } });
+		assert.deepEqual(m.el("links-standins").children.map((li) => li.children[0].textContent), ["In place of GPU Temperature", "In place of Temperature, saved as e0001000:0:1000002", `In place of ${ROW.fromText}`]);
+	});
+
 	it("Remove asks for a second press, then sends one editStandIn with the basis it was shown, and takes the answer's list", async () => {
 		const m = await opened(listed([ROW]));
 		const remove = m.el("links-standins").querySelector("button");
@@ -946,7 +952,7 @@ describe("Reading links panel: readings shown in place of missing ones", () => {
 		const edits = m.reads().filter((p) => p.event === "editStandIn");
 		assert.equal(edits.length, 1);
 		assert.match(edits[0].opId, /^links-/);
-		assert.deepEqual({ ...edits[0], requestId: "-", opId: "-" }, { event: "editStandIn", op: "remove", from: GONE, to: SM_GPU, baseSignature: "sig-in-place-1", focusKey: SM_CPU, requestId: "-", opId: "-" });
+		assert.deepEqual({ ...edits[0], requestId: "-", opId: "-" }, { event: "editStandIn", op: "remove", from: GONE, baseSignature: "sig-in-place-1", focusKey: SM_CPU, requestId: "-", opId: "-" });
 		m.feed({ event: "standInEdited", requestId: edits[0].requestId, opId: edits[0].opId, ok: true, reasonText: "", op: "remove", field: "readingStandIns", previous: [{ from: GONE, to: SM_GPU, unit: "°C", sensorType: 1 }], previousPresent: true, next: [], signature: "sig-in-place-2", standIns: listed([], "sig-in-place-2") });
 		await m.advance(20);
 		assert.equal(m.el("links-standins").hidden, true);

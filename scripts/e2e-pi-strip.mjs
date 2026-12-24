@@ -4133,15 +4133,34 @@ try {
 		await sleep(200);
 		s = await shown();
 		check("lacking: one press shows another in its place on the strip; no dial is written and the strip is not edited", same(sim.globals.readingStandIns, [PAIR]) && !sim.strip.slices().some((svg) => svg.includes("not found")) && JSON.stringify([...sim.strip.settings]) === docs && pluginWrites() + panelWrites() === writes0 && edits().length === e0, JSON.stringify({ stored: sim.globals.readingStandIns, writes: pluginWrites() + panelWrites() - writes0 }));
-		check("lacking: Undo has focus, and the line that says what it stands in for is in the Strip section, as Reading steps aside", s.done === "Shown in its place on every page. Undo" && s.focus === "Undo" && s.box === "" && s.line === "In place of GPU Temperature, which HWiNFO no longer lists. Remove" && s.lineIn === "sec-strip", JSON.stringify(s));
+		check("lacking: Undo has focus, and the line that says what it stands in for is in the Strip section, as Reading steps aside", s.done === "Shown in its place on every page. Undo" && s.focus === "Undo" && s.box === "" && s.line === "In place of GPU Temperature, which HWiNFO no longer lists. Remove on every page" && s.lineIn === "sec-strip", JSON.stringify(s));
 		await b.click("#reading-standin button");
 		await sleep(300);
 		s = await shown();
-		check("lacking: Remove takes it out in one press, and focus stays in the Strip section", same(sim.globals.readingStandIns, []) && s.line === null && s.offer !== null && s.focus.startsWith("Strip"), JSON.stringify(s));
+		check("lacking: Remove takes it out in one press, and focus is on the offer that returned", same(sim.globals.readingStandIns, []) && s.line === null && s.offer !== null && s.focus === "Show this instead", JSON.stringify(s));
 		await b.evaluate(`window.scrollTo(0, 0)`);
 		await b.click('.hw-guide [data-status-action="pick"]');
 		await sleep(200);
 		check("lacking: Pick another opens the list of the half that lacks it", (await b.evaluate(`document.activeElement?.id`)) === "sp1-search" && edits().length === e0);
+
+		// A Whole strip of three screens, the last two of which lack it.
+		const lacks = (n) => [{ op: "addScreen", at: n, from: "group" }, { op: "set", path: `screens.${n - 1}.style`, value: "trend" }, { op: "set", path: `screens.${n - 1}.series`, value: [{ key: GONE }] }];
+		await open("dial-strip-plus", { settings: { readingKey: K.cpu }, strip: { ...strip, create: { layout: "whole", from: 1, patch: [{ op: "set", path: "panes.0.series", value: [{ key: K.cpu }] }, ...lacks(1), ...lacks(2)] } } });
+		await waitCaption(/^On the deck now/);
+		const screen = () => b.evaluate(`document.getElementById("strip-screen-select").selectedIndex`);
+		const pick = async () => {
+			await b.evaluate(`window.scrollTo(0, 0)`);
+			await b.click('[data-status-action="pick"]');
+			await sleep(200);
+			return { screen: await screen(), focus: await b.evaluate(`document.activeElement?.id`), series: await series(0) };
+		};
+		const e1 = edits().length;
+		const before = await screen();
+		const first = await pick();
+		check("lacking: from a screen that lacks nothing, Pick another shows the first screen that does, on the list that names it, and edits nothing", before === 0 && first.screen === 1 && first.focus === "sp0-search" && /not in HWiNFO/.test(first.series.join()) && edits().length === e1, JSON.stringify({ before, first }));
+		await b.evaluate(`(() => { const s = document.getElementById("strip-screen-select"); s.selectedIndex = 2; s.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+		await sleep(300);
+		check("lacking: from another screen that lacks it, it stays there", (await pick()).screen === 2);
 		await b.viewport(400, 900);
 	}
 

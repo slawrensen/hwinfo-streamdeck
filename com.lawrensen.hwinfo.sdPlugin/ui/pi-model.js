@@ -343,17 +343,17 @@ self.hwModel = (() => {
 	// they search; its kind ("temp", "load") every row answers to already.
 	const TYPE = { temp: 1, fan: 3, power: 5, usage: 7, other: 8 };
 	const ROLES = {
-		gpuTemp: { find: "gpu", type: TYPE.temp, source: /\b(gpu|graphics|geforce|radeon|nvidia|arc)\b/i, label: /\bgpu\b/i, prefer: [/^gpu temperature$/i, /gpu (core )?temp/i], avoid: /hot ?spot|memory|junction|\bvrm?\b|mem\b/i },
+		gpuTemp: { find: "gpu graphics card", type: TYPE.temp, source: /\b(gpu|graphics|geforce|radeon|nvidia|arc)\b/i, label: /\bgpu\b/i, prefer: [/^gpu temperature$/i, /gpu (core )?temp/i], avoid: /hot ?spot|memory|junction|\bvrm?\b|mem\b/i },
 		// The GPU's own load: "GPU Core Load" (NVIDIA), "GPU Utilization"
 		// (AMD), "GPU D3D Usage" (Intel); never its memory, an engine, the
 		// bus or a fan's duty in %.
-		gpuLoad: { find: "gpu", type: TYPE.usage, source: /\b(gpu|graphics|geforce|radeon|nvidia|arc)\b/i, label: /\bgpu\b.*\b(load|usage|utili[sz]ation)\b/i, prefer: [/gpu core load/i, /gpu utili[sz]ation/i, /gpu (core )?usage/i, /gpu d3d usage/i], avoid: null, named: true, excludes: /memory|\bmem\b|controller|video|\bbus\b|encod|decod|\bfan|copy|comput/i },
+		gpuLoad: { find: "gpu graphics card", type: TYPE.usage, source: /\b(gpu|graphics|geforce|radeon|nvidia|arc)\b/i, label: /\bgpu\b.*\b(load|usage|utili[sz]ation)\b/i, prefer: [/gpu core load/i, /gpu utili[sz]ation/i, /gpu (core )?usage/i, /gpu d3d usage/i], avoid: null, named: true, excludes: /memory|\bmem\b|controller|video|\bbus\b|encod|decod|\bfan|copy|comput/i },
 		// The card's own power: "GPU Power" (NVIDIA), "Total Board Power (TBP)"
 		// (AMD); never a limit, one rail of it or its memory.
-		gpuPower: { find: "gpu", type: TYPE.power, source: /\b(gpu|graphics|geforce|radeon|nvidia|arc)\b/i, label: /\bgpu\b.*\bpower\b|\bboard power\b/i, prefer: [/^gpu power$/i, /total board power/i, /asic power/i, /(core|chip|package) power/i], avoid: null, named: true, excludes: /limit|input|output|rail|misc|memory|\bmem\b|\bsoc\b|tdp/i },
-		cpuTemp: { find: "cpu", type: TYPE.temp, source: /\b(cpu|processor)\b/i, label: /\bcpu\b|tctl|tdie|package/i, prefer: [/tctl|tdie/i, /package/i, /^cpu$/i, /core max/i], avoid: /ccd|core \d|socket|vrm/i },
-		cpuUsage: { find: "cpu", type: TYPE.usage, source: /\b(cpu|processor)\b/i, label: /cpu usage|total cpu|max cpu/i, prefer: [/total cpu usage/i, /cpu usage/i], avoid: /thread|core \d/i },
-		cpuPower: { find: "cpu", type: TYPE.power, source: /\b(cpu|processor)\b/i, label: /package power|cpu power|ppt/i, prefer: [/package power/i, /cpu power/i], avoid: /core \d|soc|misc/i },
+		gpuPower: { find: "gpu graphics card", type: TYPE.power, source: /\b(gpu|graphics|geforce|radeon|nvidia|arc)\b/i, label: /\bgpu\b.*\bpower\b|\bboard power\b/i, prefer: [/^gpu power$/i, /total board power/i, /asic power/i, /(core|chip|package) power/i], avoid: null, named: true, excludes: /limit|input|output|rail|misc|memory|\bmem\b|\bsoc\b|tdp/i },
+		cpuTemp: { find: "cpu processor", type: TYPE.temp, source: /\b(cpu|processor)\b/i, label: /\bcpu\b|tctl|tdie|package/i, prefer: [/tctl|tdie/i, /package/i, /^cpu$/i, /core max/i], avoid: /ccd|core \d|socket|vrm/i },
+		cpuUsage: { find: "cpu processor", type: TYPE.usage, source: /\b(cpu|processor)\b/i, label: /cpu usage|total cpu|max cpu/i, prefer: [/total cpu usage/i, /cpu usage/i], avoid: /thread|core \d/i },
+		cpuPower: { find: "cpu processor", type: TYPE.power, source: /\b(cpu|processor)\b/i, label: /package power|cpu power|ppt/i, prefer: [/package power/i, /cpu power/i], avoid: /core \d|soc|misc/i },
 		cooling: { find: "cooling", type: TYPE.fan, source: /.*/, label: /fan|pump|aio/i, prefer: [/pump|aio/i, /cpu fan/i, /gpu fan/i], avoid: null },
 		// The PC's memory in use: HWiNFO's "Physical Memory Load", an Other
 		// reading (8), never the page file's "Virtual Memory Load" or a GPU's
@@ -426,7 +426,8 @@ self.hwModel = (() => {
 	/**
 	 * This PC's readings by role: the CPU's, the RAM's, each GPU's (`gpu` is
 	 * the one to start from: the first with its own temperature that is not
-	 * a processor's own graphics) and its fans and pumps. Every GPU's picks
+	 * a processor's own graphics) and its fans and pumps. A GPU's `short`
+	 * name is numbered when two cards share it. Every GPU's picks
 	 * come from that GPU alone, so two cards never mix; with one, a role it
 	 * lacks may sit elsewhere (a laptop's embedded controller). `find` maps
 	 * each pick's key, in the order a search suggests them, to the part's
@@ -447,6 +448,8 @@ self.hwModel = (() => {
 			const picks = gpus[0]?.picks ?? GPU_ROLES.map((role) => ({ role, key: null }));
 			gpus[0] = { name: gpus[0]?.name ?? "", picks: picks.map((p) => (p.key === null ? pick(p.role, notCpu) : p)) };
 		}
+		const names = gpus.map((g) => gpuName(g.name));
+		gpus.forEach((g, i) => (g.short = names.filter((name) => name === names[i]).length < 2 ? names[i] : `${names[i]} (${i + 1})`));
 		const warm = (g) => g.picks[0].key !== null;
 		const gpu = Math.max(0, gpus.findIndex((g) => warm(g) && !INTEGRATED_GPU.test(g.name)));
 		const fans = rankedFans(groups, used).map(({ reading, group }) => ({ role: "cooling", key: reading.key, label: reading.label, source: group.name, unit: reading.unit }));
@@ -507,7 +510,8 @@ self.hwModel = (() => {
 		const role = roleOfLabel(label, from.type);
 		const rows = localReadings(groups)
 			// Other and None name no kind of quantity: there the saved unit must agree.
-			.filter(({ reading }) => SHARED_MEMORY_KEY.test(reading.key) && reading.type === from.type && ((from.type > 0 && from.type < 8) || reading.unit === unit))
+			// The list in hand can be older than the preview and hold it still.
+			.filter(({ reading }) => reading.key !== key && SHARED_MEMORY_KEY.test(reading.key) && reading.type === from.type && ((from.type > 0 && from.type < 8) || reading.unit === unit))
 			.map(({ reading, group }) => {
 				const to = keyParts(reading.key);
 				const alike = [...from.sensor].findIndex((digit, i) => digit !== to.sensor[i]);
@@ -560,18 +564,18 @@ self.hwModel = (() => {
 		return (SHARED_MEMORY_KEY.test(key) && kinds[keyParts(key).type]) || T("pi.guide.lostReading", "a reading saved here");
 	}
 
+	/** The strip's graph or screen, as stored, draws `key`. Any part of it may
+	 * be junk the plugin reads past. */
+	const paneHolds = (pane, key) => [pane?.series, pane?.group?.keys].some((list) => Array.isArray(list) && list.some((s) => (s?.key ?? s) === key));
 	/** Where another reading is picked for the place `slot` a missing one sits
-	 * in: a list's search box, or the strip's section when the reading is on
-	 * none of the graphs the panel shows. */
+	 * in: a list's search box (a strip's screens share one: pi-strip.js brings
+	 * the screen up first), or the strip's section when no graph has it. */
 	function pickAtOf(settings, { key, slot }) {
 		if (slot === "rotation") return "pickerr-search";
 		if (slot !== "strip") return slot === "1" ? "picker-search" : `picker${slot}-search`;
-		// As stored, so any part of it may be junk the plugin reads past.
-		const listOf = (v) => (Array.isArray(v) ? v : []);
-		const { layout, panes } = settings.stripGroup?.config ?? {};
-		const holds = (pane) => listOf(pane?.series).some((s) => s?.key === key) || listOf(pane?.group?.keys).includes(key);
-		const at = listOf(panes).slice(0, layout === "split" ? 2 : 1).findIndex(holds);
-		return at < 0 ? "sec-strip" : `sp${at}-search`;
+		const { layout, panes, screens } = settings.stripGroup?.config ?? {};
+		if (layout === "split" && !paneHolds(panes?.[0], key)) return paneHolds(panes?.[1], key) ? "sp1-search" : "sec-strip";
+		return [panes?.[0], ...(Array.isArray(screens) ? screens : [])].some((pane) => paneHolds(pane, key)) ? "sp0-search" : "sec-strip";
 	}
 
 	/** How many keys and dials on screen a press reaches, "" when not known. */
@@ -589,8 +593,10 @@ self.hwModel = (() => {
 
 	/** A kind of reading in the words people search by, by HWiNFO's type. */
 	const KIND_WORDS = ["", "temp temperature", "voltage", "fan rpm", "current", "power", "clock speed", "usage load"];
+	/** A fan no part of the PC claims is one of the case's. */
+	const caseWords = ({ type, label }) => (type === TYPE.fan && !/pump|aio|cpu|gpu|psu/i.test(label) ? "case chassis" : "");
 	/** What a typed search looks through on a reading's row. */
-	const searchText = (group, reading, find) => `${group.name} ${reading.label} ${KIND_WORDS[reading.type] ?? ""} ${find.get(reading.key) ?? ""}`.toLowerCase();
+	const searchText = (group, reading, find) => `${group.name} ${reading.label} ${KIND_WORDS[reading.type] ?? ""} ${caseWords(reading)} ${find.get(reading.key) ?? ""}`.toLowerCase();
 
 	// --- what this key or dial needs next -------------------------------------
 
@@ -599,8 +605,9 @@ self.hwModel = (() => {
 	 * off, the reading is not gone. */
 	const sourceOff = (key, source) => source === "gadget" && SHARED_MEMORY_KEY.test(key);
 	/** The face's own words for a saved reading it cannot show
-	 * (src/ui/state-screens.ts), for every place in the panel that says so. */
-	const missingWord = (key, source) => (sourceOff(key, source) ? T("pi.guide.sharedMemoryOff", "Shared Memory off") : T("pi.guide.sensorMissing", "Sensor missing"));
+	 * (src/ui/state-screens.ts), for every place in the panel that says so;
+	 * `mode` is the Data source setting. */
+	const missingWord = (key, source, mode) => (mode !== "gadget" && sourceOff(key, source) ? T("pi.guide.sharedMemoryOff", "Shared Memory off") : T("pi.guide.sensorMissing", "Sensor missing"));
 
 	/** A stale Shared Memory age in words, from the plugin's evidence clock
 	 * (whole seconds). Coarser as it grows, so a long outage repaints the
@@ -719,7 +726,7 @@ self.hwModel = (() => {
 		// pick from. A dial in a strip draws its slice, not its own reading.
 		const [text, tone] = picked ? [`Live · ${from}`, "ok"] : [`HWiNFO ready · ${from}`, "muted"];
 		// The header speaks for the first reading alone, which may be live.
-		if (missing) return state("missing", ...(lostAt.slot === "1" ? [missingWord(lostAt.key, p.source), "warn"] : [text, tone]), { tone: "warn", ...lost });
+		if (missing) return state("missing", ...(lostAt.slot === "1" ? [missingWord(lostAt.key, p.source, source), "warn"] : [text, tone]), { tone: "warn", ...lost });
 		if (kind === "key" && !picked && settings.detailRole !== "back" && listed > 0) return state("empty", text, tone);
 		if (listed === 0) return state("no-readings", text, tone, { tone: "warn", lines: [NOTHING_LISTED], actions: [steps] });
 		// One line on every healthy Gadget panel; the plugin's whole account
@@ -754,12 +761,12 @@ self.hwModel = (() => {
 	 * null. A dial's line names its rotation and never the reading on the
 	 * dial: the header names that, and a step changes it, so the line has
 	 * one text through every step and never rewraps under one. */
-	function readingSummary(kind, settings, preview, labelOf) {
+	function readingSummary(kind, settings, preview, labelOf, mode) {
 		const primary = settings.readingKey;
 		if (!nonEmpty(primary)) return "No reading selected";
 		const name = preview?.reading?.label ?? labelOf(primary);
 		const own = typeof settings.label === "string" && settings.label.trim() !== "" ? settings.label.trim() : null;
-		if (preview?.missing === true || (name === null && preview?.state === "ok")) return missingWord(primary, preview.source);
+		if (preview?.missing === true || (name === null && preview?.state === "ok")) return missingWord(primary, preview.source, mode);
 		if (kind === "dial") {
 			// The runtime's rules (rotation.ts): groups count only when two or
 			// more hold a key no earlier group claimed; otherwise any stored
@@ -1658,7 +1665,7 @@ self.hwModel = (() => {
 
 	/**
 	 * The shell's guard for the global fields only the plugin writes
-	 * (readingLinks, calculatedReadings). The panel's settings store saves
+	 * (readingLinks, readingStandIns, calculatedReadings). The panel's settings store saves
 	 * the WHOLE global document on any shared edit, from its own copy, so
 	 * a copy taken before the plugin's commit would put the old field back.
 	 * While an apply is in flight the panel's whole-document writes are
@@ -1859,6 +1866,8 @@ self.hwModel = (() => {
 		statusOf,
 		standInsFor,
 		lostName,
+		savedUnder,
+		paneHolds,
 		savedAsWith,
 		rolesOf,
 		offersOf,

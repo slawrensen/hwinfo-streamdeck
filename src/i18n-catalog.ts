@@ -255,6 +255,7 @@ export const PANEL = {
 			shownInPlace: "Shown in its place on every page.",
 			inPlaceOf: "In place of {name}, which HWiNFO no longer lists.",
 			inPlaceOfMore: "In place of {name} and {count} more, which HWiNFO no longer lists.",
+			removeEverywhere: "Remove on every page",
 			seeLinks: "Reading links"
 		},
 		/** Sensor Dial panel, Strip section. */

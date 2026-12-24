@@ -23,7 +23,7 @@ import { CATALOGS, type PanelGroup, type PanelReading } from "./panel-catalogs";
 type Settings = Record<string, unknown>;
 type Status = { id: string; head: { text: string; tone: string; room?: string[] }; tone: string; lines: (string | string[])[]; actions: [string, string, string?][]; pickAt?: string; offer?: { from: string; rows: { key: string; label: string; source: string }[]; title: string; notes: string[]; pick: string } };
 type Model = {
-	readingSummary(kind: string, settings: Settings, preview: unknown, labelOf: (key: string) => string | null): string;
+	readingSummary(kind: string, settings: Settings, preview: unknown, labelOf: (key: string) => string | null, mode?: string): string;
 	displaySummary(kind: string, settings: Settings, globals: Settings, preview: unknown): string;
 	alertsSummary(kind: string, settings: Settings, preview: unknown): string;
 	keyInteractionSummary(settings: Settings, detailsSupported?: boolean | null): string;
@@ -72,7 +72,7 @@ type Model = {
 	lightTheme(bg: unknown): boolean;
 	STARS_TEXT: Record<string, [string, string]>;
 	TONE_TEXT: Record<string, [string, string]>;
-	rolesOf(groups: unknown): { gpus: { name: string }[]; gpu: number; find: Map<string, string> };
+	rolesOf(groups: unknown): { gpus: { name: string; short: string }[]; gpu: number; find: Map<string, string> };
 	offersOf(groups: unknown, options?: { gpu?: number; shown?: string[] }): { words: string; key: string; label: string; source: string }[];
 	gpuName(name: string): string;
 	standInsFor(groups: unknown, key: string, savedAs: unknown): { key: string; label: string; source: string }[];
@@ -760,13 +760,18 @@ describe("this PC's readings by role", () => {
 
 	it("starts from the card with its own temperature, not a processor's own graphics; the other GPU's rows are that GPU's alone", () => {
 		const { gpus, gpu } = model.rolesOf(CATALOGS.intel);
-		assert.deepEqual(gpus.map((g) => model.gpuName(g.name)), ["Intel UHD Graphics 770", "NVIDIA GeForce RTX 4070"]);
+		assert.deepEqual(gpus.map((g) => g.short), ["Intel UHD Graphics 770", "NVIDIA GeForce RTX 4070"]);
 		assert.equal(gpu, 1);
 		assert.ok(offers(CATALOGS.intel).includes("GPU temperature: GPU Temperature"));
 		const own = offers(CATALOGS.intel, { gpu: 0 });
 		assert.ok(own.includes("GPU usage: GPU D3D Usage") && !own.some((row) => /GPU temperature|GPU power/.test(row)), own.join(" | "));
 		assert.equal(own.length, 8, "further fans take the places it leaves");
 		assert.equal(own.filter((row) => row.startsWith("Fan or pump")).length, 3);
+	});
+
+	it("two cards of one name are numbered, a third of another is not", () => {
+		const card = (n: number, name: string): unknown => ({ name: `dGPU [#${n}]: ${name}: Example Maker`, readings: [{ key: `e000${n + 1}000:${n}:1000000`, label: "GPU Temperature", unit: "°C", type: 1 }] });
+		assert.deepEqual(model.rolesOf([card(0, "NVIDIA 16GB"), card(1, "NVIDIA 8GB"), card(2, "NVIDIA 16GB")]).gpus.map((g) => g.short), ["NVIDIA 16GB (1)", "NVIDIA 8GB", "NVIDIA 16GB (3)"]);
 	});
 
 	it("a CPU named after its own graphics is no GPU, and one GPU's missing role may sit elsewhere", () => {
@@ -885,7 +890,9 @@ describe("the words people search by", () => {
 		["ram", ["Physical Memory Load", "%"], ["Physical Memory Load", "%"]],
 		["memory usage", ["Physical Memory Load", "%"], ["Physical Memory Load", "%"]],
 		["cpu fan", ["CPU", "RPM"], ["CPU", "RPM"]],
-		["pump", ["PUMP SYS1", "RPM"], ["AIO Pump", "RPM"]]
+		["pump", ["PUMP SYS1", "RPM"], ["AIO Pump", "RPM"]],
+		["processor temperature", ["CPU (Tctl/Tdie)", "°C"], ["CPU Package", "°C"]],
+		["graphics card temp", ["GPU Temperature", "°C"], ["GPU Temperature", "°C"], ["GPU Temperature", "°C"]]
 	];
 	for (const [typed, amd, intel, swapped] of PHRASES) {
 		it(`"${typed}" shows the reading it means in the first three rows on each PC`, () => {
@@ -895,6 +902,15 @@ describe("the words people search by", () => {
 			}
 		});
 	}
+
+	it("a case or chassis fan is every fan no other part claims", () => {
+		for (const groups of [CATALOGS.amd, CATALOGS.intel]) {
+			const fans = found(groups, "fan rpm").filter((r) => r.unit === "RPM");
+			const board = [...new Set(fans.map((r) => r.label))].filter((label) => !/pump|cpu|gpu|psu/i.test(label));
+			assert.ok(board.length > 0);
+			for (const typed of ["case fan", "chassis fan"]) assert.deepEqual([...new Set(found(groups, typed).map((r) => r.label))], board, typed);
+		}
+	});
 
 	it("a word that means one part never brings up another's", () => {
 		assert.deepEqual(found(CATALOGS.amd, "pump").map((r) => r.label), ["PUMP SYS1", "PUMP SYS1"]);
@@ -982,6 +998,8 @@ describe("what the panel says a key or dial needs next", () => {
 		const off = says(live("gadget"), { readingKey: GONE }, { source: "gadget" });
 		assert.doesNotMatch(box(off), /HWiNFO is not sharing now/, "HWiNFO may well share: the setting is what stops it");
 		assert.deepEqual(offers(off), ["pair", "source"]);
+		assert.equal(off.head.text, "Sensor missing", "nor is Shared Memory off");
+		assert.equal(model.readingSummary("key", { readingKey: GONE }, { state: "ok", missing: true, source: "gadget" }, noLabel, "gadget"), "Sensor missing");
 	});
 
 	it("the header says what the face says first, for every state with no value", () => {
@@ -1026,6 +1044,13 @@ describe("what the panel says a key or dial needs next", () => {
 		assert.deepEqual([1, 2, 3, 4, 5, 6, 7, 8].map(named), ["a temperature", "a voltage", "a fan", "a current", "a power reading", "a clock", "a usage", "a reading"]);
 	});
 
+	it("a list from before the reading went never offers that reading in its own place", () => {
+		const settings = { readingKey: GONE, ...NAMED };
+		const old = { ...NEW, key: GONE };
+		const said = model.statusOf({ kind: "key", settings, preview: buildPreview(changed, settings, true, { kind: "key" }), tree: buildSensorTree(live("shared-memory", listing(reading, old))) });
+		assert.deepEqual([said.id, said.offer], ["missing", undefined]);
+	});
+
 	it("nothing is offered while the data is stopped or held, on another source, for a calculated reading, or before the list arrives", () => {
 		const settings = { readingKey: GONE, ...NAMED };
 		assert.equal(says({ state: "stale", snapshot: listing(reading, NEW), source: "shared-memory", staleForMs: 42_000 }, settings).offer, undefined);
@@ -1047,7 +1072,8 @@ describe("what the panel says a key or dial needs next", () => {
 		assert.equal(strip("whole", [{ series: [], group: { from: "list", keys: [GONE] } }]), "sp0-search");
 		assert.equal(strip("split", [{ series: [{ key: CPU }] }, { series: [{ key: GONE }] }]), "sp1-search");
 		for (const junk of [undefined, 7, "x", {}, [7], [{ series: {}, group: { keys: 7 } }], [{ series: [null] }]]) assert.equal(strip("split", junk as unknown[]), "sec-strip", JSON.stringify(junk));
-		assert.equal(strip("whole", [{ series: [] }], [{ series: [{ key: GONE }] }]), "sec-strip", "on another screen: the strip's own section");
+		assert.equal(strip("whole", [{ series: [] }], [{ series: [{ key: CPU }] }, { series: [{ key: GONE }] }]), "sp0-search", "on another screen: the one list they share");
+		assert.equal(strip("split", [{ series: [] }, { series: [] }], [{ series: [{ key: GONE }] }]), "sec-strip", "a split strip shows none of its screens");
 	});
 
 	it("a plugin that never answers is told apart from one still connecting", () => {

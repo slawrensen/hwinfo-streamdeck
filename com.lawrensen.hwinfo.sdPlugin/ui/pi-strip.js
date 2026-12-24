@@ -2595,6 +2595,15 @@
 		render();
 	}
 
+	// Under the header, a missing reading's "Pick another": where the screen
+	// on the strip does not draw it, the first one that does is shown.
+	hw.on("pick", (key) => {
+		if (!screensOn()) return;
+		const { panes, screens: more } = shownConfig ?? st.group.config;
+		const holding = screenList().filter(({ index }) => hw.model.paneHolds(index === 0 ? panes?.[0] : more?.[index - 1], key));
+		if (holding.length > 0 && !holding.some(({ id }) => id === viewId())) showScreen(holding[0].id);
+	});
+
 	const spokenName = (list, index) => screenNames(list)[index] ?? "";
 
 	/** Earlier and Later (Alt with an arrow): the screen on the strip moves

@@ -90,9 +90,24 @@ self.hwShell = (() => {
 		else next.stripGroup = strip.latest;
 		return next;
 	}
+	// A pasted copy waits for a choice in stripGroupPasted, the plugin's alone
+	// as well. The plugin's answer to the choice comes here directly, its
+	// document through the app, so a save made in between still carries the
+	// copy just chosen about, and stored again it would be asked about again.
+	// From the answer until the app sends a document without that copy, saves
+	// leave it out. A copy pasted since is never lost by that: the plugin puts
+	// back one that still waits.
+	let chosenAbout = null; // that copy's text
+	const noteAnswer = () => (chosenAbout = stripText(state.settings.stripGroupPasted) || chosenAbout);
+	function withoutChosenCopy(doc) {
+		if (chosenAbout === null || !isDoc(doc) || stripText(doc.stripGroupPasted) !== chosenAbout) return doc;
+		const next = { ...doc };
+		delete next.stripGroupPasted;
+		return next;
+	}
 	const setSettings = client.setSettings.bind(client);
 	client.setSettings = (raw) => {
-		const doc = withLatestStripGroup(raw);
+		const doc = withoutChosenCopy(withLatestStripGroup(raw));
 		state.writes += 1;
 		if (isDoc(doc)) state.settings = doc;
 		emit("settings", { origin: "local" });
@@ -135,6 +150,7 @@ self.hwShell = (() => {
 		const doc = ev?.payload?.settings;
 		if (!isDoc(doc)) return;
 		if (kind === "dial") noteStripGroup(doc.stripGroup);
+		if (stripText(doc.stripGroupPasted) !== chosenAbout) chosenAbout = null;
 		state.settings = doc;
 		emit("settings", { origin: "echo" });
 	});
@@ -243,6 +259,7 @@ self.hwShell = (() => {
 		} else if ((p.event === "stripState" || p.event === "stripEditResult") && kind === "dial") {
 			if (typeof p.context === "string" && state.context !== "" && p.context !== state.context) return;
 			if ("stored" in p) noteStripGroup(p.stored);
+			if (p.op === "resolve" && p.ok === true) noteAnswer();
 			emit(p.event, p);
 		}
 		scheduleRender();

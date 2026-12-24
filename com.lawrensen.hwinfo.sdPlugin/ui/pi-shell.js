@@ -462,10 +462,13 @@ self.hwShell = (() => {
 	// restart shows the defaults again, one press on Open all from
 	// everything open. The panels' HTML starts with data-folds-pending, so
 	// the sections are hidden from the very first paint until the plugin
-	// answers; a remembered fold never flashes the defaults first. The wait
-	// is capped at 600 ms after the panel connects (the round trip measured
-	// about 320 ms in the Stream Deck app on the owner's deck, 2026-09-26),
-	// and at 1.5 s overall for a plugin that never connects.
+	// answers; a remembered fold never flashes the defaults first. Two
+	// waits, each capped from the event it is about: 1.5 s for the socket
+	// to open, then 600 ms for the plugin to answer (the round trip measured
+	// about 320 ms in the Stream Deck app on the owner's deck, 2026-09-26).
+	// The app's connect call only starts the socket opening: counted from
+	// there, a slow start used up the answer's time and the defaults showed
+	// first.
 	// The groups inside Advanced (details.hw-sub) fold and are remembered
 	// the same way; "How this works" help is not a section and is neither.
 	const sections = Array.from(document.querySelectorAll("details.hw-sec[id], details.hw-sub[id]"));
@@ -493,10 +496,13 @@ self.hwShell = (() => {
 	};
 	if (sections.length === 0) foldsReady("none");
 	else {
-		setTimeout(() => foldsReady("timeout"), 1500);
-		client.getConnectionInfo().then(() => {
+		const opening = setTimeout(() => foldsReady("timeout"), 1500);
+		client.getConnectionInfo().then(async () => {
 			performance.mark("hw-connected");
-			client.send("sendToPlugin", { event: "getPanelFolds", kind });
+			// Settles once the open socket has taken the question.
+			await client.send("sendToPlugin", { event: "getPanelFolds", kind });
+			performance.mark("hw-folds-asked");
+			clearTimeout(opening);
 			setTimeout(() => foldsReady("timeout"), 600);
 		});
 	}

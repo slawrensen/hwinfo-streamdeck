@@ -337,7 +337,7 @@ export class SensorDialAction extends SingletonAction<DialSettings> {
 			sendToPanel: (payload) => {
 				if (streamDeck.ui.action?.manifestId === this.manifestId) void streamDeck.ui.sendToPropertyInspector(payload);
 			},
-			log: (message) => streamDeck.logger.warn(message)
+			log: (message, level) => streamDeck.logger[level ?? "warn"](message)
 		};
 	}
 

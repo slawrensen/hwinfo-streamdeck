@@ -21,6 +21,8 @@ import { StripController, type StripDialHandle, type StripHost } from "../src/st
 import { stripGroupKey } from "../src/strip/registry";
 import { MIN_FRAME_MS, type SchedulerClock } from "../src/strip/scheduler";
 import { stripGroupOf } from "../src/strip/settings";
+import { loadPanelModels } from "./panel-models";
+import { panelPage } from "./panel-page";
 import { ruleRuntime, type RuleRuntime, type Spec } from "./strip-rule-runtime";
 import { NO_SHARED_LOOKS, setSharedLooks, staleLooksReset } from "../src/ui/shared-looks";
 
@@ -112,6 +114,8 @@ type Rig = {
 	readonly settings: Map<string, Record<string, unknown>>;
 	readonly claims: [string, boolean][];
 	readonly panel: JsonValue[];
+	/** What the runtime logged: [level, line]. */
+	readonly logged: [string, string][];
 	readonly interest: Map<string, readonly HistoryInterest[]>;
 	readonly history: HistoryStore;
 	readonly dials: Map<string, FakeDial>;
@@ -132,6 +136,7 @@ function rig(options: { devices?: Record<string, DeviceCapabilities>; ids?: stri
 	const settings = new Map<string, Record<string, unknown>>();
 	const claims: [string, boolean][] = [];
 	const panel: JsonValue[] = [];
+	const logged: [string, string][] = [];
 	const interest = new Map<string, readonly HistoryInterest[]>();
 	const history = new HistoryStore({ now: () => clock.t });
 	const dials = new Map<string, FakeDial>();
@@ -156,7 +161,8 @@ function rig(options: { devices?: Record<string, DeviceCapabilities>; ids?: stri
 			}
 		},
 		panelContext: () => r.panelContext,
-		sendToPanel: (payload) => panel.push(payload)
+		sendToPanel: (payload) => panel.push(payload),
+		log: (line, level) => logged.push([level ?? "warn", line])
 	};
 	const ctl = new StripController(host, { clock, capabilities: { get: (id) => devices[id] ?? deriveCapabilities({}) }, mintId: () => ids.shift() ?? "ffffffffffffffffffffffffffffffff" });
 	Object.assign(r, {
@@ -165,6 +171,7 @@ function rig(options: { devices?: Record<string, DeviceCapabilities>; ids?: stri
 		settings,
 		claims,
 		panel,
+		logged,
 		interest,
 		history,
 		dials,
@@ -197,6 +204,56 @@ function rig(options: { devices?: Record<string, DeviceCapabilities>; ids?: stri
 		}
 	});
 	return r as Rig;
+}
+
+/** The shipped panel of the dial `context` (test/panel-page.ts), with the
+ * app between it and the strip runtime. The app keeps the last document
+ * either side wrote and hands the panel's to the plugin; the plugin's
+ * messages reach the panel at once, and its own writes only when `echo`
+ * delivers them (the next few, or all), as they were written. */
+async function shippedPanel(t: Rig, context: string): Promise<{ save(field: string, value: unknown): Promise<void>; ask(payload: Record<string, unknown>): Promise<void>; echo(next?: number): Promise<void>; paste(doc: Record<string, unknown>): Promise<void> }> {
+	const dial = t.dials.get(context) as FakeDial;
+	let told = t.panel.length;
+	let echoed = dial.writes.length;
+	const toPlugin = (doc: Record<string, unknown>): void => {
+		t.settings.set(context, doc);
+		t.ctl.settingsChanged(context, structuredClone(doc));
+	};
+	const page = panelPage({
+		kind: "dial",
+		context,
+		now: () => t.clock.t,
+		sent: (event, payload) => {
+			if (event === "setSettings") toPlugin(payload);
+			else if (event === "sendToPlugin" && typeof payload.event === "string" && payload.event.startsWith("strip")) t.ctl.handlePi(context, payload);
+		}
+	});
+	const { useSettings, streamDeckClient } = page.globals.SDPIComponents as { useSettings(field: string, cb: undefined, debounce: null): [unknown, (value: unknown) => Promise<void>]; streamDeckClient: { send(event: string, payload: unknown): Promise<void> } };
+	/** What the plugin said since, before any echo of its writes. */
+	const tell = async (): Promise<void> => {
+		while (told < t.panel.length) await page.deliver("sendToPropertyInspector", t.panel[told++]);
+	};
+	const ask = async (payload: Record<string, unknown>): Promise<void> => {
+		await streamDeckClient.send("sendToPlugin", payload);
+		await tell();
+	};
+	t.panelContext = context;
+	await page.connect(t.settings.get(context) ?? {});
+	await ask({ event: "stripGet" });
+	return {
+		ask,
+		save: async (field, value) => {
+			await useSettings(field, undefined, null)[1](value);
+			await tell();
+		},
+		echo: async (next = Number.POSITIVE_INFINITY) => {
+			for (const until = echoed + next; echoed < dial.writes.length && echoed < until; echoed++) await page.deliver("didReceiveSettings", { settings: dial.writes[echoed] });
+		},
+		paste: async (doc) => {
+			toPlugin(doc);
+			await tell();
+		}
+	};
 }
 
 /** An independent Sensor Dial's own settings (never touched by the strip). */
@@ -313,6 +370,44 @@ describe("strip runtime: create, edit and the single writer", () => {
 		assert.equal(stale.rev, 2, "the answer carries the current revision");
 		assert.equal((stale.config as JsonObject).panes instanceof Array, true);
 		assert.equal(t.allWrites(), writes, "a refused edit writes nothing");
+	});
+
+	it("a newer version's fields in the strip's formats survive the panel's own Decimals row, twice in a row, and a stale save's repair", () => {
+		// The shipped panel: the working copy it edits, one row's change, the edit it sends.
+		const { hwModel, hwStripModel } = loadPanelModels<{ workingOf(config: unknown): Record<string, unknown>; diffOps(before: unknown, after: unknown): unknown[] }, { patchReadingFormat(map: unknown, keys: string[], key: string, patch: object): { next: unknown } }>();
+		const decimalsRow = (config: unknown, decimals: string): unknown[] => {
+			const working = hwStripModel.workingOf(config);
+			return hwStripModel.diffOps(working, { ...working, readingFormats: hwModel.patchReadingFormat(working.readingFormats, [CPU], CPU, { decimals }).next });
+		};
+		const t = rig();
+		const dials = plusRow(t);
+		const made = created(t, dials[0] as FakeDial, "whole");
+		// A newer version wrote the strip: its own field in both formats.
+		const newer = structuredClone(t.settings.get("a0")?.stripGroup) as { rev: number; config: Record<string, unknown> };
+		newer.rev = 2;
+		newer.config.readingFormats = { [CPU]: { decimals: "2", laterFormat: { keep: 1 } }, [GPU]: { decimals: "1", laterFormat: { keep: 2 } } };
+		for (const d of dials) t.ctl.disappear(d.id, d.coordinates.column);
+		for (const d of dials) t.appear(d, { ...t.settings.get(d.id), stripGroup: structuredClone(newer) });
+		t.flush();
+		const expected = (decimals: string): unknown => ({ [CPU]: { decimals, laterFormat: { keep: 1 } }, [GPU]: { decimals: "1", laterFormat: { keep: 2 } } });
+		const formats = (d: FakeDial): unknown => ((d.writes.at(-1)?.stripGroup as JsonObject).config as JsonObject).readingFormats;
+
+		const state = t.request("a0", { event: "stripGet" });
+		const one = t.request("a0", { event: "stripEdit", opId: "e1", groupId: made.groupId, baseRev: 2, patch: decimalsRow((state.group as JsonObject).config, "0") });
+		assert.equal(one.ok, true, JSON.stringify(one));
+		for (const d of dials) assert.deepEqual(formats(d), expected("0"), d.id);
+		// The next change starts from the plugin's answer.
+		const two = t.request("a0", { event: "stripEdit", opId: "e2", groupId: made.groupId, baseRev: 3, patch: decimalsRow(one.config, "3") });
+		assert.equal(two.ok, true, JSON.stringify(two));
+		for (const d of dials) assert.deepEqual(formats(d), expected("3"), d.id);
+
+		// A panel save from before both edits: the strip's copy goes back whole.
+		const writes = t.allWrites();
+		const stale = { ...t.settings.get("a1"), label: "edited", stripGroup: structuredClone(newer) };
+		t.settings.set("a1", stale);
+		t.ctl.settingsChanged("a1", stale);
+		assert.equal(t.allWrites(), writes + 1);
+		assert.deepEqual([dials[1]?.writes.at(-1)?.label, formats(dials[1] as FakeDial)], ["edited", expected("3")]);
 	});
 
 	it("one bad operation refuses the whole patch", () => {
@@ -1057,6 +1152,94 @@ describe("strip runtime: a dial that appears with another copy of a strip alread
 		assert.deepEqual(stripOf(u, "a0"), [1, "5m", "trend", null]);
 	});
 
+	/** A dial with a pasted copy waiting, its panel open and up to date. */
+	async function asking(): Promise<{ t: Rig; rest: FakeDial[]; z: FakeDial; pasted: Record<string, unknown>; panel: Awaited<ReturnType<typeof shippedPanel>>; foreign(): unknown }> {
+		const t = rig();
+		const { rest, z, pasted } = pastedOnto(t);
+		t.clock.advance(1000);
+		const panel = await shippedPanel(t, "z2");
+		await panel.echo();
+		const foreign = (): unknown => (t.request("z2", { event: "stripGet" }).self as JsonObject).foreign;
+		assert.notEqual(foreign(), null, "the panel asks");
+		return { t, rest, z, pasted, panel, foreign };
+	}
+	it("an answer the plugin refuses leaves the question, and a panel save leaves it too", async () => {
+		const { t, pasted, panel, foreign } = await asking();
+		await panel.ask({ event: "stripResolve", opId: "r1", groupId: "ffffffffffffffffffffffffffffffff", use: "group" });
+		const writes = t.allWrites();
+		await panel.save("labelMode", "fixed");
+		assert.deepEqual(t.settings.get("z2"), { ...keptApart(pasted), labelMode: "fixed" });
+		assert.notEqual(foreign(), null);
+		assert.equal(t.allWrites(), writes, "nothing to repair");
+	});
+
+	for (const [name, use] of [
+		["Keep the strip's setup", "group"],
+		["Use this dial's copy", "thisDial"]
+	] as const) {
+		it(`${name}: a panel save made before the answer's document arrives does not ask again`, async () => {
+			const { t, rest, pasted, panel, foreign } = await asking();
+			await panel.ask({ event: "stripResolve", opId: "r1", use });
+			// The dial without the question: its own fields, and the pasted setup
+			// as the strip's, one revision up, when the person chose it.
+			const answered: Record<string, unknown> = { ...withoutStrip(pasted), ...(use === "group" ? {} : { stripGroup: { ...(pasted.stripGroup as object), rev: 4 } }) };
+			assert.deepEqual(t.settings.get("z2"), answered);
+			const writes = t.allWrites();
+			await panel.save("labelMode", "fixed");
+			assert.deepEqual(t.settings.get("z2"), { ...answered, labelMode: "fixed" }, "the edit, and nothing of the settled question");
+			assert.equal(foreign(), null, "nothing is asked");
+			await panel.echo();
+			await panel.save("showStats", true);
+			assert.equal("stripGroupPasted" in (t.settings.get("z2") ?? {}), false);
+			assert.equal(foreign(), null);
+			assert.equal(t.allWrites(), writes, "and the plugin had nothing to repair");
+			assert.deepEqual(rest.map((d) => stripGroupOf(t.settings.get(d.id)?.stripGroup)?.config.window), use === "group" ? ["5m", "5m", "5m"] : ["15m", "15m", "15m"]);
+		});
+
+		it(`${name}: the dial's own step from just before the answer, arriving after it, does not bring the question back`, async () => {
+			const { t, z, panel, foreign } = await asking();
+			// Auto cycle writes the dial's whole document, the waiting copy in it.
+			const stepped = { ...(t.settings.get("z2") as JsonObject), readingKey: GPU };
+			t.settings.set("z2", stepped);
+			void z.setSettings(stepped);
+			await panel.ask({ event: "stripResolve", opId: "r1", use });
+			await panel.echo(1);
+			await panel.save("labelMode", "fixed");
+			const stored = t.settings.get("z2") ?? {};
+			assert.deepEqual([stored.readingKey, stored.labelMode, "stripGroupPasted" in stored, foreign()], [GPU, "fixed", false, null]);
+			assert.equal(stripGroupOf(stored.stripGroup)?.config.window, use === "group" ? undefined : "15m", "and the setup chosen stays");
+		});
+
+		// Pasted again after Keep, the same copy is a new question; after Use
+		// this dial's copy it is the strip's own setup, one revision old.
+		for (const rev of use === "group" ? [3, 9] : [9]) {
+			for (const late of [false, true]) {
+				it(`${name}, then ${rev === 3 ? "the same copy" : "another copy"} pasted there${late ? " before the answer's document arrives" : ""}: a panel save leaves that question as it is`, async () => {
+					const { t, z, pasted, panel, foreign } = await asking();
+					await panel.ask({ event: "stripResolve", opId: "r1", use });
+					if (!late) await panel.echo();
+					const again = { ...pasted, stripGroup: { ...(pasted.stripGroup as object), rev } };
+					await panel.paste(structuredClone(again));
+					if (!late) await panel.echo();
+					const waiting = { groupId: (pasted.stripGroup as { id: string }).id, rev };
+					assert.deepEqual(foreign(), waiting, "a new question");
+					const writes = z.writes.length;
+					await panel.save("labelMode", "fixed");
+					const stored = t.settings.get("z2") ?? {};
+					assert.deepEqual([stored.labelMode, stored.stripGroupPasted], ["fixed", again.stripGroup], "the edit, and the copy that waits now");
+					assert.deepEqual(foreign(), waiting);
+					// A panel that has not seen the new paste may leave it out: the plugin
+					// puts it back, once.
+					assert.ok(z.writes.length <= writes + (late ? 1 : 0), `${z.writes.length - writes} plugin writes for one save`);
+					// Answered in its turn, neither copy comes back.
+					await panel.ask({ event: "stripResolve", opId: "r2", use: "group" });
+					await panel.save("showStats", true);
+					assert.deepEqual([(t.settings.get("z2") ?? {}).showStats, "stripGroupPasted" in (t.settings.get("z2") ?? {}), foreign()], [true, false, null]);
+				});
+			}
+		}
+	}
+
 	it("a pasted dial added to the strip from another dial's panel within the second joins with the strip's setup, its copy still waiting", () => {
 		const t = rig();
 		const { rest, z, id, pasted } = pastedOnto(t);
@@ -1389,6 +1572,55 @@ describe("strip runtime: a dial that appears with another copy of a strip alread
 			assert.equal(t2.ctl.claims("a0"), true);
 			assert.equal(t2.allWrites(), 0, "a restart writes nothing");
 		}
+	});
+});
+
+describe("strip runtime: the log says once in which order the app reports two pages", () => {
+	const NEW_FIRST = ["info", "Page order: a Sensor Dial appeared at a column another one still held, so the app reported the new page first"];
+	const OLD_FIRST = ["info", "Page order: a Sensor Dial appeared at a column another one had just left, so the app reported the old page first"];
+	const leave = (t: Rig, page: readonly FakeDial[]): void => page.forEach((d) => t.ctl.disappear(d.id, d.coordinates.column));
+	/** A page of four independent dials, on screen for a minute. */
+	function onScreen(device = "devA"): { t: Rig; page: FakeDial[] } {
+		const t = rig();
+		const page = plusRow(t, device);
+		t.clock.advance(60_000);
+		return { t, page };
+	}
+
+	it("the new page's dials before the old page's are gone", () => {
+		const { t, page } = onScreen();
+		const next = plusRow(t, "devA", "b");
+		leave(t, page);
+		assert.deepEqual(t.logged, [NEW_FIRST], "one line for four dials");
+		// The other way round later: its own line, and each only once a run.
+		t.clock.advance(60_000);
+		leave(t, next);
+		t.clock.advance(249);
+		const back = plusRow(t, "devA", "a");
+		assert.deepEqual(t.logged, [NEW_FIRST, OLD_FIRST]);
+		plusRow(t, "devA", "c");
+		leave(t, back);
+		assert.deepEqual(t.logged, [NEW_FIRST, OLD_FIRST]);
+		assert.equal(t.allWrites(), 0);
+	});
+
+	it("nothing when no page took another's place", () => {
+		const { t, page } = onScreen();
+		// A start, a dial shown again, two dials that swap places, and a deck
+		// that comes back.
+		page.forEach((d) => t.ctl.appear(d, t.settings.get(d.id)));
+		t.appear(new FakeDial("a0", "devA", 1), individual(0));
+		t.appear(new FakeDial("a1", "devA", 0), individual(1));
+		t.ctl.deviceGone("devA");
+		page.forEach((d) => t.ctl.appear(d, t.settings.get(d.id)));
+		// The same dials leave and return; another page comes later; another deck has its own columns.
+		leave(t, page);
+		page.forEach((d) => t.ctl.appear(d, t.settings.get(d.id)));
+		plusRow(t, "devB", "b");
+		leave(t, page);
+		t.clock.advance(250);
+		plusRow(t, "devA", "c");
+		assert.deepEqual(t.logged, []);
 	});
 });
 

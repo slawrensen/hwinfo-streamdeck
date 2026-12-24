@@ -5221,7 +5221,7 @@
 			ownLooksUse.textContent = USE_WORDS();
 		};
 		ownLooksUse?.addEventListener("blur", disarmUse);
-		ownLooksUse?.addEventListener("click", (ev) => {
+		ownLooksUse?.addEventListener("click", async (ev) => {
 			if (ownLooksUse.dataset.armed !== "true") {
 				ownLooksUse.dataset.armed = "true";
 				ownLooksUse.textContent = ARMED_WORDS();
@@ -5231,6 +5231,12 @@
 			}
 			if ((ev?.detail ?? 0) > 1 || performance.now() - useArmedAt < 450) return;
 			disarmUse();
+			// The link goes with the line; focus stays in the section.
+			sharedLookEl.focus();
+			// The count goes up from the stored one, so the press waits for the
+			// shared settings: before they arrive the panel holds none, and a
+			// count back at 1 would let older looks outlive the next presses.
+			await hw.globalsReady;
 			// Both pairs take what is shown (only a field that differs is
 			// staged), and the generation goes up, in one write.
 			const globals = hw.state.globals ?? {};
@@ -5247,8 +5253,6 @@
 				if (now.tone !== shared.tone) stage[`${kind}SkyColor`](shared.tone);
 			}
 			saveGen(model.looksGenOf(globals.looksResetGen) + 1);
-			// The link goes with the line; focus stays in the section.
-			sharedLookEl.focus();
 			setTimeout(askCount, 150);
 		});
 		renderShared();
@@ -7322,6 +7326,7 @@
 			// the old five-second window, so a screen reader user missed it.
 			let armedAt = 0;
 			let armedValue = ""; // the document the arm was for
+			let writing = false; // a confirmed Replace is still to be written
 			// Leaving the button or editing the well disarms, and the note
 			// then says nothing happened, so no stale "press again" stays
 			// behind (round 3, R09).
@@ -7337,6 +7342,7 @@
 			button?.addEventListener("blur", () => disarm());
 			el.addEventListener("input", () => disarm());
 			return async (ev) => {
+				if (writing) return;
 				const detail = ev.detail;
 				const pressedAt = performance.now();
 				if (!dirty.has(el)) await fillWell(el);
@@ -7373,9 +7379,16 @@
 				// Names come off here, whether this build wrote them or a person
 				// typed them: what lands in settings is keys alone. A document
 				// that never carried a name passes through unchanged.
-				write(mapReadingKeys(doc, bareKey));
-				say(`Replaced the ${what} settings; reloading the panel.`);
-				setTimeout(() => window.location.reload(), 350);
+				// The write waits for the shared settings when they have not arrived
+				// (below), so Replaced and the reload wait for the write: a reload
+				// before it would drop it.
+				writing = true;
+				say(`Replacing the ${what} settings.`);
+				write(mapReadingKeys(doc, bareKey)).then(() => {
+					writing = false;
+					say(`Replaced the ${what} settings; reloading the panel.`);
+					setTimeout(() => window.location.reload(), 350);
+				});
 			};
 		};
 		document.getElementById("config-key-copy")?.addEventListener("click", copy(configKeyEl));

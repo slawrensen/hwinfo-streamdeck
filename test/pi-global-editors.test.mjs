@@ -645,6 +645,27 @@ describe("the shell holds the panel's own shared saves while the plugin commits 
 		assert.deepEqual(m.globalWrites.at(-1).readingLinks, backup, "and the splice does not come back on the next save");
 	});
 
+	// The answer comes after the 3 s hold in both: a Replace made after the
+	// hold ended, and one made just before it ends. The panel reloads 350 ms
+	// after a Replace, so the answer still finds it open.
+	for (const { restoreAt, answerAt } of [{ restoreAt: 3650, answerAt: 3750 }, { restoreAt: 2900, answerAt: 3100 }]) {
+		it(`Replace with a backup ${restoreAt} ms after a Link press stays, though the press is answered at ${answerAt} ms`, async () => {
+			const backup = { theme: "void", readingLinks: [{ sharedMemory: SM_CPU, gadget: G_CPU, unit: "°C", sensorType: 1 }], laterShared: { keep: 7 } };
+			const m = mount({ globals: backup });
+			m.deliverInitial();
+			await m.advance(0);
+			void m.shell().applyGlobalField({ event: "applyLink", op: "link", sharedMemory: "f0001234:0:1000002", gadget: G_GPU, baseSignature: "s0" });
+			const apply = lastRead(m, "applyLink");
+			await m.advance(restoreAt);
+			m.sandbox.SDPIComponents.streamDeckClient.setGlobalSettings(structuredClone(backup), { explicit: true });
+			await m.advance(answerAt - restoreAt);
+			const next = [...backup.readingLinks, { sharedMemory: "f0001234:0:1000002", gadget: G_GPU, unit: "°C", sensorType: 1 }];
+			m.feed({ event: "linkApplied", requestId: apply.requestId, ok: true, field: "readingLinks", previous: backup.readingLinks, previousPresent: true, next, signature: "s1" });
+			await m.advance(240);
+			assert.deepEqual(m.globalWrites, [backup], "one write, the backup as chosen, and nothing after it");
+		});
+	}
+
 	it("a deleted calculated reading is said to be no longer defined, never to return from HWiNFO", async () => {
 		const m = mount({ settings: { readingKey: CALC } });
 		m.deliverInitial();

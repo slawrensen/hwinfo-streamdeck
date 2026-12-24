@@ -45,6 +45,7 @@ import { tickSignature } from "../detail/tick-signature";
 import { deviceCapabilities, type DeviceCapabilities } from "../devices";
 import { IDLE_GESTURE, routeGesture, type GestureState } from "../gestures";
 import type { HistoryReader, HistoryWindowId } from "../history/types";
+import type { Reading } from "../hwinfo/types";
 import type { PollerStatus } from "../poller";
 import { hashId, trace, traceEnabled } from "../recorder";
 import { artPlace, paintArt } from "../ui/deck-art";
@@ -203,8 +204,8 @@ const MAX_PANEL_CHARS = 64 * 1024;
 const PLACE_TAKEN_MS = 250;
 /** Hidden groups whose view is kept at most. */
 const KEPT_CAP = 64;
-/** Labels remembered for readings that go missing; bounded. */
-const LABEL_CAP = 256;
+/** Readings remembered for when they go missing; bounded. */
+const SEEN_CAP = 256;
 /** The open panel's strip state is pushed at most this often on data. */
 const PANEL_PUSH_MS = 1000;
 /** Panel drafts remembered across member panels: at most this many
@@ -236,7 +237,13 @@ export class StripController implements StripPiPort {
 	private readonly groups = new Map<string, RuntimeGroup>();
 	private readonly kept = new Map<string, { readonly at: number; readonly view: GroupView; readonly drawn: StripConfigV1 | null }>();
 	private readonly claimed = new Set<string>();
-	private readonly labels = new Map<string, string>();
+	/** Each reading as HWiNFO last listed it: one that goes keeps its name,
+	 * and a format saved under its paired source's key. */
+	private readonly seen = new Map<string, Reading>();
+	private readonly remembered = {
+		labelOf: (key: string): string | undefined => this.seen.get(key)?.label,
+		linkedOf: (key: string): readonly string[] | undefined => this.seen.get(key)?.linkedKeys
+	};
 	private readonly drafts = new Map<string, StripDraftSpec>();
 	private readonly memos = new Map<string, Memo>();
 	/** Per context, a copy held apart on appear: the timer that settles it,
@@ -439,7 +446,7 @@ export class StripController implements StripPiPort {
 	/** One poller tick. Only a tick that carries new data moves the frame
 	 * time; a held tick changes nothing on the strip. */
 	onTick(status: PollerStatus): void {
-		if (status.state !== "unavailable" && this.groups.size > 0) this.noteLabels(status);
+		if (status.state !== "unavailable" && this.groups.size > 0) this.noteReadings(status);
 		// The automatic screen cycle is timed on poll ticks, held ones too.
 		for (const group of this.groups.values()) this.cycleTick(group, status);
 		const signature = `${tickSignature(status)}:h${this.host.history.revision}`;
@@ -815,7 +822,7 @@ export class StripController implements StripPiPort {
 			const window = paneWindowOf(config, p);
 			const windowMs = WINDOW_MS[window];
 			const frame = config.panes[p].style === "group" ? groupFrameOf(config.panes[p], status) : undefined;
-			const derived = paneSeriesInputs(config, encoders, p, { status, history: this.host.history, now: source.frozenAt, labelOf: (key) => this.labels.get(key) }, bucketPx, frame?.keys);
+			const derived = paneSeriesInputs(config, encoders, p, { status, history: this.host.history, now: source.frozenAt, ...this.remembered }, bucketPx, frame?.keys);
 			const width = historyWidthFor(config, encoders, p, bucketPx, tileGridFor(config.panes[p], derived.map((d) => d.name)));
 			const series = derived.map((d) => {
 				const old = source.series.find((s) => s.key === d.key);
@@ -1025,7 +1032,7 @@ export class StripController implements StripPiPort {
 		}
 		const alerts = group.alerts.marks;
 		const snapshot = status.state === "unavailable" ? null : status.snapshot;
-		const label = this.now() < group.nameUntil ? screenLabelOf(screens[at] as StripPaneV1, at, count, snapshot, (key) => this.labels.get(key), { fahrenheit: stored.fahrenheit }) : undefined;
+		const label = this.now() < group.nameUntil ? screenLabelOf(screens[at] as StripPaneV1, at, count, snapshot, this.remembered.labelOf, { fahrenheit: stored.fahrenheit }) : undefined;
 		return { count, at, alerts, ...(label === undefined ? {} : { label }) };
 	}
 
@@ -1080,7 +1087,7 @@ export class StripController implements StripPiPort {
 		const status = this.host.status();
 		const snapshot = status.state === "unavailable" ? null : status.snapshot;
 		const at = group === undefined ? 0 : screenIndexOf(stored, group.view);
-		const screens = screensOf(stored).map((pane, index) => ({ screenId: keys[index] as string, name: pane.name ?? "", autoName: autoScreenName(pane, snapshot, (k) => this.labels.get(k), { fahrenheit: stored.fahrenheit }), style: pane.storedStyle ?? pane.style, index }));
+		const screens = screensOf(stored).map((pane, index) => ({ screenId: keys[index] as string, name: pane.name ?? "", autoName: autoScreenName(pane, snapshot, this.remembered.labelOf, { fahrenheit: stored.fahrenheit }), style: pane.storedStyle ?? pane.style, index }));
 		const cycling = stored.screenCycle !== undefined && screenCountOf(stored) >= 2;
 		return { screens, screen: keys[at] as string, screenCycle: stored.screenCycle ?? null, cycleHeld: cycling && group !== undefined && this.cycleHeld(group, status) };
 	}
@@ -1406,7 +1413,7 @@ export class StripController implements StripPiPort {
 		if (pv.mode === "paused" && pv.group !== undefined) return tileGridFor(pane, pv.series.map((s) => s.name));
 		const status = this.host.status();
 		const snapshot = status.state === "unavailable" ? undefined : status.snapshot;
-		return tileGridFor(pane, this.groupKeysOf(group, p).map((key) => snapshot?.byKey.get(key)?.label ?? this.labels.get(key) ?? ""));
+		return tileGridFor(pane, this.groupKeysOf(group, p).map((key) => snapshot?.byKey.get(key)?.label ?? this.remembered.labelOf(key) ?? ""));
 	}
 
 	private syncTriggers(group: RuntimeGroup, state: StripGroupState): void {
@@ -1445,10 +1452,10 @@ export class StripController implements StripPiPort {
 	}
 
 	private sources(): FrameSources {
-		return { status: this.host.status(), history: this.host.history, now: this.frameTime(), labelOf: (key) => this.labels.get(key) };
+		return { status: this.host.status(), history: this.host.history, now: this.frameTime(), ...this.remembered };
 	}
 
-	private noteLabels(status: Extract<PollerStatus, { state: "ok" | "stale" }>): void {
+	private noteReadings(status: Extract<PollerStatus, { state: "ok" | "stale" }>): void {
 		for (const group of this.groups.values()) {
 			const config = this.registry.group(group.key)?.authority?.config;
 			if (config === undefined) continue;
@@ -1457,11 +1464,10 @@ export class StripController implements StripPiPort {
 			const panes = config.layout === "whole" ? screensOf(config) : activePanes(config);
 			const keys = [...panes.flatMap((pane) => pane.series.map((s) => s.key)), ...group.groupFrames.flatMap((frame) => frame?.keys ?? [])];
 			for (const key of keys) {
-				const label = status.snapshot.byKey.get(key)?.label;
-				if (label === undefined || this.labels.get(key) === label) continue;
-				this.labels.delete(key);
-				this.labels.set(key, label);
-				while (this.labels.size > LABEL_CAP) this.labels.delete(this.labels.keys().next().value as string);
+				const reading = status.snapshot.byKey.get(key);
+				if (reading === undefined) continue;
+				this.seen.set(key, reading);
+				while (this.seen.size > SEEN_CAP) this.seen.delete(this.seen.keys().next().value as string);
 			}
 		}
 	}

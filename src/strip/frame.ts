@@ -127,6 +127,8 @@ export type FrameSources = {
 	readonly now: number;
 	/** The last label the plugin saw for a key, for a reading that is gone. */
 	readonly labelOf?: (key: string) => string | undefined;
+	/** The keys it answered to then (StripSeriesInput.linkedKeys). */
+	readonly linkedOf?: (key: string) => readonly string[] | undefined;
 };
 
 /** The series inputs of one pane at the frame time. */
@@ -151,9 +153,10 @@ export function paneSeriesInputs(config: StripConfigV1, encoders: StripEncoders,
 		// says why instead of leaving an empty graph.
 		const noRoom = history === undefined && sources.history.refused?.(s.key, window) === true;
 		const value = reading?.value;
+		const linkedKeys = reading === undefined ? sources.linkedOf?.(s.key) : reading.linkedKeys;
 		return {
 			key: s.key,
-			...(reading?.linkedKeys === undefined ? {} : { linkedKeys: reading.linkedKeys }),
+			...(linkedKeys === undefined ? {} : { linkedKeys }),
 			name: names[i] as string,
 			unit: reading?.unit ?? history?.unit ?? "",
 			state,

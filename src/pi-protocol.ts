@@ -9,7 +9,7 @@ import type { DialAlertView } from "./alerts/dial";
 import { NORMAL_SHOWN } from "./alerts/engine";
 import { instantAlert } from "./alerts/instant";
 import { immediateLevel, legacyLimitUnit, type KeyAlertPanel } from "./alerts/key-alerts";
-import { alertFlags, DEFAULT_COMMAND_SNOOZE_MS, legacyApplies, parseAlertConfig, readingRuleOf, ruleFor, valueInUnit, type AlertSettings } from "./alerts/rules";
+import { alertFlags, DEFAULT_COMMAND_SNOOZE_MS, legacyApplies, parseAlertConfig, readingRuleOf, ruleFor, unitsCompare, valueInUnit, type AlertSettings } from "./alerts/rules";
 import type { ShownAlert } from "./alerts/types";
 import { detailDensityOf, detailModeOf, detailRoleOf, pressBehaviorOf } from "./detail/detail-settings";
 import { detailProfileFor, type ManagedDetailProfile, type SlotCell } from "./detail/managed-profiles";
@@ -167,8 +167,8 @@ type PreviewEffective = {
 	typeAccents: boolean;
 	dataUnits: string;
 	/** Parsed thresholds in display units; applies says they judge the
-	 * reading; scopeUnit is the dial's stamp in the unit the dial shows those
-	 * readings in (°C is °F with °F on). */
+	 * reading; scopeUnit is the unit of the readings a dial's cover, as the
+	 * dial shows them (°C is °F with °F on). */
 	alert: { level: string; warn: number | null; crit: number | null; below: boolean; unit: string | null; applies: boolean; scopeUnit: string | null };
 	layout?: { chosen: string; drawn: string };
 	press?: { behavior: string; role: string | null; detailMode: string; density: number };
@@ -632,7 +632,11 @@ function effectiveOf(settings: PreviewSettings, kind: "key" | "dial" | undefined
 	const applies = live !== undefined && legacyApplies(legacy, kind === "dial" ? "dial" : "key", { unit: live.unit, value: live.nativeValue }, fahrenheit);
 	// The Alerts line names a dial's scope in the unit the dial shows those
 	// readings in: °C is °F with °F on, or once HWiNFO itself reports °F.
-	const scopeUnit = kind !== "dial" || typeof legacy.scope !== "string" ? null : live !== undefined && applies ? live.displayUnit : convertUnit(0, legacy.scope, fahrenheit).unit;
+	// alertUnit names it, unless an edit of the bar's ends moved that to a
+	// unit the limits were not typed in (rules.ts legacyCovers).
+	const typedIn = legacy.displayUnit;
+	const scope = typeof legacy.scope === "string" && (typedIn === undefined || unitsCompare(typedIn, legacy.scope)) ? legacy.scope : typedIn;
+	const scopeUnit = kind !== "dial" || scope === undefined ? null : live !== undefined && applies ? live.displayUnit : convertUnit(0, scope, fahrenheit).unit;
 	// Warn at and Critical at (a key's and a dial's alike) are in the unit
 	// they were typed in once the panel stamped it (alertDisplayUnit,
 	// converted across °C and °F), else in the displayed unit exactly as

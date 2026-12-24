@@ -5,8 +5,8 @@
  * Saved settings keep their 1.7.1 meaning. The legacy pair (warnValue,
  * critValue, alertBelow, plus the dial's alertUnit) stays in charge wherever
  * no per-reading rule exists: on a key it covers the first reading only, in
- * the displayed unit; on a dial it covers every reading thresholdsApplyTo
- * admits. A per-reading rule in `alertRules` is filed under a stable reading
+ * the displayed unit; on a dial it covers the readings legacyCovers admits.
+ * A per-reading rule in `alertRules` is filed under a stable reading
  * key. Limits of either kind whose unit is on record are only ever compared
  * in that unit, converted across °C and °F: on any other unit they stand
  * down instead of silently reinterpreting their numbers.
@@ -307,17 +307,19 @@ function walkKeys(reading: Pick<Reading, "key" | "linkedKeys">): string[] {
 }
 
 /** Whether the legacy pair covers a reading, numbers aside: a key's first
- * reading only, a dial's readings in alertUnit, compared exactly as the
- * 1.7.1 dial does (absent covers every unit, a value that is not a string
- * covers none). alertUnit is HWiNFO's own unit, so HWiNFO switched between °C and °F takes
- * every temperature out of it: a pair whose typed unit is on record follows
- * them, converted (ruleUnitFor). One without keeps 1.7.1's scope, because
- * its numbers would be read in a unit nobody typed them in. */
+ * reading only; on a dial, the readings in the unit the pair was typed in
+ * once that is on record, converted across °C and °F (ruleUnitFor). It is
+ * not alertUnit then: that also follows an edit of Bar from or Bar to made
+ * on another reading, and HWiNFO's own switch between °C and °F takes every
+ * temperature out of it. A pair with no unit on record keeps alertUnit
+ * exactly as the 1.7.1 dial compares it (absent covers every unit, a value
+ * that is not a string covers none), because its numbers would be read in a
+ * unit nobody typed them in. */
 function legacyCovers(legacy: LegacyAlertPair, kind: "key" | "dial", reading: Pick<Reading, "unit">, slot: number): boolean {
 	if (kind === "key") return slot === 0;
-	const scope = legacy.scope;
-	if (scope !== undefined && typeof scope !== "string") return false;
-	return thresholdsApplyTo(scope, reading.unit) || (scope !== undefined && legacy.displayUnit !== undefined && unitsCompare(scope, reading.unit));
+	const { displayUnit, scope } = legacy;
+	if (displayUnit !== undefined) return unitsCompare(displayUnit, reading.unit);
+	return (scope === undefined || typeof scope === "string") && thresholdsApplyTo(scope, reading.unit);
 }
 
 /** Whether the legacy pair judges a key's first reading, or a dial's
@@ -340,7 +342,7 @@ export function readingRuleOf(config: AlertConfig, reading: Pick<Reading, "key" 
  * 1. an `alertRules` entry found through [key, ...linkedKeys], exact key
  *    first;
  * 2. otherwise the legacy pair: a key's first reading only (slot 0), a
- *    dial's readings in alertUnit (legacyCovers);
+ *    dial's readings in the unit it covers (legacyCovers);
  * 3. otherwise null.
  * A rule with neither warn nor crit is null: an entry with no usable limit
  * means no alert for that reading, it does not fall back to the legacy pair.

@@ -13,7 +13,6 @@ import {
 	DEFAULT_COMMAND_SNOOZE_MS,
 	alertFlags,
 	alertObservation,
-	
 	parseAlertConfig,
 	parseAlertDwellMs,
 	parseAlertRules,
@@ -426,12 +425,14 @@ describe("validation notes", () => {
 		assert.deepEqual(codes({ alertRules: { k: { warn: "80" } } }, cpu), ["unit-not-captured"]);
 	});
 
-	it("notes Warn at and Critical at typed for a unit the reading no longer reports, on a key and on a dial", () => {
+	it("notes Warn at and Critical at typed for a unit a key's reading no longer reports; on a dial that reading is outside them", () => {
 		const typed: AlertSettings = { critValue: "85", alertDisplayUnit: "°C", alertDisplayUnitFor: { crit: "85" } };
+		const notes = alertFlags(parseAlertConfig(typed), "key", reading("k", "RPM", 1450), 0, false);
+		assert.deepEqual(notes.map((flag) => flag.code), ["unit-mismatch"]);
+		assert.equal(notes[0]?.message, "These limits were set for °C. This reading now reports RPM, so they are off until you edit them");
+		assert.deepEqual(codes(typed, reading("k", "RPM", 1450), "dial"), []);
+		assert.equal(ruleFor(parseAlertConfig(typed), "dial", reading("k", "RPM", 1450), 0), null);
 		for (const kind of ["key", "dial"] as const) {
-			const notes = alertFlags(parseAlertConfig(typed), kind, reading("k", "RPM", 1450), 0, false);
-			assert.deepEqual(notes.map((flag) => flag.code), ["unit-mismatch"], kind);
-			assert.equal(notes[0]?.message, "These limits were set for °C. This reading now reports RPM, so they are off until you edit them");
 			assert.deepEqual(codes(typed, cpu, kind), [], `${kind}: in its own unit`);
 			assert.deepEqual(codes(typed, cpu, kind, 0, true), [], `${kind}: °F converts`);
 			assert.deepEqual(codes({ critValue: "85" }, reading("k", "RPM", 1450), kind), [], `${kind}: saved before 1.8, no unit on record`);

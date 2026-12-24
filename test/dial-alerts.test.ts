@@ -461,6 +461,19 @@ describe("a dial's limits when HWiNFO itself changes between °C and °F", () =>
 		assert.equal(faceOf(unstamped, status), faceOf({ readingKey: T1, rotationKeys: [T1, T2, FAN] }, status));
 		assert.equal(faceOf({ ...typedInC, barMin: "30", barMax: "90" }, status), faceOf(typedInC, status), "30 to 90 °C is no range for a bar in °F");
 	});
+
+	it("an edit of Bar from or Bar to made on a fan moves the bar's reach, not the limits typed on a temperature", () => {
+		// The plugin stamps alertUnit from the reading the bar was edited on.
+		const settings: DialSettings = { ...typedInC, barMax: "2000", alertUnit: "RPM" };
+		const values: Values = { [T1]: 96, [T2]: 81, [FAN]: 900 };
+		assert.deepEqual(levelsOf(settings, ok(values)), ["crit", "warn", "normal"]);
+		assert.deepEqual(levelsOf(settings, okInF(values)), ["crit", "warn", "normal"]);
+		assert.equal(faceOf(settings, ok(values)), faceOf(typedInC, ok(values)), "a temperature's bar keeps its own ends and draws the limits");
+		const onFan = { ...settings, readingKey: FAN };
+		assert.equal(faceOf(onFan, ok(values)), faceOf({ readingKey: FAN, barMax: "2000" }, ok(values)), "the fan's bar ends at 2000 and draws no limit");
+		// Limits with no typed unit on record go where alertUnit goes, as before.
+		assert.deepEqual(levelsOf({ ...settings, alertDisplayUnitFor: undefined }, ok(values)), ["normal", "normal", "crit"]);
+	});
 });
 
 describe("Bar from and Bar to are typed as the panel's help says", () => {
@@ -1017,14 +1030,18 @@ describe("the panel preview's reading alert (dial)", () => {
 		assert.equal(alertOf({ ...typedInC, readingKey: FAN }, okInF({ [FAN]: 900 }))?.alert.applies, false);
 	});
 
-	it("says the dial's limits do not apply while they stand down for their typed unit, so Separate limits copies none of them", () => {
+	it("names the unit limits were typed in as their reach after a bar edit on a fan, so Separate limits copies them on a temperature alone", () => {
 		// Typed in °C, then Bar from edited on the fan: alertUnit follows the
 		// bar's edit, and the limits are still 80 °C.
-		const settings = { readingKey: FAN, warnValue: "80", alertUnit: "RPM", alertDisplayUnit: "°C", alertDisplayUnitFor: { warn: "80" } };
-		const effective = buildPreview(status, settings, false, { kind: "dial" }).effective;
-		assert.deepEqual([effective?.alert.applies, effective?.alert.level], [false, "normal"], "900 RPM is not past 80 °C");
-		assert.deepEqual([effective?.readingAlert?.legacyApplies, effective?.readingAlert?.level], [false, "normal"]);
-		assert.deepEqual(effective?.readingAlert?.flags.map((f) => f.code), ["unit-mismatch"]);
+		const settings = { warnValue: "80", alertUnit: "RPM", alertDisplayUnit: "°C", alertDisplayUnitFor: { warn: "80" } };
+		const onReading = (readingKey: string, fahrenheit = false) => buildPreview(status, { ...settings, readingKey, fahrenheit }, false, { kind: "dial" }).effective;
+		const fan = onReading(FAN);
+		assert.deepEqual(fan?.alert, { level: "normal", warn: 80, crit: null, below: false, unit: "°C", applies: false, scopeUnit: "°C" }, "900 RPM is not past 80 °C");
+		assert.deepEqual([fan?.readingAlert?.legacyApplies, fan?.readingAlert?.level, fan?.readingAlert?.flags], [false, "normal", []]);
+		assert.equal(onReading(FAN, true)?.alert.scopeUnit, "°F", "the unit a °F dial shows those readings in");
+		const temperature = onReading(T1);
+		assert.deepEqual(temperature?.alert, { level: "warn", warn: 80, crit: null, below: false, unit: "°C", applies: true, scopeUnit: "°C" });
+		assert.equal(temperature?.readingAlert?.legacyApplies, true);
 	});
 
 	it("is a dial payload only: a key's preview carries none", () => {

@@ -351,6 +351,8 @@ html:not(.docs-js) .hero-gallery figure + figure { margin-top: 28px; }
 	.main-content blockquote { padding: 13px 16px; }
 	.main-content table { font-size: var(--font-ui); }
 	.main-content th, .main-content td { font-size: inherit !important; padding: 11px 12px; min-width: 124px; }
+	/* Three columns fit a 360px phone; :where keeps a reference table's own widths. */
+	.main-content :is(th, td):where(:first-child:nth-last-child(3), :first-child:nth-last-child(3) ~ *) { min-width: 96px; padding-inline: 8px; }
 	.page-toc ul { columns: 1; }
 	.page-toc a { min-height: 44px; }
 	.docs-footer { font-size: var(--font-small); }

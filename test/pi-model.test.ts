@@ -11,7 +11,7 @@ import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { gadgetReadingKey } from "../src/hwinfo/gadget-identity";
-import type { HwinfoUnavailableReason, SensorSnapshot } from "../src/hwinfo/types";
+import { SensorType, type HwinfoUnavailableReason, type SensorSnapshot } from "../src/hwinfo/types";
 import { buildPreview, buildSensorTree, type PreviewSettings, type PreviewStrip } from "../src/pi-protocol";
 import { parsePollInterval, type PollerStatus } from "../src/poller";
 import { rotationGroupsOf } from "../src/rotation";
@@ -23,7 +23,7 @@ import { missingReadingScreen, statusDialText } from "../src/ui/state-screens";
 import { CATALOGS, type PanelGroup, type PanelReading } from "./panel-catalogs";
 
 type Settings = Record<string, unknown>;
-type Status = { id: string; head: { text: string; tone: string; room?: string[] }; tone: string; lines: (string | string[])[]; actions: [string, string, string?][]; pickAt?: string; offer?: { from: string; rows: { key: string; label: string; source: string }[]; title: string; notes: string[]; pick: string } };
+type Status = { id: string; head: { text: string; tone: string; room?: string[] }; tone: string; lines: (string | string[])[]; actions: [string, string, string?][]; pickAt?: string; offer?: { from: string; rows: { key: string; label: string; source: string }[]; notes: string[]; pick: string } };
 type Model = {
 	readingSummary(kind: string, settings: Settings, preview: unknown, labelOf: (key: string) => string | null, mode?: string): string;
 	displaySummary(kind: string, settings: Settings, globals: Settings, preview: unknown): string;
@@ -923,6 +923,24 @@ describe("the words people search by", () => {
 		}
 	});
 
+	it("a frame rate, a fan's speed, the card's memory, a drive and a download are found by the words people type", () => {
+		const group = (name: string, ...readings: [label: string, type: number, unit: string][]): PanelGroup => ({ name, readings: readings.map(([label, type, unit], i) => ({ key: `${name}:${i}`, label, type, unit })) }) as PanelGroup;
+		// HWiNFO's own names, from a PC with PresentMon, a graphics card, two kinds of drive entries and a network card.
+		const pc = [
+			group("PresentMon [game.exe]", ["Framerate Presented (avg)", SensorType.Other, "FPS"], ["Frame Time Presented (avg)", SensorType.Other, "ms"]),
+			group("dGPU [#0]: Example Graphics", ["GPU Memory Usage", SensorType.Usage, "%"], ["GPU D3D Memory Dedicated", SensorType.Other, "MB"], ["GPU Fan1", SensorType.Fan, "RPM"], ["GPU Clock", SensorType.Clock, "MHz"]),
+			group("S.M.A.R.T.: EXAMPLE SSD 2TB (123) [C:]", ["Drive Temperature", SensorType.Temperature, "°C"]),
+			group("Drive: EXAMPLE SSD 2TB (123) [C:]", ["Read Activity", SensorType.Usage, "%"]),
+			group("Network: Example Ethernet", ["Current DL rate", SensorType.Other, "KB/s"], ["Current UP rate", SensorType.Other, "KB/s"])
+		];
+		const shown = (typed: string): string[] => [...new Set(found(pc, typed).map((r) => r.label))];
+		assert.deepEqual(shown("fps"), ["Framerate Presented (avg)"]);
+		assert.deepEqual(shown("fan speed"), ["GPU Fan1"]);
+		assert.deepEqual(shown("vram"), ["GPU Memory Usage", "GPU D3D Memory Dedicated"]);
+		assert.deepEqual(shown("disk"), ["Drive Temperature", "Read Activity"]);
+		assert.deepEqual([shown("download"), shown("upload")], [["Current DL rate"], ["Current UP rate"]]);
+	});
+
 	it("a word that means one part never brings up another's", () => {
 		assert.deepEqual(found(CATALOGS.amd, "pump").map((r) => r.label), ["PUMP SYS1", "PUMP SYS1"]);
 		assert.deepEqual(found(CATALOGS.intel, "gpu temp").filter((r) => r.unit !== "°C"), []);
@@ -1032,15 +1050,14 @@ describe("what the panel says a key or dial needs next", () => {
 		assert.deepEqual(said.actions, [], "the way to pick another is under the offer");
 		assert.equal(said.offer?.from, GONE);
 		assert.deepEqual(said.offer?.rows.map(({ key, label, source }) => [key, label, source]), [[NEW.key, "GPU Temperature", "CPU [#0]: Example"]]);
-		assert.equal(said.offer?.title, "Show another in its place, on every page.");
-		assert.deepEqual(said.offer?.notes, ["Labels, colors and alerts stay.", ""], "no count from a plugin that has none");
+		assert.deepEqual(said.offer?.notes, ["It then shows on every page.", "Labels, colors and alerts stay.", ""], "no count from a plugin that has none");
 		assert.equal(said.offer?.pick, "Pick another for this key only");
 	});
 
 	it("says how many keys and dials on screen the press reaches, and how many more readings this key, dial or strip lacks", () => {
 		const reach = (keys: number, dials: number): string | undefined => {
 			const settings = { readingKey: GONE };
-			return model.statusOf({ kind: "key", settings, preview: { ...buildPreview(changed, settings, true, { kind: "key" }), uses: { keys, dials } }, tree: buildSensorTree(changed) }).offer?.notes[1];
+			return model.statusOf({ kind: "key", settings, preview: { ...buildPreview(changed, settings, true, { kind: "key" }), uses: { keys, dials } }, tree: buildSensorTree(changed) }).offer?.notes[2];
 		};
 		assert.deepEqual([reach(4, 1), reach(1, 0), reach(0, 3)], ["On screen now: 4 keys and 1 dial.", "On screen now: 1 key.", "On screen now: 3 dials."]);
 		const more = Array.from({ length: 12 }, (_, i) => `e0002000:0:10000${(16 + i).toString(16)}`);

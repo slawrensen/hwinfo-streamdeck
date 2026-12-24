@@ -599,7 +599,7 @@ body[data-kind="control"] > .hw-lede {
 	flex-wrap: wrap;
 	align-items: center;
 	gap: 2px var(--hw-s2);
-	margin: var(--hw-s2) 0;
+	margin: 0 0 var(--hw-s2);
 	overflow-wrap: anywhere;
 }
 
@@ -614,6 +614,10 @@ body[data-kind="control"] > .hw-lede {
 .hw-guide-pick > .hw-guide-source {
 	flex-basis: 100%;
 	color: var(--hw-muted);
+}
+
+.hw-guide .hw-guide-notes {
+	margin-bottom: var(--hw-s1);
 }
 
 .hw-guide-notes > span {

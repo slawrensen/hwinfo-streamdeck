@@ -240,7 +240,7 @@ export const PANEL = {
 			keyMisses: "This key misses {count} more.",
 			dialMisses: "This dial misses {count} more.",
 			stripMisses: "This strip misses {count} more.",
-			showAnother: "Show another in its place, on every page.",
+			everyPage: "It then shows on every page.",
 			looksStay: "Labels, colors and alerts stay.",
 			onScreenNow: "On screen now: {list}.",
 			keysAndDials: "{keys} and {dials}",

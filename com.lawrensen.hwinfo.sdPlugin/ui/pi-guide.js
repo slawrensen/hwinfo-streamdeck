@@ -56,16 +56,14 @@
 	list.setAttribute("aria-labelledby", "guide-title");
 	const searchAll = add(card, "button", "hw-link", T("pi.guide.searchAll", "Search all readings"));
 	searchAll.dataset.reveal = "picker-search";
-	// What can show in place of a missing reading.
+	// What can show in place of a missing reading: the reading and its press
+	// first, as Fill is, then how far the press reaches.
 	const offer = add(root, "div", "hw-guide-card");
-	offer.setAttribute("role", "group");
-	offer.setAttribute("aria-labelledby", "offer-title");
-	const offerTitle = add(offer, "p", "hw-guide-title");
-	offerTitle.id = "offer-title";
-	// Each sentence keeps to its own line where both do not fit one.
-	const offerNotes = add(offer, "p", "hw-guide-notes");
-	const offerNote = [add(offerNotes, "span", ""), (offerNotes.append(" "), add(offerNotes, "span", ""))];
 	const picks = add(offer, "div", "");
+	// Each sentence keeps to its own line where they do not fit one.
+	const offerNotes = add(offer, "p", "hw-guide-notes");
+	offerNotes.id = "offer-notes";
+	const offerNote = [0, 1, 2].map(() => (offerNotes.append(" "), add(offerNotes, "span", "")));
 	const pickOther = add(offer, "button", "hw-link");
 	pickOther.dataset.statusAction = "pick";
 	// The line under Reading, while another reading shows in place of one.
@@ -282,13 +280,13 @@
 		add(row, "p", "", `${label} `).appendChild(document.createElement("span")).className = "hw-guide-value";
 		const show = add(row, "button", "hw-btn", T("pi.guide.showThis", "Show this instead"));
 		show.setAttribute("aria-label", `${show.textContent}: ${label}, ${source}`);
+		show.setAttribute("aria-describedby", offerNotes.id);
 		show.addEventListener("click", () => void place("set", { from, to: key }, "rows"));
 		add(row, "p", "hw-guide-source", source);
 		return row;
 	}
 	let offeredNow = "";
-	function renderOffer({ from, rows, title, notes, pick }) {
-		setText(offerTitle, title);
+	function renderOffer({ from, rows, notes, pick }) {
 		for (const [i, note] of offerNote.entries()) setText(note, notes[i]);
 		setText(pickOther, pick);
 		const now = JSON.stringify([from, rows]);

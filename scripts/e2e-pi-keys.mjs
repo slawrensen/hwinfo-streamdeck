@@ -717,10 +717,10 @@ try {
 			const shown = (el) => el !== null && el.getClientRects().length > 0;
 			const text = (el) => (shown(el) ? el.innerText.replace(/\\s+/g, " ").trim() : null);
 			const picks = [...document.querySelectorAll(".hw-guide-pick")].filter(shown);
-			const title = document.getElementById("offer-title");
+			const notes = document.getElementById("offer-notes");
 			const active = document.activeElement;
 			return {
-				box: text(document.getElementById("reading-status")), title: text(title), reach: text(title.nextElementSibling), bottom: Math.round(title.parentElement.getBoundingClientRect().bottom),
+				box: text(document.getElementById("reading-status")), notes: text(notes), bottom: Math.round(notes.parentElement.getBoundingClientRect().bottom),
 				picks: picks.map((p) => [...p.children].map((c) => c.innerText.replace(/\\s+/g, " ").trim())), names: picks.map((p) => p.querySelector("button").getAttribute("aria-label")), tall: picks.map((p) => Math.round(p.querySelector("button").getBoundingClientRect().height)),
 				cut: picks.flatMap((p) => [...p.querySelectorAll("p, span")]).filter((el) => el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).display !== "inline").length,
 				done: text(document.querySelector(".hw-guide-done p")), undo: shown(document.querySelector(".hw-guide-done button")), served: text(document.getElementById("reading-standin")),
@@ -734,8 +734,13 @@ try {
 		const one = { readingKey: TEMP, theme: "forest", warnValue: "40", readingFormats: { [TEMP]: { decimals: "2" } }, savedAs: { [TEMP]: label[TEMP] }, futureBlob: FUTURE_BLOB };
 		await openLost(one, { keysBeside: { ...others(1, { readingKey: TEMP }), other: { at: { column: 2, row: 0 }, settings: { readingKey: LOAD } } }, dialsBeside: [{ readingKey: cpu, rotationKeys: [cpu, TEMP] }] });
 		let l = await lost();
-		check("a missing reading is named by its saved label in the header and the box, says it may come back, and another is offered in its place on every page, with how many keys and dials on screen that reaches", l.head === "GPU Temperature / Saved reading" && l.box === "HWiNFO no longer lists GPU Temperature. If it comes back, it shows again by itself." && l.title === "Show another in its place, on every page." && l.reach === "Labels, colors and alerts stay. On screen now: 2 keys and 1 dial." && l.state === "Sensor missing", JSON.stringify(l));
+		check("a missing reading is named by its saved label in the header and the box, says it may come back, and another is offered in its place on every page, with how many keys and dials on screen that reaches", l.head === "GPU Temperature / Saved reading" && l.box === "HWiNFO no longer lists GPU Temperature. If it comes back, it shows again by itself." && l.notes === "It then shows on every page. Labels, colors and alerts stay. On screen now: 2 keys and 1 dial." && l.state === "Sensor missing", JSON.stringify(l));
 		check("the offer has its name and value, its whole source and a press; nothing is cut, wide or below the app's panel", same(l.picks, [["GPU Temperature 44.0 °C", "Show this instead", NEW_CARD]]) && same(l.names, [`Show this instead: GPU Temperature, ${NEW_CARD}`]) && l.cut === 0 && l.overflow === 0 && l.bottom <= SIZE[1] && l.tall.every((h) => h >= 24) && NEW_CARD.length >= 110, JSON.stringify(l));
+		check("a screen reader hears how far the press reaches before it is made", await b.evaluate(`document.getElementById(document.querySelector(${JSON.stringify(PRESS)}).getAttribute("aria-describedby"))?.textContent.includes("on every page")`));
+		// The panel's room in the app's normal window (as for Fill above).
+		await b.viewport(SIZE[0], 197);
+		check("in the app's normal window the press is whole in sight on a key, with no scroll", (await b.evaluate("scrollY")) === 0 && (await inView(PRESS)));
+		await b.viewport(...SIZE);
 		await mouse("mouseMoved", await at(PRESS));
 		await b.evaluate(`document.querySelector(${JSON.stringify(PRESS)}).focus()`);
 		await b.key("Tab");
@@ -746,7 +751,7 @@ try {
 		l = await lost();
 		check("a double click on Show this instead is one edit of the shared list, and no key is written; the theme that slid there is untouched", presses().length === 1 && same(stored(), [TEMP_PAIR]) && untouched(one), JSON.stringify({ presses: presses(), stored: stored(), wrote: wrote() }));
 		const inPlaceFace = compose(one, { ...sim.status(), snapshot: applyStandIns(swap, [TEMP_PAIR]) });
-		check("the row after it says where it shows, focus is on Undo, and the key keeps its own theme, limit and the format saved under the missing reading", l.done === "Shown in its place on every page." && l.undo && l.focus === "Undo" && l.title === null && /44\.00/.test(inPlaceFace) && (await face()) === inPlaceFace && l.state === "Live · Shared Memory", JSON.stringify(l));
+		check("the row after it says where it shows, focus is on Undo, and the key keeps its own theme, limit and the format saved under the missing reading", l.done === "Shown in its place on every page." && l.undo && l.focus === "Undo" && l.notes === null && /44\.00/.test(inPlaceFace) && (await face()) === inPlaceFace && l.state === "Live · Shared Memory", JSON.stringify(l));
 		await until("the reading list with the pair", () => b.evaluate(`document.getElementById("picker-search").value.startsWith("GPU Temperature")`));
 		check("the line under Reading says what it stands in for, and its button how far a press reaches", l.served === "In place of GPU Temperature, which HWiNFO no longer lists. Remove on every page", l.served);
 		const saveCount = sim.globalWrites.length;
@@ -755,7 +760,7 @@ try {
 		await b.evaluate("window.scrollTo(0, 0)");
 		await twice(UNDO);
 		l = await lost();
-		check("Undo takes the pair out again, once, and focus is back on the offer", presses().length === 2 && same(stored(), []) && l.title !== null && l.done === null && l.focus === "Show this instead" && sameDoc(sim.settings, one) && sim.writes.length === 0, JSON.stringify({ stored: stored(), l }));
+		check("Undo takes the pair out again, once, and focus is back on the offer", presses().length === 2 && same(stored(), []) && l.notes !== null && l.done === null && l.focus === "Show this instead" && sameDoc(sim.settings, one) && sim.writes.length === 0, JSON.stringify({ stored: stored(), l }));
 
 		// Remove, further down; the reading itself back while a press waits there.
 		await openLost(one, { globals: { readingStandIns: [TEMP_PAIR] } });
@@ -768,7 +773,7 @@ try {
 		sim.pushPreview();
 		await sleep(200);
 		l = await lost();
-		check("the missing reading back by itself: the box and the offer go, and focus moves on to the section, not to the page", l.title === null && l.box === "" && l.focus === "sec-reading summary" && l.state === "Live · Shared Memory", JSON.stringify(l));
+		check("the missing reading back by itself: the box and the offer go, and focus moves on to the section, not to the page", l.notes === null && l.box === "" && l.focus === "sec-reading summary" && l.state === "Live · Shared Memory", JSON.stringify(l));
 		check("and the reading list was asked for again, so the search box names it", await b.evaluate(`document.getElementById("picker-search").value.startsWith("GPU Temperature")`));
 
 		// A drive that sleeps and wakes while another shows in its place.
@@ -777,7 +782,7 @@ try {
 		sim.pushPreview();
 		await sleep(200);
 		l = await lost();
-		check("the missing reading back shows itself: no line, no card, and the pair stays stored for the next time", l.served === null && l.title === null && l.done === null && same(stored(), [TEMP_PAIR]) && /58\.00/.test(await face()), JSON.stringify(l));
+		check("the missing reading back shows itself: no line, no card, and the pair stays stored for the next time", l.served === null && l.notes === null && l.done === null && same(stored(), [TEMP_PAIR]) && /58\.00/.test(await face()), JSON.stringify(l));
 
 		// Refused, and no answer at all.
 		await openLost(one);
@@ -800,7 +805,7 @@ try {
 		sim.muteFill = true;
 		await b.click(PRESS);
 		await sleep(400);
-		check("while no answer comes the offer stands still", (await lost()).title !== null && (await lost()).done === null);
+		check("while no answer comes the offer stands still", (await lost()).notes !== null && (await lost()).done === null);
 		await b.click(PRESS);
 		await until("the plugin's silence", async () => (await lost()).done === "No answer from the plugin.");
 		check("a second press meanwhile sent nothing more, and nothing was stored", presses().length === 1 && stored() === null && untouched(one));
@@ -815,11 +820,11 @@ try {
 		sim.pushPreview();
 		await sleep(150);
 		l = await lost();
-		check("the change drawn before its answer takes nothing from under the press", l.state === "Live · Shared Memory" && l.title !== null && l.focus === "Show this instead", JSON.stringify(l));
+		check("the change drawn before its answer takes nothing from under the press", l.state === "Live · Shared Memory" && l.notes !== null && l.focus === "Show this instead", JSON.stringify(l));
 		sim.sendToPi({ event: "standInEdited", requestId: presses()[0].requestId, opId: presses()[0].opId, ok: true, reasonText: "", op: "set", field: "readingStandIns", previous: null, previousPresent: false, next: [TEMP_PAIR], signature: "of-the-new-list", standIns: { signature: "of-the-new-list", rows: [] } });
 		await sleep(150);
 		l = await lost();
-		check("and with the answer Undo takes its place, and the focus", l.title === null && l.undo && l.focus === "Undo", JSON.stringify(l));
+		check("and with the answer Undo takes its place, and the focus", l.notes === null && l.undo && l.focus === "Undo", JSON.stringify(l));
 		// Remove, refused, from further down the panel.
 		await openLost(one, { globals: { readingStandIns: [TEMP_PAIR] } });
 		sim.globals = { readingStandIns: [] };
@@ -845,7 +850,7 @@ try {
 		await b.click(PRESS);
 		await sleep(200);
 		l = await lost();
-		check("with both in place the line under Reading names one, counts the rest and leads to the list of them", l.title === null && l.done === "Shown in its place on every page." && l.served === "In place of GPU Temperature and 1 more, which HWiNFO no longer lists. Reading links" && stored().length === 2, JSON.stringify(l));
+		check("with both in place the line under Reading names one, counts the rest and leads to the list of them", l.notes === null && l.done === "Shown in its place on every page." && l.served === "In place of GPU Temperature and 1 more, which HWiNFO no longer lists. Reading links" && stored().length === 2, JSON.stringify(l));
 		await b.click("#reading-standin button");
 		const PAIRS = "#links-standins li";
 		await until("the list of pairs", () => b.evaluate(`document.getElementById("sec-links").open && document.querySelectorAll(${JSON.stringify(PAIRS)}).length === 2`));
@@ -857,13 +862,18 @@ try {
 		check("with no saved name the kind its key tells stands in the sentence, and the same number on the new card is offered", /^HWiNFO no longer lists a temperature saved here\./.test((await lost()).box) && (await lost()).picks.length === 1, JSON.stringify(await lost()));
 		await openLost({ readingKey: "e0002000:0:3000000", savedAs: { "e0002000:0:3000000": { label: "GPU Fan1", unit: "RPM" } } });
 		l = await lost();
-		check("with nothing to offer the box has the one way on", l.title === null && l.box === "HWiNFO no longer lists GPU Fan1. If it comes back, it shows again by itself. Pick another for this key only", JSON.stringify(l));
+		check("with nothing to offer the box has the one way on", l.notes === null && l.box === "HWiNFO no longer lists GPU Fan1. If it comes back, it shows again by itself. Pick another for this key only", JSON.stringify(l));
 
 		// A dial: one its rotation holds, and no picture to try.
 		const turning = { readingKey: cpu, rotationKeys: [cpu, TEMP, LOAD], savedAs: label, futureBlob: FUTURE_BLOB };
 		await openLost(turning, {}, "dial-configured");
 		l = await lost();
-		check("a dial whose rotation lacks two names the first and counts the other, and its links speak of the dial", l.box === "HWiNFO no longer lists GPU Temperature. If it comes back, it shows again by itself. This dial misses 1 more." && l.reach === "Labels, colors and alerts stay. On screen now: 1 dial." && l.state === "Live · Shared Memory" && l.bottom <= SIZE[1], JSON.stringify(l));
+		check("a dial whose rotation lacks two names the first and counts the other, and its links speak of the dial", l.box === "HWiNFO no longer lists GPU Temperature. If it comes back, it shows again by itself. This dial misses 1 more." && l.notes === "It then shows on every page. Labels, colors and alerts stay. On screen now: 1 dial." && l.state === "Live · Shared Memory" && l.bottom <= SIZE[1], JSON.stringify(l));
+		// A dial's picture makes the header 16 px taller: the press loses its
+		// lower edge there, and is still read and pressed.
+		await b.viewport(SIZE[0], 197);
+		check("in the app's normal window the press is seen and pressed on a dial, with no scroll", (await b.evaluate("scrollY")) === 0 && (await b.evaluate(`(() => { const press = document.querySelector(${JSON.stringify(PRESS)}); const r = press.getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2 + 4) === press; })()`)));
+		await b.viewport(...SIZE);
 		await twice(PRESS);
 		l = await lost();
 		check("one press puts another in its place, and the dial's own settings stay as they were", same(stored(), [TEMP_PAIR]) && presses().length === 1 && untouched(turning) && l.focus === "Undo" && l.picks[0]?.[0] === "GPU Utilization 3.00 %", JSON.stringify({ stored: stored(), l }));
@@ -871,6 +881,13 @@ try {
 		await b.click('.hw-guide [data-status-action="pick"]');
 		await until("the rotation's list", () => b.evaluate(`document.activeElement?.id === "pickerr-search"`));
 		const shownTick = `#pickerr-list .hw-row[data-at="${TEMP_PAIR.to}"] .hw-tick`;
+		// Saved before 1.9, so neither lost temperature has a name.
+		await openLost({ readingKey: cpu, rotationKeys: [cpu, TEMP, "e0002000:0:1000001"] }, {}, "dial-configured");
+		const chips = await b.evaluate(`[...document.querySelectorAll("#rotation-set .hw-set-chip.missing")].map((c) => c.innerText.replace(/\\s+/g, " ").trim())`);
+		check("two lost readings of one kind with no saved name are told apart in the rotation list", chips.length === 2 && chips[0] !== chips[1] && /no\. 1/.test(chips[0]) && /no\. 2/.test(chips[1]), JSON.stringify(chips));
+		await openLost(turning, { globals: { readingStandIns: [TEMP_PAIR] } }, "dial-configured");
+		await b.click('.hw-guide [data-status-action="pick"]');
+		await until("the rotation's list again", () => b.evaluate(`document.activeElement?.id === "pickerr-search"`));
 		check("where the reading shown is ticked: the set holds it as the missing one", await b.evaluate(`document.querySelector(${JSON.stringify(shownTick)}).checked`));
 
 		// The answer to a mouse press comes into view wherever the panel is

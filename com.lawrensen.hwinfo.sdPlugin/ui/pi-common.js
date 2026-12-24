@@ -15,7 +15,7 @@
 	// Build stamp: the panel names the code it actually runs, because the
 	// webview outlives on-disk refreshes and caches sub-resources. Read
 	// window.__hwPiVersion (or the console line) before trusting a repro.
-	const PI_BUILD = "1.9.0.0-6";
+	const PI_BUILD = "1.9.0.0-7";
 	window.__hwPiVersion = PI_BUILD;
 	console.log(`hwinfo PI build ${PI_BUILD}`);
 
@@ -454,12 +454,16 @@
 	 * ("#1" from "Drive [#1]: ...", "CPU" against "GPU", "980" against
 	 * "990"), shortened; when the sensor names give nothing apart, the
 	 * reading's place among its twins in HWiNFO's list. Every twin gets a
-	 * different tag. Null when the name is unique (round 3, R07; re-review
-	 * VY02, BY04, PY07). */
+	 * different tag; two HWiNFO no longer lists have no sensor name to tell
+	 * them apart, so they are numbered as this list holds them. Null when the
+	 * name is unique (round 3, R07; re-review VY02, BY04, PY07). */
 	function twinTagOf(key, scope, nameOf) {
 		const shown = nameOf(key);
 		const source = sourceNameOf(key);
-		if (source === null) return null;
+		if (source === null) {
+			const lost = scope.filter((k) => keyIsMissing(k) && nameOf(k) === shown);
+			return lost.length < 2 ? null : `no. ${lost.indexOf(key) + 1}`;
+		}
 		const twins = scope.filter((k) => !sameReading(k, key) && nameOf(k) === shown && sourceNameOf(k) !== null);
 		if (twins.length === 0) return null;
 		const words = (name) => name.split(/[\s:,()]+/).filter(Boolean).map((w) => w.replace(/^\[(#\d+)\]$/, "$1"));
@@ -480,10 +484,14 @@
 		return `no. ${order.indexOf(key) + 1}`;
 	}
 
+	/** What the tag says, spoken: the whole sensor name, or the number. */
+	const twinSpoken = (key, tag) => (sourceNameOf(key) === null ? `, ${tag}` : ` from ${sourceNameOf(key)}`);
+
 	/** A member's name as spoken and in tooltips: the shown name, plus its
 	 * sensor when another member shows the same name. */
 	function twinSpokenName(key, scope, nameOf) {
-		return twinTagOf(key, scope, nameOf) === null ? nameOf(key) : `${nameOf(key)} from ${sourceNameOf(key)}`;
+		const tag = twinTagOf(key, scope, nameOf);
+		return tag === null ? nameOf(key) : `${nameOf(key)}${twinSpoken(key, tag)}`;
 	}
 
 	/** Every member of the rotation, across groups: the scope in which two
@@ -500,8 +508,8 @@
 		const pill = document.createElement("span");
 		pill.className = "hw-chip-badge hw-chip-source";
 		pill.textContent = tag;
-		pill.title = source;
-		pill.setAttribute("aria-hidden", "true"); // spoken as "from <sensor>"
+		if (source !== null) pill.title = source;
+		pill.setAttribute("aria-hidden", "true"); // spoken by twinSpoken
 		return pill;
 	}
 
@@ -565,7 +573,7 @@
 			// "#1"; the sensor's full name follows it for screen readers.
 			const spoken = document.createElement("span");
 			spoken.className = "hw-sr-only";
-			spoken.textContent = ` from ${sourceNameOf(key)}`;
+			spoken.textContent = twinSpoken(key, tag);
 			option.append(spoken);
 		}
 		if (missing) option.append(missingPill());

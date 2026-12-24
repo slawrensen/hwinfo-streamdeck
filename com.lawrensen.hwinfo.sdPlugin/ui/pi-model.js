@@ -605,11 +605,24 @@ self.hwModel = (() => {
 	const gpuName = (name) => name.replace(/^\w*gpu \[#\d+\]:\s*/i, "").split(": ")[0];
 
 	/** A kind of reading in the words people search by, by HWiNFO's type. */
-	const KIND_WORDS = ["", "temp temperature", "voltage", "fan rpm", "current", "power", "clock speed", "usage load"];
+	const KIND_WORDS = ["", "temp temperature", "voltage", "fan speed rpm", "current", "power", "clock speed", "usage load"];
+	/** What people call a part or a rate HWiNFO names otherwise, looked for in
+	 * the source and the label together. */
+	const OTHER_WORDS = [
+		[/\bGPU( D3D)? Memory\b/i, "vram"],
+		[/^(S\.M\.A\.R\.T\.|Drive)[: ]/i, "disk"],
+		[/\bDL\b/, "download"],
+		[/\bUP\b/, "upload"]
+	];
 	/** A fan no part of the PC claims is one of the case's. */
 	const caseWords = ({ type, label }) => (type === TYPE.fan && !/pump|aio|cpu|gpu|psu/i.test(label) ? "case chassis" : "");
-	/** What a typed search looks through on a reading's row. */
-	const searchText = (group, reading, find) => `${group.name} ${reading.label} ${KIND_WORDS[reading.type] ?? ""} ${caseWords(reading)} ${find.get(reading.key) ?? ""}`.toLowerCase();
+	/** What a typed search looks through on a reading's row, its unit too: a
+	 * game's frame rate has FPS nowhere else. */
+	const searchText = (group, reading, find) => {
+		const named = `${group.name} ${reading.label}`;
+		const other = OTHER_WORDS.filter(([re]) => re.test(named)).map(([, word]) => word);
+		return [named, reading.unit, KIND_WORDS[reading.type], caseWords(reading), ...other, find.get(reading.key)].join(" ").toLowerCase();
+	};
 
 	// --- what this key or dial needs next -------------------------------------
 
@@ -717,7 +730,7 @@ self.hwModel = (() => {
 			const rows = p.state === "ok" && p.holding !== true && p.source === "shared-memory" && listed > 0 ? standInsFor(tree.groups, lostAt.key, settings.savedAs) : [];
 			// A Reading link carries a Gadget reading over to Shared Memory.
 			if (/^g2?:/.test(lostAt.key) && p.source === "shared-memory") lost.actions.push(["pair", "Link it to a Shared Memory reading"]);
-			if (rows.length > 0) lost.offer = { from: lostAt.key, rows, pick, title: T("pi.guide.showAnother", "Show another in its place, on every page."), notes: [T("pi.guide.looksStay", "Labels, colors and alerts stay."), reachText(p.uses)] };
+			if (rows.length > 0) lost.offer = { from: lostAt.key, rows, pick, notes: [T("pi.guide.everyPage", "It then shows on every page."), T("pi.guide.looksStay", "Labels, colors and alerts stay."), reachText(p.uses)] };
 			else lost.actions.push(listed === 0 ? steps : ["pick", pick, "link"]);
 		}
 
@@ -750,7 +763,7 @@ self.hwModel = (() => {
 		return state("ok", text, tone);
 	}
 
-	// Most labels an action keeps (src/saved-as.ts too).
+	// Most labels an action keeps.
 	const SAVED_AS_MAX = 64;
 	/**
 	 * `savedAs` for the save that puts the reading `key` on an action whose

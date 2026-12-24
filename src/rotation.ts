@@ -51,7 +51,11 @@ export function rotationReadings(setKeys: readonly string[] | undefined, current
 		// The provider's own entries, whichever spelling the selection is
 		// saved under: the selection resolves through indexOfKey, and a
 		// row's name, color and session never depend on what is selected.
-		return snapshot.readings.filter((r) => r.sensorIndex === current.sensorIndex);
+		const own = snapshot.readings.filter((r) => r.sensorIndex === current.sensorIndex);
+		// A selection another reading shows in place of (stand-ins.ts) is
+		// not a spelling of that reading, so no row answers to it: it takes
+		// that reading's place, under the saved key.
+		return current.standIn === undefined ? own : own.map((r) => (r.key === current.aliasOf ? current : r));
 	}
 	return snapshot.readings;
 }

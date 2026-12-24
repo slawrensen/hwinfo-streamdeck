@@ -25,6 +25,7 @@ import { PressEngine } from "../detail/press-engine";
 import { tickSignature } from "../detail/tick-signature";
 import type { DetailNavigator, DeviceDetailState } from "../detail/navigation";
 import { deviceCapabilities } from "../devices";
+import { drawnOnScreen, drawnReadingKeys } from "../drawn-readings";
 import type { HistoryWindowId } from "../history/types";
 import { parseHistoryWindow } from "../history/window";
 import { PageFill } from "../page-fill";
@@ -32,6 +33,7 @@ import { boundedFace, buildThemesPayload, forgetPanelFace, handlePiRequest, push
 import { poller, type PollerStatus } from "../poller";
 import { savedLabelOf } from "../saved-as";
 import { sortedJson } from "../sorted-json";
+import { runKeysOf } from "../hwinfo/stand-ins";
 import type { Reading, SensorSnapshot } from "../hwinfo/types";
 import { convertUnit, isStatMode, nextStatMode, parseThreshold, readingStatBadge, sharedStatBadge, statValue, type AlertLevel, type DecimalsSetting, type StatMode } from "../ui/format";
 import { computeGauge, drawnZones, ZONE_BG_BLEND } from "../ui/gauge";
@@ -304,6 +306,8 @@ export class SensorReadingAction extends SingletonAction<ReadingSettings> {
 
 	constructor(private readonly detailNavigator: DetailNavigator) {
 		super();
+		// The panel's count of the keys on screen that draw a reading.
+		drawnOnScreen("key", () => [...this.instances.values()].map((state) => drawnReadingKeys("key", state.settings)));
 		// Advanced, Shared defaults: the count line and "Use it everywhere".
 		registerLooksPort({
 			count: () => {
@@ -1007,7 +1011,7 @@ function composeFace(settings: ReadingSettings, status: PollerStatus, returnMark
 	// A Trend window draws its time axis; with none, or one the history
 	// budget refused, the strip keeps the recent-samples line.
 	const window = historyWindowOf(settings);
-	const timeline = window === undefined ? undefined : poller.history.view(primaryKey, window, KEY_TREND_WIDTH_PX, now, reading.linkedKeys);
+	const timeline = window === undefined ? undefined : poller.history.view(primaryKey, window, KEY_TREND_WIDTH_PX, now, runKeysOf(reading));
 	const band = snoozeBandOf(view, config, palette);
 	return renderReadingKey({
 		label: keyLabel(settings.label, reading.label),

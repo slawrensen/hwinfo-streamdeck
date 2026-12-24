@@ -27,10 +27,12 @@ import { composeDialSvg } from "../../src/actions/sensor-dial.ts";
 import { CalcEditor } from "../../src/editors/calc-editor.ts";
 import { EditorService } from "../../src/editors/editor-service.ts";
 import { LinkEditor } from "../../src/editors/link-editor.ts";
+import { StandInEditor } from "../../src/editors/stand-in-editor.ts";
 import { GlobalSettingsWriter } from "../../src/global-writer.ts";
 import { mintCalculatedId, parseCalculatedReadings, withCalculatedReadings } from "../../src/hwinfo/calculated.ts";
 import { ReadingCatalog } from "../../src/hwinfo/link-pairing.ts";
 import { applyReadingLinks, parseReadingLinks } from "../../src/hwinfo/reading-links.ts";
+import { applyStandIns, parseStandIns } from "../../src/hwinfo/stand-ins.ts";
 import { HwinfoError } from "../../src/hwinfo/types.ts";
 import { PageFill } from "../../src/page-fill.ts";
 import { PanelFoldMemory, panelKindOf } from "../../src/panel-folds.ts";
@@ -142,10 +144,12 @@ export async function startPiSim({ httpPort, wsPort, tickMs = 0, extraRoutes = {
 	};
 	seedHistory();
 
-	// The published view the plugin derives: links, then calculated
-	// readings, from the shared document. With neither stored it is the
-	// fixture snapshot itself, so every older fixture renders as before.
-	const derived = (snapshot) => withCalculatedReadings(applyReadingLinks(snapshot, parseReadingLinks(sim.globals.readingLinks), 0), parseCalculatedReadings(sim.globals.calculatedReadings));
+	// The published view the plugin derives: links, then the readings shown
+	// in place of missing ones, then calculated readings, from the shared
+	// document. With none stored it is the fixture snapshot itself, so every
+	// older fixture renders as before.
+	const linked = (snapshot) => applyStandIns(applyReadingLinks(snapshot, parseReadingLinks(sim.globals.readingLinks), 0), parseStandIns(sim.globals.readingStandIns));
+	const derived = (snapshot) => withCalculatedReadings(linked(snapshot), parseCalculatedReadings(sim.globals.calculatedReadings));
 	const status = () => statusFor(sim.data, derived(sim.snapshot));
 	// The plugin side's serialized global-settings writer: the Reading links
 	// and Calculated readings editors commit through it. A commit writes the
@@ -184,11 +188,12 @@ export async function startPiSim({ httpPort, wsPort, tickMs = 0, extraRoutes = {
 		}),
 		calc: new CalcEditor({
 			status,
-			linked: () => (rawObservation() === null ? null : applyReadingLinks(sim.snapshot, parseReadingLinks(sim.globals.readingLinks), 0)),
+			linked: () => (rawObservation() === null ? null : linked(sim.snapshot)),
 			globals: () => sim.globals,
 			dataUnits: () => (sim.globals.dataUnits === "binary" ? "binary" : "decimal"),
 			mintId: () => mintCalculatedId()
 		}),
+		standIns: new StandInEditor({ status, catalog, globals: () => sim.globals }),
 		writer: pluginWriter,
 		send: (payload) => toPi(JSON.parse(JSON.stringify(payload)))
 	});
@@ -227,7 +232,7 @@ export async function startPiSim({ httpPort, wsPort, tickMs = 0, extraRoutes = {
 		const kind = PAGES[sim.page]?.kind;
 		if (kind !== "key" && kind !== "dial") return;
 		const strip = kind === "dial" ? sim.strip?.previewOf() : undefined;
-		toPi(buildPreview(status(), sim.settings, kind === "key", { context: sim.context, face: face(), kind, holding: sim.data === "holding", ...(kind === "key" ? keyExtras() : {}), ...(strip === undefined ? {} : { strip }) }));
+		toPi(buildPreview(status(), sim.settings, kind === "key", { context: sim.context, face: face(), kind, holding: sim.data === "holding", standIns: sim.globals.readingStandIns, ...(kind === "key" ? keyExtras() : {}), ...(strip === undefined ? {} : { strip }) }));
 	};
 	/** What the key action adds to its preview: the alert path (compared
 	 * once, as a key shows it at "Alert after: Immediately"), from the

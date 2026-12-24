@@ -30,6 +30,9 @@ type GlobalSettings = {
 	/** Explicit cross-provider reading pairs: written by the plugin for the
 	 * panel's Reading links editor, or by hand through Config. */
 	readingLinks?: JsonValue;
+	/** Readings shown in place of ones HWiNFO no longer lists
+	 * (src/hwinfo/stand-ins.ts): written by the plugin on a press in the panel. */
+	readingStandIns?: JsonValue;
 	/** Plugin-side calculated readings (src/hwinfo/calculated.ts): written by
 	 * the plugin for the panel's Calculated readings editor. */
 	calculatedReadings?: JsonValue;
@@ -297,6 +300,7 @@ if (traceEnabled()) {
 // calculation editors): the app does not echo a plugin's own write.
 const applyGlobals = (settings: GlobalSettings): void => {
 	poller.setReadingLinks(settings.readingLinks);
+	poller.setReadingStandIns(settings.readingStandIns);
 	poller.setCalculatedReadings(settings.calculatedReadings);
 	poller.setIntervalMs(parsePollInterval(settings.pollIntervalMs));
 	poller.setSourceMode(parseSourceMode(settings.source));

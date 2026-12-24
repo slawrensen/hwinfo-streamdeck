@@ -9,7 +9,11 @@
    Opening the section, picking the reading in focus, filtering the list,
    choosing a counterpart and leaving all write nothing; the other source
    is read only when "Look on Gadget" (or "Look on Shared Memory") is
-   pressed. Live values refresh in place and never move a box. */
+   pressed. Live values refresh in place and never move a box.
+
+   Under the links it lists the readings shown in place of ones HWiNFO no
+   longer lists (the shared readingStandIns list, also the plugin's), each
+   with Remove: two presses, one editStandIn through the same shell call. */
 /* global SDPIComponents, hwT */
 (() => {
 	"use strict";
@@ -36,6 +40,7 @@
 		link: $("links-link"),
 		note: $("links-note"),
 		list: $("links-list"),
+		standIns: $("links-standins"),
 		prereq: $("links-prereq")
 	};
 	const PROVIDER = { "shared-memory": "Shared Memory", gadget: "Gadget" };
@@ -43,6 +48,8 @@
 	const linkable = (key) => typeof key === "string" && (SM_KEY.test(key) || /^g2?:/.test(key));
 
 	let workspace = null;
+	/** The readings shown in place of missing ones: { signature, rows }. */
+	let standIns = null;
 	let latestRequest = "";
 	let focusKey = "";
 	let pairFocus = "";
@@ -228,10 +235,39 @@
 		els.scan.setAttribute("aria-disabled", forced || busy ? "true" : "false");
 	}
 
-	/** Disarms an Unlink when focus leaves it. */
+	/** Disarms a two-press button when focus leaves it. */
 	function disarm(button) {
 		button.dataset.armed = "false";
-		button.textContent = "Unlink";
+		button.textContent = button.dataset.rest;
+	}
+
+	let armedAt = 0;
+	/** A button that changes every key and dial: the first press arms it
+	 * and says so, the second runs `go`. */
+	function twoPressButton(rest, again, go) {
+		const button = document.createElement("button");
+		button.type = "button";
+		button.className = "hw-btn hw-link-unlink";
+		button.textContent = button.dataset.rest = rest;
+		button.addEventListener("click", (ev) => {
+			if (busy || workspace === null) return;
+			if (button.dataset.armed !== "true") {
+				button.dataset.armed = "true";
+				button.textContent = again;
+				armedAt = performance.now();
+				hw.announce("links", `${again}.`, { repeat: true });
+				return;
+			}
+			// The second click of one double-click only waits.
+			if ((ev?.detail ?? 0) > 1 || performance.now() - armedAt < 450) return;
+			disarm(button);
+			go();
+		});
+		button.addEventListener("blur", () => disarm(button));
+		const actions = document.createElement("div");
+		actions.className = "hw-actions";
+		actions.append(button);
+		return actions;
 	}
 
 	function rowLines(row) {
@@ -257,18 +293,11 @@
 					li.append(p);
 				}
 				if (row.removable) {
-					const button = document.createElement("button");
-					button.type = "button";
-					button.className = "hw-btn hw-link-unlink";
-					button.textContent = "Unlink";
-					button.dataset.sharedMemory = row.sharedMemory;
-					button.dataset.gadget = row.gadget;
-					button.addEventListener("click", (ev) => unlinkPress(button, ev));
-					button.addEventListener("blur", () => disarm(button));
-					const actions = document.createElement("div");
-					actions.className = "hw-actions";
-					actions.append(button);
-					li.append(actions);
+					li.append(
+						twoPressButton("Unlink", "Press again to unlink", () =>
+							commit({ event: "applyLink", op: "unlink", sharedMemory: row.sharedMemory, gadget: row.gadget, baseSignature: workspace.signature }, "Unlinked. Each reading now stands on its own.")
+						)
+					);
 				}
 				return li;
 			});
@@ -293,6 +322,41 @@
 				if (p.textContent !== lines[at]) p.textContent = lines[at];
 			}
 		}
+	}
+
+	/** One row per stored pair: both readings named whole (they wrap), what
+	 * the pair does now, and Remove. No row, no room. */
+	function renderStandIns() {
+		if (els.standIns === null) return;
+		const rows = Array.isArray(standIns?.rows) ? standIns.rows : [];
+		const signature = JSON.stringify(rows);
+		if (els.standIns.dataset.signature === signature) return;
+		els.standIns.dataset.signature = signature;
+		els.standIns.hidden = rows.length === 0;
+		hw.replaceKeepingFocus(
+			els.standIns,
+			rows.map((row) => {
+				const li = document.createElement("li");
+				li.className = "hw-link-row";
+				// The link rows' mark for a row that is stored but not applied.
+				li.dataset.health = row.state === "changed" ? "unit-changed" : row.state === "ignored" ? "malformed" : row.state;
+				for (const [text, name] of [[T("pi.links.inPlaceOf", "In place of {name}", { name: row.fromText }), "hw-link-end"], [T("pi.links.shows", "Shows {name}", { name: row.toText }), "hw-link-end"], [row.stateText, "hw-link-health"]]) {
+					const p = document.createElement("p");
+					p.className = name;
+					p.textContent = text;
+					li.append(p);
+				}
+				if (row.removable) {
+					li.append(
+						twoPressButton(T("pi.links.remove", "Remove"), T("pi.links.removeAgain", "Press again to remove"), () =>
+							commit({ event: "editStandIn", opId: newId(), op: "remove", from: row.from, ...(row.to === null ? {} : { to: row.to }), baseSignature: standIns.signature }, T("pi.links.removed", "Removed. Keys and dials that saved the missing reading show it as missing again."))
+						)
+					);
+				}
+				return li;
+			}),
+			els.candidate
+		);
 	}
 
 	function renderPrereq() {
@@ -337,6 +401,7 @@
 		renderCandidates();
 		renderScan();
 		renderList();
+		renderStandIns();
 		renderPrereq();
 		if (workspace?.scan !== null && workspace?.scan !== undefined && els.note !== null && els.note.dataset.scan === "pending") {
 			els.note.dataset.scan = "";
@@ -365,6 +430,7 @@
 	client.sendToPropertyInspector.subscribe((ev) => {
 		const p = ev?.payload;
 		if (!isDoc(p) || p.event !== "links" || p.requestId !== latestRequest) return;
+		if (isDoc(p.standIns)) standIns = p.standIns;
 		adopt(p.workspace);
 	});
 
@@ -384,6 +450,7 @@
 			request();
 			return;
 		}
+		if (isDoc(reply.standIns)) standIns = reply.standIns;
 		if (isDoc(reply.workspace)) adopt(reply.workspace);
 		else render();
 		if (reply.ok === true) {
@@ -405,22 +472,6 @@
 		} else {
 			void commit({ event: "applyLink", op: "link", ...pair, baseSignature: workspace.signature }, "Linked. Every key and dial showing either reading follows the pair.");
 		}
-	}
-
-	let armedAt = 0;
-	function unlinkPress(button, ev) {
-		if (busy || workspace === null) return;
-		if (button.dataset.armed !== "true") {
-			button.dataset.armed = "true";
-			button.textContent = "Press again to unlink";
-			armedAt = performance.now();
-			hw.announce("links", "Press again to unlink.", { repeat: true });
-			return;
-		}
-		// The second click of one double-click only waits.
-		if ((ev?.detail ?? 0) > 1 || performance.now() - armedAt < 450) return;
-		disarm(button);
-		void commit({ event: "applyLink", op: "unlink", sharedMemory: button.dataset.sharedMemory, gadget: button.dataset.gadget, baseSignature: workspace.signature }, "Unlinked. Each reading now stands on its own.");
 	}
 
 	els.scan?.addEventListener("click", () => scanPress());
@@ -479,12 +530,17 @@
 		}
 	});
 	// The plugin committed readingLinks in an answer that came after its
-	// hold. The list held here, which the summary also reads, is then out of
-	// date, open or closed, so ask again. This editor's own presses take the
-	// list their answer carries.
+	// hold, or readingStandIns for a press made elsewhere in this panel. The
+	// list held here, which the summary also reads, is then out of date,
+	// open or closed, so ask again. This editor's own presses take the list
+	// their answer carries.
 	hw.on("globals", (ev) => {
-		if (ev?.origin === "plugin" && ev.field === "readingLinks" && workspace !== null && !busy) request();
+		if (ev?.origin === "plugin" && (ev.field === "readingLinks" || ev.field === "readingStandIns") && workspace !== null && !busy) request();
 	});
-	hw.summary("links", (state) => hw.model.linksSummary(state.globals, workspace));
+	hw.summary("links", (state) => {
+		const links = hw.model.linksSummary(state.globals, workspace);
+		const stored = standIns?.rows ?? state.globals?.readingStandIns;
+		return Array.isArray(stored) && stored.length > 0 ? `${links} · ${T("pi.links.replacedCount", "{count} replaced", { count: stored.length })}` : links;
+	});
 	render();
 })();

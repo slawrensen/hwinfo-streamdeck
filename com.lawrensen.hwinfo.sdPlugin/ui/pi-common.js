@@ -51,6 +51,10 @@
 	// the row's `keys`. A row's own key always wins over another row's
 	// alias. Rebuilt with the tree, so every lookup below is one map read.
 	let treeIndex = new Map();
+	// A saved key HWiNFO no longer lists, mapped to the key of the reading
+	// that shows in its place now (the tree's standIns). Such a key resolves
+	// through that reading's row, but it is not a spelling of that reading.
+	let treeStandIns = new Map();
 	let treeFetchedOk = false; // last sensorTree arrived while HWiNFO was up
 	let treeHasSnapshot = false; // ok or stale, unlike an unavailable empty tree
 	let detailsSupported = null; // the plugin's one-shot detail-view answer for this deck
@@ -62,9 +66,10 @@
 		streamDeckClient.send("sendToPlugin", { event: "getSensorTree" });
 	}
 
-	function setTree(groups) {
+	function setTree(groups, standIns) {
 		tree = groups;
 		treeIndex = new Map();
+		treeStandIns = new Map();
 		if (tree === null) return;
 		for (const group of tree) {
 			for (const reading of group.readings) treeIndex.set(reading.key, { group, reading });
@@ -76,6 +81,12 @@
 				}
 			}
 		}
+		for (const pair of Array.isArray(standIns) ? standIns : []) {
+			const shown = treeIndex.get(pair?.to);
+			if (shown === undefined || typeof pair.from !== "string" || treeIndex.has(pair.from)) continue;
+			treeIndex.set(pair.from, shown);
+			treeStandIns.set(pair.from, pair.to);
+		}
 	}
 
 	// All value formatting comes from the plugin (its measurement authority):
@@ -84,9 +95,10 @@
 
 	/** The tree row a saved key resolves to ({ group, reading }), or null:
 	 * the row keyed by it, else the row whose alias list carries it. What
-	 * the runtime resolves through a confirmed link, this panel names,
-	 * ticks and colors through the same row. The saved key itself is never
-	 * rewritten and no name matching happens: a key no row lists is absent. */
+	 * the runtime resolves through a confirmed link, or to the reading
+	 * shown in place of a missing one, this panel names, ticks and colors
+	 * through the same row. The saved key itself is never rewritten and no
+	 * name matching happens: a key no row lists is absent. */
 	function treeEntryOf(key) {
 		return typeof key === "string" ? (treeIndex.get(key) ?? null) : null;
 	}
@@ -163,12 +175,14 @@
 	 * resolves: the reading is not in the current HWiNFO layout, or the tree
 	 * has not arrived yet. An unnamed hex key in the document is itself the
 	 * signal that the reading is missing; a Gadget key names its reading
-	 * already and stays bare. */
+	 * already and stays bare. A key another reading shows in place of is
+	 * marked as replaced: that reading's name is not this key's name. */
 	function namedKey(value) {
 		const key = bareKey(value);
 		if (typeof key !== "string" || key === "" || key.startsWith("g:")) return key;
 		const label = readingLabelOf(key);
-		return label === null ? key : `${key}  ${label}`;
+		if (label === null) return key;
+		return `${key}  ${treeStandIns.has(key) ? (typeof hwT === "function" ? hwT("pi.links.replacedBy", "replaced by {name}", { name: label }) : `replaced by ${label}`) : label}`;
 	}
 
 	/** Runs `fn` over every reading key in a settings document, leaving every
@@ -6686,7 +6700,7 @@
 			return;
 		}
 		if (p.event === "sensorTree") {
-			setTree(Array.isArray(p.groups) ? p.groups : []);
+			setTree(Array.isArray(p.groups) ? p.groups : [], p.standIns);
 			treeSource = p.source;
 			treeFetchedOk = p.state === "ok";
 			treeHasSnapshot = p.state === "ok" || p.state === "stale";

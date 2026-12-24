@@ -4,7 +4,7 @@
  * they paginate. Receives snapshots and settings, returns immutable
  * projections; never touches the SDK or the poller.
  */
-import type { SensorSnapshot } from "../hwinfo/types";
+import type { Reading, SensorSnapshot } from "../hwinfo/types";
 import { liveKeyOf, readingMatchesKey } from "../hwinfo/reading-links";
 import { compileDetailFilter, detailFilterOf, detailKeysOf, detailModeOf, detailTilesVersionOf, detailTitleOf, type DetailDensity, type DetailMode, type DetailTileSpec } from "./detail-settings";
 
@@ -69,6 +69,11 @@ export function resolveDetailGroup(snapshot: SensorSnapshot | null, settings: De
 	if (snapshot === null) {
 		return null;
 	}
+	// The opener's reading lives on the Back tile, so it stays off the
+	// tiles: every spelling of it, and the reading shown in place of a
+	// missing opener (stand-ins.ts), which no spelling names.
+	const opener = snapshot.byKey.get(primaryKey);
+	const onBack = (reading: Reading): boolean => readingMatchesKey(reading, primaryKey) || (opener?.standIn !== undefined && reading.key === opener.aliasOf);
 	if (mode === "filter") {
 		// Pattern-driven: the primary identifies nothing here (it lives on
 		// the Back tile and is excluded like everywhere else), so the group
@@ -82,7 +87,7 @@ export function resolveDetailGroup(snapshot: SensorSnapshot | null, settings: De
 		const matches = compileDetailFilter(pattern);
 		const keys: string[] = [];
 		for (const reading of snapshot.readings) {
-			if (readingMatchesKey(reading, primaryKey)) {
+			if (onBack(reading)) {
 				continue;
 			}
 			const sourceName = snapshot.sensors[reading.sensorIndex]?.name ?? "";
@@ -97,7 +102,7 @@ export function resolveDetailGroup(snapshot: SensorSnapshot | null, settings: De
 			keys
 		};
 	}
-	const primary = snapshot.byKey.get(primaryKey);
+	const primary = opener;
 	if (primary === undefined) {
 		return null;
 	}
@@ -111,7 +116,7 @@ export function resolveDetailGroup(snapshot: SensorSnapshot | null, settings: De
 	}
 	const keys: string[] = [];
 	for (const reading of snapshot.readings) {
-		if (reading.sensorIndex === primary.sensorIndex && !readingMatchesKey(reading, primaryKey)) {
+		if (reading.sensorIndex === primary.sensorIndex && !onBack(reading)) {
 			keys.push(reading.key);
 		}
 	}

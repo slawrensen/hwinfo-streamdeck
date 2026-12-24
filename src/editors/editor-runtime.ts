@@ -1,5 +1,5 @@
 /**
- * Binds the two plugin-written global editors to the SDK and the poller:
+ * Binds the plugin-written global editors to the SDK and the poller:
  * one compare-and-swap writer over the app's global settings (a fresh read
  * per commit, the write adopted and applied at once because the app does
  * not echo a plugin's own write), the poller's held views, the session
@@ -21,6 +21,7 @@ import { getDataUnits } from "../ui/theme-store";
 import { CalcEditor } from "./calc-editor";
 import { EditorService } from "./editor-service";
 import { LinkEditor } from "./link-editor";
+import { StandInEditor } from "./stand-in-editor";
 
 /**
  * One read of a provider the poller is not using: a separate open, read
@@ -64,6 +65,7 @@ function editorService(): EditorService {
 	});
 	service = new EditorService({
 		links,
+		standIns: new StandInEditor({ status: () => poller.getStatus(), catalog: poller.catalog, globals: () => latestGlobalSettings() }),
 		calc,
 		writer,
 		send: (payload) => {
@@ -73,10 +75,10 @@ function editorService(): EditorService {
 	return service;
 }
 
-/** Answers a panel message for the link or calculation editor; false when
- * the message is not one of theirs. */
+/** Answers a panel message for the link, stand-in or calculation editor;
+ * false when the message is not one of theirs. */
 export function handleEditorRequest(payload: Readonly<Record<string, JsonValue | undefined>>): boolean {
 	const event = payload.event;
-	if (event !== "getLinks" && event !== "applyLink" && event !== "getCalculated" && event !== "previewCalculated" && event !== "applyCalculated") return false;
+	if (event !== "getLinks" && event !== "applyLink" && event !== "editStandIn" && event !== "getCalculated" && event !== "previewCalculated" && event !== "applyCalculated") return false;
 	return editorService().handle(payload);
 }

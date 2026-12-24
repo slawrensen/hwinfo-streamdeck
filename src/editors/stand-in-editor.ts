@@ -53,31 +53,20 @@ const STATE_TEXT: Readonly<Record<StandInRowPayload["state"], () => string>> = {
 
 /** The words for a refused press; each also says nothing changed by being
  * shown instead of a change. */
-export function standInRefusalText(reason: StandInRefusal | GlobalWriterRefusal): string {
-	switch (reason) {
-		case "malformed":
-			return t("standin.refused.malformed");
-		case "unreadable-list":
-			return t("standin.refused.unreadableList");
-		case "cap":
-			return t("standin.refused.cap");
-		case "not-stored":
-			return t("standin.refused.notStored");
-		case "not-live":
-			return t("standin.refused.notLive");
-		case "listed":
-			return t("standin.refused.listed");
-		case "to-missing":
-			return t("standin.refused.toMissing");
-		case "kind":
-			return t("standin.refused.kind");
-		case "stale-basis":
-			return t("standin.refused.staleBasis");
-		case "read-failed":
-		case "write-failed":
-			return t("standin.refused.failed");
-	}
-}
+const REFUSAL_TEXT: Readonly<Record<StandInRefusal | GlobalWriterRefusal, () => string>> = {
+	malformed: () => t("standin.refused.malformed"),
+	"unreadable-list": () => t("standin.refused.unreadableList"),
+	cap: () => t("standin.refused.cap"),
+	"not-stored": () => t("standin.refused.notStored"),
+	"not-live": () => t("standin.refused.notLive"),
+	listed: () => t("standin.refused.listed"),
+	"to-missing": () => t("standin.refused.toMissing"),
+	kind: () => t("standin.refused.kind"),
+	"stale-basis": () => t("standin.refused.staleBasis"),
+	"read-failed": () => t("standin.refused.failed"),
+	"write-failed": () => t("standin.refused.failed")
+};
+export const standInRefusalText = (reason: StandInRefusal | GlobalWriterRefusal): string => REFUSAL_TEXT[reason]();
 
 export class StandInEditor {
 	constructor(private readonly deps: StandInEditorDeps) {}

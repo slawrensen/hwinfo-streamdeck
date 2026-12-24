@@ -511,7 +511,7 @@ export function buildPreview(status: PollerStatus, settings: PreviewSettings | u
 		payload.staleForMs = Math.round(status.staleForMs / 1000) * 1000;
 	}
 	if (settings !== undefined) {
-		payload.effective = effectiveOf(settings, extras.kind, undefined, extras);
+		payload.effective = effectiveOf(settings, extras.kind, undefined, status.state === "unavailable" ? undefined : status.snapshot, extras);
 	}
 	const readingKey = settings?.readingKey;
 	if (status.state === "unavailable" || settings === undefined || readingKey === undefined || readingKey === "") {
@@ -579,7 +579,7 @@ export function buildPreview(status: PollerStatus, settings: PreviewSettings | u
 	};
 	const displayUnit = convertUnit(reading.value, reading.unit, opts.fahrenheit).unit;
 	payload.reading = { label: reading.label, source: status.snapshot.sensors[reading.sensorIndex]?.name ?? "", unit: displayUnit };
-	payload.effective = effectiveOf(settings, extras.kind, { unit: reading.unit, displayUnit, value: convertUnit(reading.value, reading.unit, opts.fahrenheit).value, nativeValue: reading.value }, extras);
+	payload.effective = effectiveOf(settings, extras.kind, { unit: reading.unit, displayUnit, value: convertUnit(reading.value, reading.unit, opts.fahrenheit).value, nativeValue: reading.value }, status.snapshot, extras);
 	if (extras.kind === "dial") {
 		payload.effective.readingAlert = dialReadingAlertOf(settings, reading, opts.fahrenheit, shownIn(extras.alerts, reading));
 	}
@@ -624,7 +624,7 @@ function dialReadingAlertOf(settings: PreviewSettings, reading: Reading, fahrenh
  * for the Text precedence, parseThreshold/alertLevel/legacyApplies for
  * alerts, drawnKeyLayout, the detail parsers, and resolveControls.
  */
-function effectiveOf(settings: PreviewSettings, kind: "key" | "dial" | undefined, live: { unit: string; displayUnit: string; value: number; nativeValue: number } | undefined, extras: PreviewExtras = {}): PreviewEffective {
+function effectiveOf(settings: PreviewSettings, kind: "key" | "dial" | undefined, live: { unit: string; displayUnit: string; value: number; nativeValue: number } | undefined, snapshot: SensorSnapshot | undefined, extras: PreviewExtras = {}): PreviewEffective {
 	const config = loadThemes();
 	const id = effectiveThemeFor(settings);
 	// Own themes only: a stored "constructor" draws the spec default.
@@ -644,14 +644,21 @@ function effectiveOf(settings: PreviewSettings, kind: "key" | "dial" | undefined
 	// unit the limits were not typed in (rules.ts legacyCovers).
 	const typedIn = legacy.displayUnit;
 	const scope = typeof legacy.scope === "string" && (typedIn === undefined || unitsCompare(typedIn, legacy.scope)) ? legacy.scope : typedIn;
-	const scopeUnit = kind !== "dial" || scope === undefined ? null : live !== undefined && applies ? live.displayUnit : convertUnit(0, scope, fahrenheit).unit;
+	// Off those readings, another one they judge says it, so the word stays
+	// the same as the dial moves; while they judge none, it is the unit they
+	// were saved for.
+	let scopeUnit: string | null = null;
+	if (kind === "dial" && scope !== undefined) {
+		const judged = live !== undefined && applies ? live.unit : snapshot?.readings.find((r) => legacyApplies(legacy, "dial", r, fahrenheit))?.unit;
+		scopeUnit = snapshot !== undefined && judged === undefined ? scope : convertUnit(0, judged ?? scope, fahrenheit).unit;
+	}
 	// Warn at and Critical at (a key's and a dial's alike) are in the unit
 	// they were typed in once the panel stamped it (alertDisplayUnit,
 	// converted across °C and °F), else in the displayed unit exactly as
 	// 1.7.1: the summary prints that unit, and the one-shot comparison below
-	// uses it. Off a dial's scope, the scope unit stands in for the
-	// displayed unit.
-	const unit = live === undefined ? null : legacyLimitUnit(legacy, scopeUnit ?? live.displayUnit);
+	// uses it. Off a dial's scope, the scope unit as the dial shows it
+	// stands in for the displayed unit.
+	const unit = live === undefined ? null : legacyLimitUnit(legacy, scopeUnit === null ? live.displayUnit : convertUnit(0, scopeUnit, fahrenheit).unit);
 	const compared = live === undefined || unit === null ? undefined : unit === live.displayUnit ? live.value : valueInUnit(live.nativeValue, live.unit, unit);
 	// A key's live alert path (dwell, recovery band, snooze, every drawn
 	// reading) outranks the one-shot comparison of the legacy pair.

@@ -40,7 +40,7 @@ import { MIN_FRAME_MS, type SchedulerClock } from "../src/strip/scheduler";
 
 // ---- a synthetic HWiNFO list ------------------------------------------------
 
-type Spec = { sensor: string; label: string; unit: string; value: number; type?: SensorType };
+type Spec = { sensor: string; label: string; unit: string; value: number; type?: SensorType; /** The other source's key of a confirmed pair. */ linked?: string };
 
 /** A snapshot: readings in the order given, one sensor per distinct name. */
 function snap(specs: readonly Spec[], extra: Partial<SensorSnapshot> = {}): SensorSnapshot {
@@ -52,7 +52,7 @@ function snap(specs: readonly Spec[], extra: Partial<SensorSnapshot> = {}): Sens
 			sensors.push({ index, id: 0xf0 + index, instance: 0, name: s.sensor });
 		}
 		const key = `${(0xf0 + index).toString(16)}:0:${(0x100 + i).toString(16)}`;
-		return { key, type: s.type ?? SensorType.Clock, sensorIndex: index, id: 0x100 + i, label: s.label, unit: s.unit, value: s.value, valueMin: s.value, valueMax: s.value, valueAvg: s.value };
+		return { key, type: s.type ?? SensorType.Clock, sensorIndex: index, id: 0x100 + i, label: s.label, unit: s.unit, value: s.value, valueMin: s.value, valueMax: s.value, valueAvg: s.value, ...(s.linked === undefined ? {} : { linkedKeys: [key, s.linked] }) };
 	});
 	return { pollTime: 1, version: 1, revision: 1, sensors, readings, byKey: new Map(readings.map((r) => [r.key, r])), ...extra };
 }
@@ -701,6 +701,28 @@ describe("Group runtime", () => {
 		rt.flush();
 		assert.match(rt.frame(), /1 not found/);
 		assert.match(rt.frame(), /11 of 11/, "its row is kept; nothing below moves up");
+	});
+
+	it("one that goes keeps the unit saved under its paired source's key, so the numbers beside it stay as they were", () => {
+		const memory: Spec[] = [["GPU Memory Available", 453], ["GPU Memory Allocated", 14_900], ["Physical Memory Used", 21_500]].map(([label, value], i) => ({ sensor: "Memory", label: label as string, unit: "MB", value: value as number, type: SensorType.Other, linked: `a1:0:${i}` }));
+		const numbers = (frame: string): string[] => [...frame.matchAll(/>([\d.]+(?: GB)?)</g)].map((m) => m[1] as string).filter((text) => /^(0\.45|14\.90)/.test(text));
+		for (const view of ["tiles", "now"]) {
+			const rt = runtime(memory);
+			const groupId = make(rt, { from: "unit", unit: "MB", keys: [], view });
+			const saved = rt.request({ event: "stripEdit", opId: "f", groupId, baseRev: 1, patch: [{ op: "set", path: "readingFormats", value: Object.fromEntries(memory.map((s) => [s.linked, { unit: "GB", decimals: "2" }])) }] });
+			assert.equal(saved.ok, true, JSON.stringify(saved));
+			rt.tick();
+			rt.flush();
+			const before = numbers(rt.frame());
+			assert.ok(before.includes("0.45") && before.includes("14.90"), `${view}: GB is said once, for all of them: ${before.join(" | ")}`);
+			rt.setSpecs(memory.slice(0, 2));
+			rt.tick();
+			rt.flush();
+			assert.match(rt.frame(), /1 not found/);
+			// In Now the longer bottom line ("1 not found") covers the lowest number's place.
+			const after = numbers(rt.frame());
+			assert.ok(after.includes("14.90") && after.every((text) => before.includes(text)), `${view}: and still is: ${after.join(" | ")}`);
+		}
 	});
 
 	it("the panel's state carries the count the rule matches now", () => {

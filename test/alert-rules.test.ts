@@ -439,6 +439,20 @@ describe("validation notes", () => {
 		}
 	});
 
+	it("notes a dial's limits with no unit on record once HWiNFO reports the other of °C and °F: they are off until edited", () => {
+		const saved: AlertSettings = { warnValue: "80", critValue: "95", alertUnit: "°C" };
+		const hot = reading("k", "°F", 194);
+		assert.equal(ruleFor(parseAlertConfig(saved), "dial", hot, 0), null, "they judge nothing here");
+		assert.deepEqual(alertFlags(parseAlertConfig(saved), "dial", hot, 0, false), [{ code: "unit-mismatch", message: "These limits were set for °C. This reading now reports °F, so they are off until you edit them" }]);
+		assert.deepEqual(codes(saved, hot, "dial", 0, true), ["unit-mismatch"], "with °F on too: HWiNFO's own unit decides");
+		assert.deepEqual(codes({ warnValue: "176", alertUnit: "°F" }, cpu, "dial", 0, true), ["unit-mismatch"], "and back: the dial shows °F, HWiNFO reports °C");
+		assert.deepEqual(codes(saved, cpu), [], "in HWiNFO's own unit again they judge");
+		assert.deepEqual(codes(saved, reading("fan", "RPM", 1450)), [], "a fan is outside them");
+		assert.deepEqual(codes({ alertUnit: "°C" }, hot), [], "a unit kept for the bar's ends alone is no limit");
+		assert.deepEqual(codes({ ...saved, alertDisplayUnit: "°C", alertDisplayUnitFor: { warn: "80", crit: "95" } }, hot), [], "typed in °C on record: converted, and they judge");
+		assert.deepEqual(codes({ ...saved, alertRules: { k: { warn: "180", unit: "°F" } } }, hot), [], "a reading with limits of its own");
+	});
+
 	it("flags limits saved under two keys of one reading and says which set applies", () => {
 		const both: AlertSettings = { alertRules: { "1:0:a": { warn: "70", unit: "°C" }, "g2:abc": { warn: "75", unit: "°C" } } };
 		const alias = reading("g2:abc", "°C", 50, { linkedKeys: ["1:0:a", "g2:abc"] });

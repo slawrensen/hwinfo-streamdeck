@@ -480,6 +480,10 @@ function unitText(unit: string): string {
 	return unit === "" ? "no unit" : unit;
 }
 
+function unitMismatch(typed: string, now: string): AlertFlag {
+	return { code: "unit-mismatch", message: `These limits were set for ${unitText(typed)}. This reading now reports ${unitText(now)}, so they are off until you edit them` };
+}
+
 /**
  * Validation notes for the rule a reading resolves to (or, with no reading,
  * for the legacy pair alone): fields that are not numbers, a contradictory
@@ -492,7 +496,13 @@ export function alertFlags(config: AlertConfig, kind: "key" | "dial", reading: P
 	const found = readingRuleOf(config, reading);
 	// The legacy notes apply wherever the pair covers this reading, even
 	// when no limit in it parses (a lone junk field still gets its note).
-	if (found === undefined && !legacyCovers(config.legacy, kind, reading, slot)) return [];
+	if (found === undefined && !legacyCovers(config.legacy, kind, reading, slot)) {
+		// HWiNFO's own switch between °C and °F takes every temperature out of
+		// a dial's limits with no unit on record, so there the note says why.
+		const { warn, crit, displayUnit, scope } = config.legacy;
+		const switched = kind === "dial" && (warn !== undefined || crit !== undefined) && displayUnit === undefined && typeof scope === "string" && unitsCompare(scope, reading.unit);
+		return switched ? [unitMismatch(scope, reading.unit)] : [];
+	}
 	const flags = limitFlags(found?.rule ?? config.legacy);
 	const owners = walkKeys(reading).filter((key) => config.rules.has(key));
 	// Each spelling uses the first set found from its own key, and the alert
@@ -505,6 +515,6 @@ export function alertFlags(config: AlertConfig, kind: "key" | "dial", reading: P
 	const typed = typedUnitOf(rule);
 	const displayed = convertUnit(reading.value, reading.unit, fahrenheit).unit;
 	if (typed === undefined) flags.push({ code: "unit-not-captured", message: "These limits were saved without a unit, so they are off until you edit them" });
-	else flags.push({ code: "unit-mismatch", message: `These limits were set for ${unitText(typed)}. This reading now reports ${unitText(displayed)}, so they are off until you edit them` });
+	else flags.push(unitMismatch(typed, displayed));
 	return flags;
 }

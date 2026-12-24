@@ -811,9 +811,15 @@ describe("a producer slower than the 15 s window is live between its own scans",
 		busyOpens?: readonly [from: number, to: number];
 		/** The last key leaves at this second and the first returns at once. */
 		pageReturnAt?: number;
+		/** No key is on screen between these seconds, and nothing reads. */
+		away?: readonly [from: number, to: number];
+		/** A pair of readings is confirmed in the panel at this second. */
+		linkAt?: number;
 		alert?: Record<string, string>;
 	};
-	type Run = { states: string; screens: string[]; opens: number; ring: number; levels: string };
+	type Run = { states: string; screens: string[]; opens: number; ring: number; levels: string;
+		/** The seconds at which the status reads as new data to every face. */
+		moves: number[] };
 
 	/** One letter a second: o ok, s stale, u unavailable. */
 	function run(periodMs: number, seconds: number, opts: Options = {}): Run {
@@ -836,7 +842,9 @@ describe("a producer slower than the 15 s window is live between its own scans",
 		let states = "";
 		let levels = "";
 		const screens = new Set<string>();
+		const moves: number[] = [];
 		subject.retain();
+		let signature = tickSignature(subject.getStatus());
 		try {
 			if (opts.alert !== undefined) alerts.appear("k", { readingKey: KEY, ...opts.alert }, status(), now);
 			for (second = 1; second <= seconds; second++) {
@@ -844,19 +852,26 @@ describe("a producer slower than the 15 s window is live between its own scans",
 				wall += 1000;
 				const scanning = second <= (opts.stopAt ?? Infinity) && second < (opts.exitAt ?? Infinity);
 				if (scanning && (second * 1000) % periodMs === 0) source.stamp(wall, opts.value ?? 50 + (second * 1000) / periodMs);
+				if (second === opts.linkAt) subject.setReadingLinks([{ sharedMemory: KEY, gadget: "g:GPU:Temperature", unit: "°C", sensorType: SensorType.Temperature }]);
 				if (second === opts.pageReturnAt) {
 					subject.release();
 					subject.retain();
-				} else {
+				} else if (second === opts.away?.[0]) {
+					subject.release();
+				} else if (second === opts.away?.[1]) {
+					subject.retain();
+				} else if (opts.away === undefined || second < opts.away[0] || second > opts.away[1]) {
 					subject.tick();
 				}
 				alerts.tick(status(), now);
 				states += subject.getStatus().state[0];
 				levels += alerts.view("k").face.level[0];
+				if (tickSignature(subject.getStatus()) !== signature) moves.push(second);
+				signature = tickSignature(subject.getStatus());
 				screens.add(statusScreen(subject.getStatus())?.lines.join(" / ") ?? "(values)");
 			}
 			assert.equal(startWall + seconds * 1000, wall);
-			return { states, screens: [...screens], opens, ring: subject.getSeries(KEY)?.length ?? -1, levels };
+			return { states, screens: [...screens], opens, ring: subject.getSeries(KEY)?.length ?? -1, levels, moves };
 		} finally {
 			subject.release();
 		}
@@ -872,6 +887,16 @@ describe("a producer slower than the 15 s window is live between its own scans",
 			assert.equal(out.ring, scans, "the stamp at the start and one per scan after it; a reopen check adds none");
 		});
 	}
+
+	it("between two scans nothing is new to a face, though the reopen check reads the same scan in a new session every 5 s", () => {
+		const slow = run(30_000, 120);
+		assert.ok(slow.opens > 4, `the check ran: ${slow.opens} opens`);
+		assert.deepEqual(slow.moves, [30, 60, 90, 120], "one move per scan");
+		assert.deepEqual(run(2_000, 12).moves, [2, 4, 6, 8, 10, 12], "control: the usual 2 s scan");
+		assert.deepEqual(run(30_000, 60, { value: 50 }).moves, [30, 60], "a scan that found the same values is still a scan");
+		assert.deepEqual(run(30_000, 60, { linkAt: 20 }).moves, [20, 30, 60], "a pair confirmed between two scans shows at once, and once");
+		assert.deepEqual(run(60_000, 100, { away: [50, 80] }).moves, [80], "a scan first seen 20 s late, on the page return, is new");
+	});
 
 	it("60 s scans: a reading held past Critical turns critical once its Alert after of 30 s has passed", () => {
 		const slow = run(60_000, 300, { value: 95, alert: { critValue: "90", alertDwellMs: "30000" } });

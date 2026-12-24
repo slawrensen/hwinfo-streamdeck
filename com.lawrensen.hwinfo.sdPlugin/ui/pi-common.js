@@ -3281,99 +3281,93 @@
 		// keystroke toggles `hidden` on the rows whose match changed and
 		// repaints nothing else, so typing stays fast with thousands of
 		// readings and never loses the list's scroll position.
-		let built = null; // { tree, byKey (by data-at), boxes: [{ box, rows: [{ key, el, hay, tick, badge }], suggested }], none }
+		let built = null; // { tree, byKey (by data-at), boxes: [{ box, rows: [{ key, el, source, reading, hay, tick, badge }], repeats }], none, searchable }
 		const ROW_PX = 28; // a rendered .hw-row: 24 px content plus its padding
 		const GROUP_HEAD_PX = 27; // .hw-group line plus padding
 
-		function build() {
-			const frag = document.createDocumentFragment();
-			const byKey = new Map();
-			const boxes = [];
-			const { find, gpus } = model.rolesOf(tree);
-			const suggested = [...find.keys()].map(treeEntryOf);
-			const folder = (gi) => ({ name: tree[gi].name, entries: tree[gi].readings.map((reading) => ({ group: tree[gi], reading })) });
-			for (let gi = -1; gi < tree.length; gi++) {
-				// The readings a search suggests are in one group ahead of the sources.
-				const repeats = gi < 0;
-				const group = repeats ? { name: T("pi.guide.suggested", "Suggested"), entries: suggested } : folder(gi);
-				const box = document.createElement("div");
-				box.className = "hw-optgroup";
-				const header = document.createElement("div");
-				header.className = "hw-group";
-				header.id = `${pickerId}-g${gi}`;
-				const title = document.createElement("span");
-				title.textContent = group.name;
-				header.appendChild(title);
-				// Each source is a named group in both kinds of list, so a
-				// screen reader tells Drive #0's "Drive Temperature" from
-				// Drive #1's on entering the group.
-				box.setAttribute("role", "group");
-				box.setAttribute("aria-labelledby", header.id);
-				header.setAttribute("role", "presentation");
-				if (config.onGroupAdd !== undefined && !repeats) {
-					// "Add this whole source" in one press. Bound by position in
-					// the rendered tree, not by name: source names are not unique
-					// (identical hardware, user renames, the orphan fallback).
-					const addAll = document.createElement("button");
-					addAll.type = "button";
-					addAll.className = "hw-group-add";
-					addAll.dataset.groupIndex = String(gi);
-					addAll.textContent = "+ all";
-					addAll.setAttribute("aria-label", `Add every reading of ${group.name}`);
-					if (!combobox) addAll.tabIndex = -1; // the checklist is one Tab stop; arrows move inside it
-					header.appendChild(addAll);
-				}
-				box.appendChild(header);
-				const members = [];
-				for (const { group: source, reading } of group.entries) {
-					const at = repeats ? `suggested ${reading.key}` : reading.key;
-					const typeName = SENSOR_TYPE_NAMES[reading.type] || "";
-					let row;
-					let tick = null;
-					if (combobox) {
-						row = document.createElement("div");
-						row.setAttribute("role", "option");
-						row.id = optionId(at);
-						row.setAttribute("aria-selected", "false");
-						row.className = "hw-row";
-					} else {
-						// A native checklist row: the label IS the hit area, the box
-						// its state, the name everything a screen reader needs.
-						row = document.createElement("label");
-						row.className = "hw-row";
-						tick = document.createElement("input");
-						tick.type = "checkbox";
-						tick.className = "hw-tick";
-						// One Tab stop for the whole checklist: the search box. Down
-						// Arrow enters the list, arrows move, Tab leaves it.
-						tick.tabIndex = -1;
-						row.appendChild(tick);
-					}
-					row.dataset.key = reading.key;
-					row.dataset.at = at;
-					const label = document.createElement("span");
-					label.className = "hw-label";
-					// Two cards' "GPU Temperature" are told apart by the card.
-					const twin = repeats && suggested.some((other) => other.reading !== reading && other.reading.label === reading.label);
-					label.textContent = twin ? `${reading.label} · ${gpus.find((gpu) => gpu.name === source.name)?.short ?? model.gpuName(source.name)}` : reading.label;
-					if (repeats) row.title = `${reading.label} · ${source.name}`;
-					const val = document.createElement("span");
-					val.className = "hw-val";
-					val.textContent = `${reading.display ?? ""}${typeName ? " · " + typeName : ""}`;
-					row.append(label, val);
-					if (tick !== null) tick.setAttribute("aria-label", [reading.label, source.name, reading.display ?? "", typeName].filter((part) => part !== "").join(", "));
-					box.appendChild(row);
-					const entry = { key: reading.key, el: row, hay: model.searchText(source, reading, find), tick, badge: null, selected: false, marker: "" };
-					members.push(entry);
-					byKey.set(at, entry);
-				}
-				// Off-screen groups skip rendering (content-visibility in
-				// pi.css); their placeholder height is estimated from the real
-				// row geometry so a scroll to a deep row lands on it.
-				box.style.containIntrinsicSize = `auto ${GROUP_HEAD_PX + members.length * ROW_PX}px`;
-				boxes.push({ box, rows: members, repeats });
-				frag.appendChild(box);
+		/** One group of rows: the source at `gi` in the list, or, with `gpus`,
+		 * the readings a search suggests. */
+		function boxOf(gi, name, entries, gpus) {
+			const repeats = gpus !== undefined;
+			const box = document.createElement("div");
+			box.className = "hw-optgroup";
+			const header = document.createElement("div");
+			header.className = "hw-group";
+			header.id = `${pickerId}-g${gi}`;
+			const title = document.createElement("span");
+			title.textContent = name;
+			header.appendChild(title);
+			// Each source is a named group in both kinds of list, so a
+			// screen reader tells Drive #0's "Drive Temperature" from
+			// Drive #1's on entering the group.
+			box.setAttribute("role", "group");
+			box.setAttribute("aria-labelledby", header.id);
+			header.setAttribute("role", "presentation");
+			if (config.onGroupAdd !== undefined && !repeats) {
+				// "Add this whole source" in one press. Bound by position in
+				// the rendered tree, not by name: source names are not unique
+				// (identical hardware, user renames, the orphan fallback).
+				const addAll = document.createElement("button");
+				addAll.type = "button";
+				addAll.className = "hw-group-add";
+				addAll.dataset.groupIndex = String(gi);
+				addAll.textContent = "+ all";
+				addAll.setAttribute("aria-label", `Add every reading of ${name}`);
+				if (!combobox) addAll.tabIndex = -1; // the checklist is one Tab stop; arrows move inside it
+				header.appendChild(addAll);
 			}
+			box.appendChild(header);
+			const members = [];
+			for (const { group: source, reading } of entries) {
+				const at = repeats ? `suggested ${reading.key}` : reading.key;
+				const typeName = SENSOR_TYPE_NAMES[reading.type] || "";
+				let row;
+				let tick = null;
+				if (combobox) {
+					row = document.createElement("div");
+					row.setAttribute("role", "option");
+					row.id = optionId(at);
+					row.setAttribute("aria-selected", "false");
+					row.className = "hw-row";
+				} else {
+					// A native checklist row: the label IS the hit area, the box
+					// its state, the name everything a screen reader needs.
+					row = document.createElement("label");
+					row.className = "hw-row";
+					tick = document.createElement("input");
+					tick.type = "checkbox";
+					tick.className = "hw-tick";
+					// One Tab stop for the whole checklist: the search box. Down
+					// Arrow enters the list, arrows move, Tab leaves it.
+					tick.tabIndex = -1;
+					row.appendChild(tick);
+				}
+				row.dataset.key = reading.key;
+				row.dataset.at = at;
+				const label = document.createElement("span");
+				label.className = "hw-label";
+				// Two cards' "GPU Temperature" are told apart by the card.
+				const twin = repeats && entries.some((other) => other.reading !== reading && other.reading.label === reading.label);
+				label.textContent = twin ? `${reading.label} · ${gpus.find((gpu) => gpu.name === source.name)?.short ?? model.gpuName(source.name)}` : reading.label;
+				if (repeats) row.title = `${reading.label} · ${source.name}`;
+				const val = document.createElement("span");
+				val.className = "hw-val";
+				val.textContent = `${reading.display ?? ""}${typeName ? " · " + typeName : ""}`;
+				row.append(label, val);
+				if (tick !== null) tick.setAttribute("aria-label", [reading.label, source.name, reading.display ?? "", typeName].filter((part) => part !== "").join(", "));
+				box.appendChild(row);
+				const entry = { key: reading.key, el: row, source, reading, hay: "", tick, badge: null, selected: false, marker: "" };
+				members.push(entry);
+				built.byKey.set(at, entry);
+			}
+			// Off-screen groups skip rendering (content-visibility in
+			// pi.css); their placeholder height is estimated from the real
+			// row geometry so a scroll to a deep row lands on it.
+			box.style.containIntrinsicSize = `auto ${GROUP_HEAD_PX + members.length * ROW_PX}px`;
+			return { box, rows: members, repeats };
+		}
+
+		function build() {
 			const none = document.createElement("div");
 			none.className = "hw-more";
 			none.hidden = true;
@@ -3382,9 +3376,21 @@
 				none.setAttribute("role", "option");
 				none.setAttribute("aria-disabled", "true");
 			}
-			frag.appendChild(none);
-			listEl.replaceChildren(frag);
-			built = { tree, byKey, boxes, none };
+			built = { tree, byKey: new Map(), boxes: [], none, searchable: false };
+			built.boxes = tree.map((group, gi) => boxOf(gi, group.name, group.readings.map((reading) => ({ group, reading }))));
+			listEl.replaceChildren(...built.boxes.map(({ box }) => box), none);
+		}
+
+		/** What only a typed search needs, made at its first letter: the words
+		 * each row is found by, and the group of suggested readings ahead of
+		 * the sources. */
+		function makeSearchable() {
+			const { find, gpus } = model.rolesOf(tree);
+			const suggested = boxOf(-1, T("pi.guide.suggested", "Suggested"), [...find.keys()].map(treeEntryOf), gpus);
+			built.boxes.unshift(suggested);
+			listEl.prepend(suggested.box);
+			for (const { rows } of built.boxes) for (const row of rows) row.hay = model.searchText(row.source, row.reading, find);
+			built.searchable = true;
 		}
 
 		function renderList() {
@@ -3405,6 +3411,7 @@
 			// Only a filter the user actually typed filters the list.
 			const raw = searchEl.value;
 			const tokens = searchTyped && raw !== "" ? tokensOf(raw) : [];
+			if (tokens.length > 0 && !built.searchable) makeSearchable();
 			let shown = 0;
 			// Alias-aware: a saved key the tree lists under a linked key
 			// highlights the live row it names.

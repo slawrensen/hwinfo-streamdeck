@@ -559,22 +559,23 @@ self.hwModel = (() => {
 		return ranked.get(groups).rows;
 	}
 
+	/** What a reading with no saved name is called, by HWiNFO's type. */
+	const LOST_KINDS = [
+		() => T("pi.guide.lostReading", "a reading saved here"),
+		() => T("pi.guide.lostTemperature", "a temperature saved here"),
+		() => T("pi.guide.lostVoltage", "a voltage saved here"),
+		() => T("pi.guide.lostFan", "a fan saved here"),
+		() => T("pi.guide.lostCurrent", "a current saved here"),
+		() => T("pi.guide.lostPower", "a power reading saved here"),
+		() => T("pi.guide.lostClock", "a clock saved here"),
+		() => T("pi.guide.lostUsage", "a usage saved here")
+	];
 	/** A missing reading's name: the label it was picked under, else the kind
 	 * its key tells. */
 	function lostName(settings, key) {
 		const { label } = savedUnder(settings.savedAs, key);
 		if (label !== "") return label;
-		const kinds = [
-			"",
-			T("pi.guide.lostTemperature", "a temperature saved here"),
-			T("pi.guide.lostVoltage", "a voltage saved here"),
-			T("pi.guide.lostFan", "a fan saved here"),
-			T("pi.guide.lostCurrent", "a current saved here"),
-			T("pi.guide.lostPower", "a power reading saved here"),
-			T("pi.guide.lostClock", "a clock saved here"),
-			T("pi.guide.lostUsage", "a usage saved here")
-		];
-		return (SHARED_MEMORY_KEY.test(key) && kinds[keyParts(key).type]) || T("pi.guide.lostReading", "a reading saved here");
+		return ((SHARED_MEMORY_KEY.test(key) && LOST_KINDS[keyParts(key).type]) || LOST_KINDS[0])();
 	}
 
 	/** The strip's graph or screen, as stored, draws `key`. Any part of it may
@@ -620,8 +621,9 @@ self.hwModel = (() => {
 	 * game's frame rate has FPS nowhere else. */
 	const searchText = (group, reading, find) => {
 		const named = `${group.name} ${reading.label}`;
-		const other = OTHER_WORDS.filter(([re]) => re.test(named)).map(([, word]) => word);
-		return [named, reading.unit, KIND_WORDS[reading.type], caseWords(reading), ...other, find.get(reading.key)].join(" ").toLowerCase();
+		let words = `${named} ${reading.unit ?? ""} ${KIND_WORDS[reading.type] ?? ""} ${caseWords(reading)} ${find.get(reading.key) ?? ""}`;
+		for (const [re, word] of OTHER_WORDS) if (re.test(named)) words += ` ${word}`;
+		return words.toLowerCase();
 	};
 
 	// --- what this key or dial needs next -------------------------------------

@@ -15,10 +15,15 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { BOARDS } from "../scripts/lib/boards-18";
+import { BOARDS, DECKS, FILLED_GROUPS, FILLED_PAGE, FILLED_STRIP } from "../scripts/lib/boards-18";
 import { dialGalleryFixture } from "../scripts/lib/dial-gallery";
 import { composeDialSvg } from "../src/actions/sensor-dial";
+import { catalogKeys, englishOf } from "../src/i18n";
+import { PANEL } from "../src/i18n-catalog";
+import { applyStripEdit } from "../src/strip/edits";
+import { newStripConfig, screenCountOf, stripSeedOf } from "../src/strip/settings";
 import { applyGlobalThemeSettings } from "../src/ui/theme-store";
+import { loadPanelModels } from "./panel-models";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const IMG = path.join(ROOT, "docs", "assets", "img");
@@ -89,13 +94,13 @@ describe("the dial color panel capture matches its recorded provenance", () => {
 	});
 });
 
-// The 1.8 picture boards (whole decks, key looks, strip graphs and the
-// Marketplace stills made from them) are drawn by scripts/docs-v18-images.mjs
+// The picture boards since 1.8 (whole decks, key looks, dial alerts, strip
+// graphs and the Marketplace stills made from them) are drawn by scripts/docs-v18-images.mjs
 // from fixed sample values. The record holds each PNG's hash and the hash of
 // every face the board drew, in drawing order, so a renderer change that
 // would leave a committed picture showing what the plugin no longer draws
 // fails here.
-describe("the 1.8 picture boards match their recorded provenance", () => {
+describe("the picture boards since 1.8 match their recorded provenance", () => {
 	type Recorded = { file: string; sha256: string; faces: string[] };
 	const record = JSON.parse(fs.readFileSync(path.join(IMG, "renderer-images-1.8.provenance.json"), "utf8")) as { command: string; assets: Recorded[] };
 
@@ -113,6 +118,52 @@ describe("the 1.8 picture boards match their recorded provenance", () => {
 		for (const board of BOARDS) {
 			const recorded = record.assets.find((asset) => asset.file === board.file);
 			assert.deepEqual(board.faces().map((svg) => sha256(svg)), recorded?.faces, `${board.file}: the composers no longer draw the committed board; regenerate it with ${record.command}`);
+		}
+	});
+});
+
+// docs/assets/img/filled-page-1.9.jpg says what two presses give a new
+// person. The panel's own rules choose the readings and the screens, so a
+// change to either fails here before the picture tells it wrong.
+describe("the filled page shows what Fill and Build screens make", () => {
+	type Row = { key: string };
+	const { hwModel, hwStripModel } = loadPanelModels<
+		{ buildProposal(groups: unknown, options: { slots: number }): { screens: unknown[] }; buildScreensOps(screens: unknown[], options: { start: number; first: unknown }): unknown[] },
+		{ offersOf(groups: unknown): Row[] }
+	>();
+
+	it("its keys hold the card's eight readings, in the card's order", () => {
+		assert.deepEqual(FILLED_PAGE.map((settings) => settings.readingKey), hwModel.offersOf(FILLED_GROUPS).map((row) => row.key));
+	});
+
+	it("its strip is the first of Build's screens, with their count", () => {
+		const base = newStripConfig("whole", 6, stripSeedOf({ readingKey: FILLED_PAGE[0]?.readingKey }));
+		const patch = hwStripModel.buildScreensOps(hwStripModel.buildProposal(FILLED_GROUPS, { slots: 6 }).screens, { start: 0, first: base.panes[0] });
+		const made = applyStripEdit({ id: "docs", rev: 1, config: base }, 1, patch);
+		assert.ok(made.ok, JSON.stringify(made));
+		assert.equal(screenCountOf(made.copy.config), FILLED_STRIP.screens);
+		const pane = made.copy.config.panes[0];
+		const { screenId, name, origin } = pane;
+		assert.deepEqual({ ...DECKS.filled.strip.input.config.panes[0], screenId, name, origin }, { ...pane });
+	});
+});
+
+describe("the panel captures match their records", () => {
+	const read = <T>(file: string): T => JSON.parse(fs.readFileSync(path.join(IMG, file), "utf8")) as T;
+	const { captures } = read<{ captures: { file: string; sha256: string; words: string[] }[] }>("panel-captures-1.9.provenance.json");
+
+	it("every recorded PNG is the committed file", () => {
+		for (const { file, sha256: recorded } of captures) assert.equal(sha256(fs.readFileSync(path.join(IMG, file))), recorded, file);
+		const crop = read<{ source: string; source_sha256: string; output: string; output_sha256: string }>("sensor-picker-detail.provenance.json");
+		assert.equal(sha256(fs.readFileSync(path.join(IMG, crop.source))), crop.source_sha256, crop.source);
+		assert.equal(sha256(fs.readFileSync(path.join(IMG, crop.output))), crop.output_sha256, crop.output);
+	});
+
+	it("the panel still says every word on the two cards", () => {
+		const said = new Set(catalogKeys(PANEL).map((key) => englishOf(key, PANEL)));
+		for (const { file, words } of captures) {
+			assert.ok(words.length >= 4, file);
+			for (const word of words) assert.ok(said.has(word.replace(/\d+/, "{count}")), `${file}: the panel no longer says "${word}"; retake it with node scripts/capture-pi-guide.mjs`);
 		}
 	});
 });

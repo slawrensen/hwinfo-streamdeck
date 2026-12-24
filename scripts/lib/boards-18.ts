@@ -27,6 +27,7 @@ import type { StripEncoders, StripLayout } from "../../src/strip/geometry";
 import { historyWidthFor, stripAlertColors, stripBandsFor, WINDOW_MS, type StripPaneInput, type StripSceneInput, type StripSeriesInput } from "../../src/strip/scene";
 import { EMPTY_PANE, stripConfigOf, type StripConfigV1, type StripPaneV1, type StripStyle } from "../../src/strip/settings";
 import { sliceStrip } from "../../src/strip/slicer";
+import { withReading } from "../../src/saved-as";
 import { artPlace, DECK_PANELS, keyRect, paintArt, type DeckPanel, type PanelRect } from "../../src/ui/deck-art";
 import type { TextSettings } from "../../src/ui/text-colors";
 import { applyGlobalThemeSettings } from "../../src/ui/theme-store";
@@ -194,8 +195,39 @@ export type PaneSpec = {
 
 export type StripScene = { readonly input: StripSceneInput };
 
+// ---- a page one press filled ---------------------------------------------------
+
+/**
+ * The readings Fill writes on eight empty keys, in its order (ui/pi-model.js
+ * offersOf: the CPU's, the RAM's, the GPU's, then the pump). They are the
+ * strip's own sample series, so a key and the graph under it agree.
+ */
+const FILLED = ["cpu", "cpuLoad", "cpuPower", "memory", "gpu", "gpuLoad", "gpuPower", "pump"] as const;
+/** Their names on the key, where the sample series' is another: HWiNFO's own, shortened where a key would cut it, as a reading renamed in HWiNFO. */
+const FILLED_NAMES: Readonly<Record<string, string>> = { cpuLoad: "Total CPU Usage", cpuPower: "CPU Power", memory: "Memory Load", gpu: "GPU Temp", gpuLoad: "GPU Core Load" };
+/** HWiNFO lists the memory's load as an Other reading. */
+const FILLED_TYPES: Readonly<Record<string, SensorType>> = { memory: SensorType.Other };
+const FILLED_READINGS: readonly Reading[] = FILLED.map((id, i) => {
+	const spec = STRIP_SERIES[id] as SeriesSpec;
+	const value = spec.value(1);
+	return { key: spec.key, sensorIndex: 0, id: 0x100 + i, label: FILLED_NAMES[id] ?? spec.name, type: FILLED_TYPES[id] ?? spec.type, unit: spec.unit, value, valueMin: value, valueMax: value, valueAvg: value };
+});
+const FILLED_SNAPSHOT: SensorSnapshot = { ...SNAPSHOT, readings: FILLED_READINGS, byKey: new Map(FILLED_READINGS.map((r) => [r.key, r])) };
+/** The sample PC as the panel's reading list has it, for the rules that choose the readings. */
+export const FILLED_GROUPS = [
+	{ name: "CPU [#0]: Sample", readings: FILLED_READINGS.slice(0, 3) },
+	{ name: "System: Sample", readings: FILLED_READINGS.slice(3, 4) },
+	{ name: "GPU [#0]: Sample", readings: FILLED_READINGS.slice(4, 7) },
+	{ name: "Board: Sample", readings: FILLED_READINGS.slice(7) }
+] as const;
+/** Each key's whole settings after the press: the reading and the name it was set under, nothing else. */
+export const FILLED_PAGE: readonly ReadingSettings[] = FILLED_READINGS.map((r) => withReading({}, r.key, r) as ReadingSettings);
+const FILLED_OK: Extract<PollerStatus, { state: "ok" }> = { ...OK, snapshot: FILLED_SNAPSHOT };
+/** What Make the strip makes of Build's list on this PC: `screens` screens, the CPU's Lanes first. */
+export const FILLED_STRIP = { panes: [{ style: "lanes", series: ["cpu", "cpuLoad", "cpuPower"] }], screens: 5 } as const;
+
 /** One Strip display scene from the sample series: one pane across the strip, or two with Equal split. */
-export function stripScene(p: { panes: readonly PaneSpec[]; encoders: StripEncoders; background: string; theme: string; window?: HistoryWindowId; accent?: boolean }): StripScene {
+export function stripScene(p: { panes: readonly PaneSpec[]; encoders: StripEncoders; background: string; theme: string; window?: HistoryWindowId; accent?: boolean; names?: Readonly<Record<string, string>>; screens?: number }): StripScene {
 	const layout: StripLayout = p.panes.length === 1 ? "whole" : "split";
 	const paneOf = (spec: PaneSpec): StripPaneV1 =>
 		(stripConfigOf({ panes: [{ style: spec.style, series: spec.series.map((id) => ({ key: (STRIP_SERIES[id] as SeriesSpec).key })), overlays: spec.overlays ?? {}, bands: spec.bands ?? [], ...(spec.meterLook === undefined ? {} : { meterLook: spec.meterLook }) }] }).panes[0] ?? EMPTY_PANE) as StripPaneV1;
@@ -208,14 +240,14 @@ export function stripScene(p: { panes: readonly PaneSpec[]; encoders: StripEncod
 	const inputs: StripPaneInput[] = panes.map((pane, i) => {
 		const width = historyWidthFor(config, p.encoders, i, 2);
 		const list: StripSeriesInput[] = pane.series.map((s) => {
-			const spec = Object.values(STRIP_SERIES).find((x) => x.key === s.key) as SeriesSpec;
+			const [id, spec] = Object.entries(STRIP_SERIES).find(([, x]) => x.key === s.key) as [string, SeriesSpec];
 			const history = makeView({ windowMs, widthPx: width, unit: spec.unit, type: spec.type, value: spec.value, ...(spec.gaps === undefined ? {} : { gaps: spec.gaps }) });
-			return { key: s.key, name: spec.name, unit: spec.unit, state: "ok", history, current: spec.value(1) };
+			return { key: s.key, name: p.names?.[id] ?? spec.name, unit: spec.unit, state: "ok", history, current: spec.value(1) };
 		});
 		return { series: list, bands: stripBandsFor(pane, list, { fahrenheit: config.fahrenheit, decimals: config.decimals }), view: { mode: "live" }, highlight: 0 };
 	});
 	const text: TextSettings = { mode: "theme", color: undefined, dimSecondary: false };
-	return { input: { config, encoders: p.encoders, palette, text, alertColors: stripAlertColors(themes.alertValues, palette, config.background), dataUnits: "decimal", panes: inputs } };
+	return { input: { config, encoders: p.encoders, palette, text, alertColors: stripAlertColors(themes.alertValues, palette, config.background), dataUnits: "decimal", panes: inputs, ...(p.screens === undefined ? {} : { screens: { count: p.screens, at: 0, alerts: [] } }) } };
 }
 
 type Look = Parameters<typeof groupFixture>[0]["background"];
@@ -235,21 +267,25 @@ export type DeckSpec = {
 	readonly look: string;
 	readonly theme: string;
 	readonly strip: StripSpec;
+	/** The page's own keys cell by cell, each drawn from its settings as they are (null: a cell with no action). Absent: the sample page in `look` and `theme`. */
+	readonly page?: readonly (ReadingSettings | null)[];
 	/** Words in the accent color (Glass, Tint and Outline). */
 	readonly accentWords?: boolean;
 	/** The page picture a see-through look shows: an SVG the size of the LCD, or a committed picture file. Absent for Theme and the deck backgrounds. */
 	readonly picture?: string | PictureFile;
 };
 
-export type DeckFaces = { readonly keys: readonly string[]; readonly strip: readonly (string | null)[] };
+export type DeckFaces = { readonly keys: readonly (string | null)[]; readonly strip: readonly (string | null)[] };
 
 /** Every face of a deck as the plugin would send it: composed, then painted at its place. */
 export function deckFaces(spec: DeckSpec): DeckFaces {
 	setupBoards();
 	const device = DEVICES[spec.device];
-	const keys = PAGES[spec.device].map((cell, i) => {
-		const settings: ReadingSettings = { ...cell, theme: spec.theme, textMode: "theme", keyBackground: spec.look, ...(spec.accentWords === true ? { keyAccentWords: true } : {}) };
-		return paintArt(compose(settings, OK, false, 1), artPlace(device, { column: i % device.columns, row: Math.floor(i / device.columns) }, `key-${i}`, false));
+	const page = spec.page ?? PAGES[spec.device].map((cell): ReadingSettings => ({ ...cell, theme: spec.theme, textMode: "theme", keyBackground: spec.look, ...(spec.accentWords === true ? { keyAccentWords: true } : {}) }));
+	const status = spec.page === undefined ? OK : FILLED_OK;
+	const keys = page.map((settings, i) => {
+		if (settings === null) return null;
+		return paintArt(compose(settings, status, false, 1), artPlace(device, { column: i % device.columns, row: Math.floor(i / device.columns) }, `key-${i}`, false));
 	});
 	const slices =
 		spec.strip === "dials"
@@ -317,6 +353,7 @@ export async function deckPng(spec: DeckSpec, scale: number): Promise<Buffer> {
 	const piece = (rect: PanelRect, w: number, h: number): Promise<Buffer> | null => (picture === null ? null : sharp(picture).extract({ left: px(rect.x), top: px(rect.y), width: w, height: h }).png().toBuffer());
 	const layers: Layer[] = [];
 	for (const [i, svg] of faces.keys.entries()) {
+		if (svg === null) continue;
 		const rect = keyRect(panel, i % device.columns, Math.floor(i / device.columns)) as PanelRect;
 		const size = px(rect.w);
 		layers.push({ input: await keyPng(svg, size, await piece(rect, size, size)), left: px(rect.x), top: px(rect.y) });
@@ -369,6 +406,12 @@ export const PICTURES = {
 	deepField: { file: "docs/assets/img/showcase/pictures/webb-deep-field.jpg", title: "Webb's First Deep Field (NIRCam)", source: "https://esawebb.org/images/weic2209a/", ...WEBB }
 } as const satisfies Record<string, PictureFile>;
 
+/** The filled page on a + XL: eight Sensor Reading keys in the two upper rows, the other cells free. */
+const FILLED_CELLS: readonly (ReadingSettings | null)[] = Array.from({ length: 36 }, (_, i) => {
+	const [column, row] = [i % 9, Math.floor(i / 9)];
+	return row < 2 && column < 4 ? (FILLED_PAGE[row * 4 + column] as ReadingSettings) : null;
+});
+
 /** The decks the pictures show. */
 export const DECKS = {
 	stars: { device: "plusxl", look: "stars", theme: "midnight", strip: "dials" },
@@ -376,6 +419,7 @@ export const DECKS = {
 	nebula: { device: "plusxl", look: "nebula", theme: "void", strip: stripScene({ panes: [{ style: "area", series: ["hot"] }], encoders: 6, background: "nebula", theme: "void" }) },
 	cliffs: { device: "plusxl", look: "tint", theme: "void", strip: trend(6, "tint", "void"), picture: PICTURES.cliffs },
 	deepField: { device: "plusxl", look: "outline", theme: "void", strip: "dials", picture: PICTURES.deepField },
+	filled: { device: "plusxl", look: "theme", theme: "void", strip: stripScene({ ...FILLED_STRIP, encoders: 6, background: "theme", theme: "void", names: FILLED_NAMES }), page: FILLED_CELLS },
 	plus: { device: "plus", look: "tint", theme: "void", strip: trend(4, "tint", "void"), picture: duskPicture(800, 480) }
 } as const satisfies Record<string, DeckSpec>;
 
@@ -431,6 +475,37 @@ async function unitsBoard(): Promise<Buffer> {
 	return flatten(pad * 2 + UNIT_CELLS.length * size + (UNIT_CELLS.length - 1) * gap, head + size + pad, BOARD_BG, elements, layers);
 }
 
+/** One dial of the CPU temperature, warn 80 and critical 90, at rest and past each limit: Void colors the number, Ember fills the face. */
+const ALERT_THEMES = ["void", "ember"] as const;
+const ALERT_STATES = [["At rest", 62.4], ["Past Warn at", 82.4], ["Past Critical at", 96.2]] as const;
+
+function alertFaces(): string[] {
+	setupBoards();
+	return ALERT_THEMES.flatMap((theme) =>
+		ALERT_STATES.map(([, value]) => {
+			const reading: Reading = { ...R.cpu, value, valueMax: Math.max(R.cpu.valueMax, value) };
+			const snapshot: SensorSnapshot = { ...SNAPSHOT, readings: [reading], byKey: new Map([[reading.key, reading]]) };
+			const stats = new SessionStatsStore();
+			for (const v of [reading.valueMin, reading.valueMax, value]) stats.sample(reading.key, v);
+			const settings: DialSettings = { readingKey: reading.key, ...TEMP, alertUnit: reading.unit, theme };
+			return composeDialSvg({ settings, stats, statMode: "current", overlay: null, pinned: false, cyclePaused: false }, { ...OK, snapshot }, () => []);
+		})
+	);
+}
+
+async function alertBoard(): Promise<Buffer> {
+	const [w, h, gap, pad, head, side] = [400, 200, 28, 44, 58, 120];
+	const elements: string[] = ALERT_STATES.map(([name], c) => label(pad + side + c * (w + gap) + w / 2, 38, 24, name, { anchor: "middle", weight: 600 }));
+	const layers: Layer[] = [];
+	for (const [i, svg] of alertFaces().entries()) {
+		const [r, c] = [Math.floor(i / ALERT_STATES.length), i % ALERT_STATES.length];
+		const top = head + r * (h + gap);
+		if (c === 0) elements.push(label(pad, top + h / 2 + 8, 24, THEME_NAMES[ALERT_THEMES[r] as string] as string, { weight: 600 }));
+		layers.push({ input: await stripPng([svg], w / 200), left: pad + side + c * (w + gap), top });
+	}
+	return flatten(pad * 2 + side + ALERT_STATES.length * (w + gap) - gap, head + ALERT_THEMES.length * (h + gap) - gap + pad, BOARD_BG, elements, layers);
+}
+
 export type Board = {
 	/** Repo-relative output path. */
 	readonly file: string;
@@ -442,7 +517,7 @@ export type Board = {
 
 const facesOf = (spec: DeckSpec): string[] => {
 	const f = deckFaces(spec);
-	return [...f.keys, ...f.strip.filter((s): s is string => s !== null)];
+	return [...f.keys, ...f.strip].filter((s): s is string => s !== null);
 };
 const stripOf = (scene: StripScene, device: DeviceName = "plusxl"): string[] => stripFaces(device, scene).filter((s): s is string => s !== null);
 const rowOf = (name: string): (typeof STRIP_ROWS)[number] => STRIP_ROWS.find((r) => r.name === name) as (typeof STRIP_ROWS)[number];
@@ -511,6 +586,11 @@ async function officialDeckPng(spec: DeckSpec): Promise<Buffer> {
 		const left = cap.left(c);
 		const top = cap.top[r] as number;
 		layers.push({ input: template, left, top });
+		if (svg === null) {
+			// A cell with no action is dark.
+			layers.push({ input: await blank(win.w, win.h, 1).composite([{ input: rounded(win.w, win.h, win.radius), blend: "dest-in" }]).png().toBuffer(), left: left + win.left, top: top + win.top });
+			continue;
+		}
 		const face = await sharp(Buffer.from(svg.replace('width="144" height="144"', `width="${win.w}" height="${win.h}" preserveAspectRatio="none"`))).png().toBuffer();
 		const flat = await (await under(keyRect(panel, c, r) as PanelRect, win.w, win.h)).composite([{ input: face, left: 0, top: 0 }]).png().toBuffer();
 		layers.push({ input: await sharp(flat).composite([{ input: rounded(win.w, win.h, win.radius), blend: "dest-in" }]).png().toBuffer(), left: left + win.left, top: top + win.top });
@@ -568,7 +648,7 @@ async function closeUp(deck: DeckSpec, firstRow: number, firstColumn: number): P
 const closeFaces = (deck: DeckSpec, firstRow: number, firstColumn: number): string[] => {
 	const columns = DEVICES[deck.device].columns;
 	const keys = deckFaces(deck).keys;
-	return [firstRow, firstRow + 1].flatMap((row) => keys.slice(row * columns + firstColumn, (row + 1) * columns));
+	return [firstRow, firstRow + 1].flatMap((row) => keys.slice(row * columns + firstColumn, (row + 1) * columns)).filter((s): s is string => s !== null);
 };
 const closeBoard = (file: string, deck: DeckSpec, firstRow: number, firstColumn: number, shows: string): Board => ({ file, shows, faces: () => closeFaces(deck, firstRow, firstColumn), draw: () => encoded(file, closeUp(deck, firstRow, firstColumn)) });
 
@@ -671,8 +751,10 @@ export const BOARDS: readonly Board[] = [
 	deviceBoard(`${IMG}/deck-deep-field-1.8.jpg`, DECKS.deepField, "Elgato's Stream Deck + XL image with Background Outline on every key and on six independent dials, over Webb's First Deep Field as the page and strip picture, on Void."),
 	deviceBoard(`${IMG}/deck-dusk-1.8.jpg`, DECKS.dusk, "Elgato's Stream Deck + XL image with Background Dusk on every key and on a whole-strip Trend graph, on Ultraviolet."),
 	deviceBoard(`${IMG}/deck-stars-1.8.jpg`, DECKS.stars, "Elgato's Stream Deck + XL image with Background Stars on every key and on six independent dials, on Midnight."),
+	deviceBoard(`${IMG}/filled-page-1.9.jpg`, DECKS.filled, "Elgato's Stream Deck + XL image with eight Sensor Reading keys as Fill leaves them (the reading and nothing else, on the default look) and the first of the screens Build screens makes, a Lanes graph of the CPU's temperature, usage and power."),
 	displayBoard(`${IMG}/deck-plus-1.8.png`, DECKS.plus, 2, "A Stream Deck + display on Void with Background Tint on every key and on a whole-strip Trend graph, over a dusk gradient as the page picture."),
 	{ file: `${IMG}/key-backgrounds-looks-1.8.png`, shows: "Theme, Glass, Tint, Outline and Clear on a one-reading key with a sparkline, a two-reading key and a four-reading key, over a dusk gradient.", faces: lookFaces, draw: looksBoard },
+	{ file: `${IMG}/dial-alerts-1.9.png`, shows: "One dial of a CPU temperature with Warn at 80 and Critical at 90, at 62.4, 82.4 and 96.2 °C, on Void and on Ember.", faces: alertFaces, draw: alertBoard },
 	{ file: `${IMG}/reading-units-1.8.png`, shows: "One two-reading key of two GPUs' free memory (12100 MB and 453 MB) on Void: on Auto, and with GB and 2 decimals set for each reading.", faces: unitFaces, draw: unitsBoard },
 	{ file: `${IMG}/strip-graphs-1.8.png`, shows: "The nine Strip display graph styles, Group's Tiles view and an Equal split, each across a whole Stream Deck + XL strip on Void.", faces: () => STRIP_ROWS.flatMap((r) => stripOf(r.scene)), draw: stripBoard },
 	{ file: `${IMG}/showcase/strip-detail.png`, shows: "The home page tile: Trend, Heat and Meters, each across a whole Stream Deck + strip on Void.", faces: () => PLUS_STRIPS.flatMap((scene) => stripOf(scene, "plus")), draw: plusStrips },

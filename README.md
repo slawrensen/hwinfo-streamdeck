@@ -143,7 +143,8 @@ When a key can't show a reading, it names the problem and the fix.
 | **Access denied** | Open the key's settings and choose **Copy support report** under *Advanced → Support*. See the troubleshooting guide before changing elevation. |
 | **Bridge failed** | Reinstall the plugin. If Windows or security software reports a block, keep that report for support. |
 | **Source error** | Open the key's settings and choose **Copy support report** under *Advanced → Support*. |
-| **Pick a sensor** / **Sensor missing** | Open the key's settings and pick the reading again, or check the current source and any reading link. |
+| **Pick a sensor** | Open the key's settings and press one of the readings they list, or search for another. |
+| **Sensor missing** | Open the key's settings: they name the reading and can show another in its place, on every page. A reading saved on the other source needs a reading link. |
 
 </details>
 

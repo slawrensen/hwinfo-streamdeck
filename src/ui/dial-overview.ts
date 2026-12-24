@@ -4,8 +4,10 @@ import type { AlertLevel } from "../alerts/types";
 import { resolveControls, schemeCanSwitchGroups } from "../controls";
 import type { Reading, SensorSnapshot } from "../hwinfo/types";
 import { groupReadings, rotationReadings, type RotationGroup } from "../rotation";
+import { DIAL_ALERT_LOOK, dialAlertSurface, type DialAlertLook } from "./dial-alert";
 import { sensorValueColor } from "./sensor-value-color";
-import { resolveTextColors, type TextSettings } from "./text-colors";
+import { dialBackgroundFor } from "./shared-looks";
+import { resolveTextColors, themeTextColors, type TextSettings } from "./text-colors";
 import { alertValueColor, type Palette, type ThemesConfig } from "./themes";
 
 /** Settings are untyped JSON: anything but an array of usable strings
@@ -36,9 +38,12 @@ export function stepListOf(settings: Parameters<typeof resolveControls>[0] & { r
  * `level` is the row's shown alert level from the dial's alert store (after
  * dwell, recovery and snooze); without it the row's rule is read from its
  * live value alone (the legacy pair under alertUnit, or the reading's own
- * limits), which is exactly the 1.7.1 result for legacy settings. */
+ * limits), which is exactly the 1.7.1 result for legacy settings. An
+ * alerting row that needs more than its number's color (dialAlertSurface)
+ * comes back with `surface`, the palette its whole row is filled and drawn
+ * in; `background`, `text` and `value` are then that palette's. */
 export function overviewRowColors(options: {
-	settings: AlertSettings & { sensorValueColors?: unknown; readingColors?: unknown; fahrenheit?: boolean };
+	settings: AlertSettings & { sensorValueColors?: unknown; readingColors?: unknown; fahrenheit?: boolean; dialBackground?: unknown };
 	reading: Reading;
 	level?: AlertLevel;
 	shownValue: number;
@@ -49,14 +54,17 @@ export function overviewRowColors(options: {
 	themeId: string;
 	typeAccents: boolean;
 	textSettings: TextSettings;
-}): { background: string; text: ReturnType<typeof resolveTextColors>; value: string } {
+	alertLook?: DialAlertLook;
+}): { background: string; text: ReturnType<typeof resolveTextColors>; value: string; surface: Palette | null } {
 	const { settings, reading, shownValue, selected, rowCount, palette, config, themeId, typeAccents, textSettings } = options;
 	const background = rowCount === 2 && selected ? palette.track : palette.bg;
 	const text = resolveTextColors({ ...palette, bg: background }, textSettings, "normal");
 	const level = options.level ?? instantAlert(parseAlertConfig(settings), "dial", reading, 0, settings.fahrenheit === true).level;
-	const value = level !== "normal" ? alertValueColor(config, level, background) : sensorValueColor({
+	const healthy = sensorValueColor({
 		enabled: settings.sensorValueColors, readingColors: settings.readingColors, reading, value: shownValue,
 		config, themeId, typeAccents, textSettings, normalColor: text.value, background
 	});
-	return { background, text, value };
+	if (level === "normal") return { background, text, value: healthy, surface: null };
+	const surface = dialAlertSurface(options.alertLook ?? DIAL_ALERT_LOOK, level, healthy, background, dialBackgroundFor(settings.dialBackground), palette, config);
+	return surface === null ? { background, text, value: alertValueColor(config, level, background), surface } : { background: surface.bg, text: themeTextColors(surface), value: surface.value, surface };
 }

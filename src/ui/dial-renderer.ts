@@ -209,9 +209,13 @@ export interface OverviewRow {
 	/** The reading on the dial right now; drawn as the rail thumb. */
 	selected: boolean;
 	/** Fully resolved value color (alert tint already applied by the caller,
-	 * mirroring how the single view passes barColor). Alerts recolor the
-	 * value TEXT only; nothing else on the face tints. */
+	 * mirroring how the single view passes barColor). */
 	valueColor: string;
+	/** The palette an alerting row is filled and drawn in when its number
+	 * alone cannot show the alert (dialAlertSurface); absent, the alert
+	 * recolors the value text and nothing else. Either way every word and
+	 * mark keeps its place. */
+	surface?: Palette;
 	/** The reading has its own format: whole text, else the first of
 	 * fallback that fits, never cut. */
 	exact?: boolean;
@@ -341,8 +345,13 @@ export function renderDialOverview(opts: DialOverviewOptions): string {
 		// Baseline computed (no dominant-baseline on this engine): optical
 		// center of the band plus 0.34 em.
 		const baseline = Math.round((bandTop + g.bandH / 2 + fit.size * 0.34) * 10) / 10;
+		const own = row.surface ?? palette;
+		const ink = row.surface === undefined ? text : themeTextColors(row.surface);
+		if (row.surface !== undefined) {
+			parts.push(`<rect x="0" y="${bandTop}" width="200" height="${g.bandH}" fill="${own.bg}"/>`);
+		}
 		if (row.selected) {
-			parts.push(`<rect x="0" y="${bandTop}" width="4" height="${g.bandH}" rx="2" fill="${palette.accent}"/>`);
+			parts.push(`<rect x="0" y="${bandTop}" width="4" height="${g.bandH}" rx="2" fill="${own.accent}"/>`);
 		}
 		// The label fills to ITS OWN row's value, not the widest row's, and
 		// ellipsizes only when genuinely longer. Painting order is the real
@@ -366,18 +375,18 @@ export function renderDialOverview(opts: DialOverviewOptions): string {
 			? traits.overflowRects || labelFits(tahomaLabel) ? tahomaLabel : ""
 			: traits.overflowRects ? fitTextLadder(row.label.toUpperCase(), labelRoom, [12], labelFit).text : fitOrDrop(row.label.toUpperCase(), labelRoom, 12, labelFit);
 		if (traits.overflowRects || label !== "") {
-			parts.push(`<text x="${WIDE.labelX}" y="${baseline}" text-anchor="start" font-family="${fontFamily()}" font-size="12" font-weight="600" fill="${row.selected ? text.label : text.unit}">${escapeXml(label)}</text>`);
+			parts.push(`<text x="${WIDE.labelX}" y="${baseline}" text-anchor="start" font-family="${fontFamily()}" font-size="12" font-weight="600" fill="${row.selected ? ink.label : ink.unit}">${escapeXml(label)}</text>`);
 		}
 		if (traits.overflowRects) {
 			// Bg-colored insurance between the label run and this row's value:
 			// invisible (rows sit on plain bg), and renderer-proof where the
 			// label estimate ran hot (clipPath is unproven on this engine).
 			// Over a picture it would be a box, so those faces cut instead.
-			parts.push(`<rect x="${labelRight.toFixed(1)}" y="${bandTop}" width="${(200 - labelRight).toFixed(1)}" height="${g.bandH}" fill="${palette.bg}"/>`);
+			parts.push(`<rect x="${labelRight.toFixed(1)}" y="${bandTop}" width="${(200 - labelRight).toFixed(1)}" height="${g.bandH}" fill="${own.bg}"/>`);
 		}
 		parts.push(`<text x="${valueRight}" y="${baseline}" text-anchor="end" font-family="${fontFamily()}" font-size="${fit.size}" font-weight="700" fill="${row.valueColor}">${escapeXml(row.valueText)}</text>`);
 		if (row.unitText !== "") {
-			parts.push(`<text x="${unitLeft}" y="${baseline}" text-anchor="start" font-family="${fontFamily()}" font-size="12" font-weight="600" fill="${text.unit}">${escapeXml(row.unitText)}</text>`);
+			parts.push(`<text x="${unitLeft}" y="${baseline}" text-anchor="start" font-family="${fontFamily()}" font-size="12" font-weight="600" fill="${ink.unit}">${escapeXml(row.unitText)}</text>`);
 		}
 	});
 	parts.push(wideContextLine(g.lineBaseline, opts.contextText, opts.statsText, text));
@@ -429,6 +438,8 @@ export interface TwoRowRow {
 	selected: boolean;
 	/** Fully resolved value color (alert tint applied by the caller). */
 	valueColor: string;
+	/** The palette an alerting row is filled and drawn in (OverviewRow). */
+	surface?: Palette;
 	/** The reading has its own format: whole text, else the first of
 	 * fallback that fits, never cut. */
 	exact?: boolean;
@@ -532,18 +543,25 @@ export function renderDialTwoRow(opts: DialTwoRowOptions): string {
 	const parts: string[] = traits.halo ? [...dialFaceOpen(background, palette), ...band, HALO_GROUP] : [...dialFaceOpen(background, palette), ...band];
 	rows.forEach((row, i) => {
 		const top = TWO_ROW.tops[i] as number;
-		const rowBg = row.selected ? palette.track : palette.bg;
+		const own = row.surface ?? palette;
+		const ink = row.surface === undefined ? text : themeTextColors(row.surface);
+		const rowStructure = row.surface === undefined ? structure : `fill="${own.track}"`;
+		const rowBg = row.surface !== undefined || !row.selected ? own.bg : palette.track;
+		if (row.surface !== undefined) {
+			parts.push(`<rect x="0" y="${top}" width="200" height="${TWO_ROW.height}" fill="${own.bg}"/>`);
+		}
 		if (row.selected) {
 			// Over a picture with no panel the 200 x 40 band would be a slab
 			// across it; the rail and the label token mark the row there, the
-			// rail on its own track backing where the look has backings.
-			if (traits.band) {
+			// rail on its own track backing where the look has backings. A
+			// filled row needs neither: its fill is the rail's backing.
+			if (traits.band && row.surface === undefined) {
 				parts.push(`<rect x="0" y="${top}" width="200" height="${TWO_ROW.height}" ${structure}/>`);
 			}
-			if (traits.backings) {
+			if (traits.backings && row.surface === undefined) {
 				parts.push(`<rect x="1" y="${top + 3}" width="6" height="34" rx="3" fill="${palette.track}"/>`);
 			}
-			parts.push(`<rect x="2" y="${top + 4}" width="4" height="32" rx="2" fill="${palette.accent}"/>`);
+			parts.push(`<rect x="2" y="${top + 4}" width="4" height="32" rx="2" fill="${own.accent}"/>`);
 		}
 		// Tahoma: a second line only where the value leaves it readable room;
 		// otherwise one cut line, and line 2 goes to the trend.
@@ -561,7 +579,7 @@ export function renderDialTwoRow(opts: DialTwoRowOptions): string {
 		// numeric floor), so the caller resolves the label there too; failing
 		// that, the label lifts to its unit's ratio on the band. A label that
 		// already passes (every theme in Theme mode) keeps its bytes.
-		const labelColor = row.selected ? (row.selectedLabelColor ?? noDimmerThan(text.label, row.unitColor ?? text.unit, rowBg)) : text.unit;
+		const labelColor = row.selected ? (row.selectedLabelColor ?? noDimmerThan(ink.label, row.unitColor ?? ink.unit, rowBg)) : ink.unit;
 		parts.push(
 			`<text x="12" y="${top + TWO_ROW.labelBaseline}" text-anchor="start" font-family="${fontFamily()}" font-size="13" font-weight="600" fill="${labelColor}">${escapeXml(lines[0] as string)}</text>`
 		);
@@ -584,7 +602,7 @@ export function renderDialTwoRow(opts: DialTwoRowOptions): string {
 			if (view !== undefined) {
 				// A Trend window: the row's time axis over the same box. An
 				// Outline face draws no under-fill, as below.
-				parts.push(...timelineSvg(view, { x: trend.x, y: top + TWO_ROW_SPARK.y, w: sparkW, h: TWO_ROW_SPARK.h }, 3, 3.5, palette, traits.underFill ? structure : null));
+				parts.push(...timelineSvg(view, { x: trend.x, y: top + TWO_ROW_SPARK.y, w: sparkW, h: TWO_ROW_SPARK.h }, 3, 3.5, own, traits.underFill ? rowStructure : null));
 			} else if (row.history !== undefined) {
 				// Recent samples: self-normalized over its own samples, drawn
 				// only with 2+ points.
@@ -593,7 +611,7 @@ export function renderDialTwoRow(opts: DialTwoRowOptions): string {
 				if (points.length > 0) {
 					// An Outline face draws the line and its end dot without the
 					// shaded area, which would be a dark wedge over the picture.
-					const spark = sparklineSvg(points, top + TWO_ROW_SPARK.y + TWO_ROW_SPARK.h, 3, 3.5, palette, structure);
+					const spark = sparklineSvg(points, top + TWO_ROW_SPARK.y + TWO_ROW_SPARK.h, 3, 3.5, own, rowStructure);
 					parts.push(...(traits.underFill ? spark : spark.slice(1)));
 				}
 			}
@@ -608,7 +626,7 @@ export function renderDialTwoRow(opts: DialTwoRowOptions): string {
 		}
 		parts.push(`<text x="${valueEndX.toFixed(1)}" y="${top + TWO_ROW.valueBaseline}" text-anchor="end" font-family="${fontFamily()}" font-size="${row.size}" font-weight="700" fill="${row.valueColor}">${escapeXml(row.valueText)}</text>`);
 		if (row.unitText !== "") {
-			parts.push(`<text x="${unitX.toFixed(1)}" y="${top + TWO_ROW.valueBaseline}" text-anchor="start" font-family="${fontFamily()}" font-size="13" font-weight="600" fill="${row.unitColor ?? text.unit}">${escapeXml(row.unitText)}</text>`);
+			parts.push(`<text x="${unitX.toFixed(1)}" y="${top + TWO_ROW.valueBaseline}" text-anchor="start" font-family="${fontFamily()}" font-size="13" font-weight="600" fill="${row.unitColor ?? ink.unit}">${escapeXml(row.unitText)}</text>`);
 		}
 	});
 	if (opts.footerText !== "") {
@@ -627,17 +645,18 @@ export interface DialRenderOptions {
 	statsText: string;
 	/** Bar fill fraction 0–1; NaN hides the fill. */
 	fraction: number;
-	/** Theme tokens — dials stay themed even while alerting. */
+	/** Theme tokens, also while alerting; or the palette of a face the alert
+	 * fills (dialAlertSurface). */
 	palette: Palette;
-	/** Bar fill: accent (or type accent) normally, the alert bg when alerting. */
+	/** Bar fill: accent (or type accent) normally, the alert bg when alerting
+	 * on the theme's own face. */
 	barColor: string;
 	/** Threshold zones on the bar track, colors resolved by the caller;
 	 * absent or empty keeps the established track+fill bar untouched. */
 	zones?: readonly DrawnZone[];
-	/** The whole track's color while alerting, when the fill alone cannot
-	 * show the alert: it is at its smallest, or the bar's normal color is
-	 * too close to it (alertTrackFill). Drawn over the track and under the
-	 * zones and the fill; absent keeps the bar byte for byte. */
+	/** The whole track's color while alerting with the fill at its smallest,
+	 * where the fill alone cannot show the alert. Drawn over the track and
+	 * under the zones and the fill; absent keeps the bar byte for byte. */
 	trackColor?: string;
 	/** Resolved textual fills; defaults to the palette's own text tokens. */
 	text?: TextColors;

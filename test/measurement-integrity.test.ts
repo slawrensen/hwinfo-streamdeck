@@ -247,13 +247,23 @@ describe("readability through production action composition", () => {
 						stats: new SessionStatsStore(), statMode: "current", lastFeedback: "", nextCycleAt: null, cyclePaused: false, pinned: false, gesture: IDLE_GESTURE, overlay: null, overlayTimer: null, deviceId: "test", pendingAlertUnitStamp: false
 					};
 					const svg = composeDialSvg(state, { state: "ok", source: "shared-memory", snapshot: snapshot() });
-					const value = svg.match(/<text[^>]*font-weight="700" fill="(#[A-Fa-f0-9]{6})">40(?:\.0)?(?:<tspan|<\/text>)/);
+					const value = svg.match(/<text[^>]*y="([0-9.]+)"[^>]*font-weight="700" fill="(#[A-Fa-f0-9]{6})">40(?:\.0)?(?:<tspan|<\/text>)/);
 					assert.ok(value, "the actual composed numeric text exists");
-					assert.ok(contrast(value[1]!, dialView === "tworow" ? palette.track : palette.bg) >= 4.5, `${theme} ${dialView} ${level}: ${value[1]}`);
-					for (const element of svg.matchAll(/<(?:text|tspan)\b[^>]*\bfill="(#[A-Fa-f0-9]{6})"[^>]*>([^<]*)/g)) {
-						if (!/[0-9°]/.test(element[2]!)) continue;
-						const background = dialView === "tworow" && /y="40"/.test(element[0]) ? palette.track : palette.bg;
-						assert.ok(contrast(element[1]!, background) >= 4.5, `${theme} ${dialView} ${level} numeric/unit run: ${element[2]}`);
+					// The surface a line of text sits on: Ember's alert fills the
+					// face or the row, the selected two-row row has its band.
+					const field = theme === "ember" && level !== "normal" ? loadThemes().alerts[level].bg : undefined;
+					const under = (y: number): string => {
+						const onRow = y === Number(value[1]);
+						if (field !== undefined && (dialView === "single" || onRow)) return field;
+						return dialView === "tworow" && onRow ? palette.track : palette.bg;
+					};
+					assert.ok(contrast(value[2]!, under(Number(value[1]))) >= 4.5, `${theme} ${dialView} ${level}: ${value[2]}`);
+					for (const element of svg.matchAll(/<text\b[^>]*y="([0-9.]+)"[^>]*\bfill="(#[A-Fa-f0-9]{6})"[^>]*>([^<]*)(?:<tspan\b[^>]*\bfill="(#[A-Fa-f0-9]{6})"[^>]*>([^<]*))?/g)) {
+						const on = under(Number(element[1]));
+						for (const [color, run] of [[element[2], element[3]], [element[4], element[5]]]) {
+							if (color === undefined || run === undefined || !/[0-9°]/.test(run)) continue;
+							assert.ok(contrast(color, on) >= 4.5, `${theme} ${dialView} ${level} numeric/unit run: ${run}`);
+						}
 					}
 					assert.doesNotMatch(svg, /data-severity/, `${theme} ${dialView} ${level}: a dial alert is a color, never a drawn mark`);
 				}
@@ -318,10 +328,13 @@ describe("an alert changes colors and nothing else: no severity mark, no text mo
 			const svg = dial("single", level);
 			assert.ok(title(svg)?.endsWith(">Memory Junction …</text>"), `17-character cut expected, got ${title(svg)}`);
 			assert.equal(title(svg), title(dial("single", "normal")));
-			// The thresholds move the bar's zones and the alert fills it; every
-			// byte above the bar is the calm dial's, colors included.
+			// The thresholds move the bar's zones and the alert fills it; above
+			// the bar the number takes the alert color, and every other byte is
+			// the calm dial's, colors included.
 			const aboveBar = (face: string): string => face.replace(/<rect x="[0-9.]+" y="84"[^>]*\/>/g, "");
-			assert.equal(aboveBar(svg), aboveBar(dial("single", "normal")));
+			const number = alertValueColor(config, level, config.themes.void!.bg);
+			assert.equal(aboveBar(svg).split(`fill="${number}">40.0<`).length, 2, "the number is the alert's");
+			assert.equal(aboveBar(svg).replace(`fill="${number}">40.0<`, `fill="${config.themes.void!.value}">40.0<`), aboveBar(dial("single", "normal")));
 		});
 
 		it(`${level}: the two-row view keeps the alerting row's label whole on its own line at x=12, and its trend under it`, () => {

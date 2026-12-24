@@ -100,7 +100,7 @@ describe("the limit zones of a Bar or Ring key in alert", () => {
 	const gaugeColors = (svg: string, display: "bar" | "ring"): string[] => [...new Set([...svg.matchAll(display === "bar" ? /<rect x="[\d.]+" y="120" [^>]*fill="(#[0-9A-F]{6})"/g : /<path d="M[^"]* A[^"]*" fill="none" stroke="(#[0-9A-F]{6})"/g)].map((m) => m[1] as string))];
 
 	it("the zone of the level that shows stands out from the alert field, the track and the fill", () => {
-		// Two colors within CIEDE2000 10 read as one (ALERT_TRACK_DISTANCE).
+		// Two colors within CIEDE2000 10 read as one (ALERT_COLOR_DISTANCE).
 		for (const display of ["bar", "ring"] as const) for (const [name, field, settings, of] of [
 			["warning", WARN_BG, { warnValue: "60", critValue: "90" }, usage],
 			["critical", CRIT_BG, { warnValue: "30", critValue: "60" }, usage],

@@ -187,8 +187,10 @@ describe("art faces: the see-through structure over one backdrop marker", () => 
 			for (const theme of THEMES) {
 				for (const s of DIALS) {
 					const face = dialFace(s, theme, look);
-					if (theme === "paper") {
-						assert.equal(face, dialFace(s, theme), `${look} ${s.id}`);
+					// Paper has no art, and an alert that fills the whole face
+					// (Ember) is opaque, as on a key: both draw Theme's face.
+					if (theme === "paper" || (theme === "ember" && s.id === "single-crit")) {
+						assert.equal(face, dialFace(s, theme), `${look} ${theme} ${s.id}`);
 						continue;
 					}
 					assert.equal(MARKS(face), 1, `${look} ${theme} ${s.id}`);

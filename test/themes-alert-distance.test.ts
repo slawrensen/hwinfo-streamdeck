@@ -1,19 +1,21 @@
 /**
- * Ember Option B, measured. A dial in alert changes only its bar fill, so
- * the fill must read as different from the bar's normal color. This records
- * the CIEDE2000 distance from every normal bar color (each theme's accent,
- * and each type accent) to the warning and critical fills, as themes.json
- * ships them. themes.json is not changed: where a normal color sits within
- * ALERT_TRACK_DISTANCE of the fill (Ember's accent against warning, 3.26),
- * the alert also paints the unfilled track, and nowhere else.
+ * When a dial's number alone can show an alert, measured. An alert colors the
+ * bar's fill and the number, so both must read as different from their
+ * healthy colors. This records the CIEDE2000 distance from every normal bar
+ * color (each theme's accent, and each type accent) and every theme's number
+ * to the alert colors, as themes.json ships them. themes.json is not changed:
+ * where the number sits within ALERT_COLOR_DISTANCE (Ember's #FFB84D against
+ * the warning, 9.2) the alert fills the face or row instead, and that also
+ * covers the one bar color as close (Ember's accent, 3.26).
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { ALERT_TRACK_DISTANCE, alertTrackFill, barNeedsAlertTrack } from "../src/ui/alert-track";
 import { ciede2000 } from "../src/ui/color-difference";
-import { drawnZones } from "../src/ui/gauge";
-import { loadThemes } from "../src/ui/themes";
+import { ALERT_COLOR_DISTANCE, DIAL_ALERT_LOOK, dialAlertSurface } from "../src/ui/dial-alert";
+import { DIAL_BACKGROUNDS, dialTextPalette, lookOn, type DialBackground } from "../src/ui/dial-background";
+import { resolveTextColors } from "../src/ui/text-colors";
+import { alertValueColor, loadThemes, type Palette } from "../src/ui/themes";
 import { contrast } from "./wcag";
 
 const config = loadThemes();
@@ -66,75 +68,86 @@ describe("normal bar color against the alert fills, as shipped", () => {
 		}
 	});
 
-	it("only Ember's own accent against the warning fill is within the track limit", () => {
+	it("a bar whose healthy color reads as an alert fill belongs to a face the alert fills", () => {
 		const close: string[] = [];
 		for (const [name, [accent]] of [...Object.entries(THEME_ACCENTS), ...Object.entries(TYPE_ACCENTS)]) {
 			for (const level of ["warn", "crit"] as const) {
-				if (barNeedsAlertTrack(accent, config.alerts[level].bg)) close.push(`${name} ${level}`);
+				if (ciede2000(accent, config.alerts[level].bg) <= ALERT_COLOR_DISTANCE) close.push(`${name} ${level}`);
 			}
 		}
 		assert.deepEqual(close, ["ember warn"]);
+		assert.equal(surfaceOf("ember", "warn"), config.alerts.warn);
 		// The next closest pair (the power type accent) clears the limit.
-		assert.ok(TYPE_ACCENTS.power![1] > ALERT_TRACK_DISTANCE);
+		assert.ok(TYPE_ACCENTS.power![1] > ALERT_COLOR_DISTANCE);
 	});
 });
 
-describe("alertTrackFill", () => {
-	const ember = config.themes.ember!;
-	/** A bar half full: the fill itself is long enough to read. */
-	const HALF = 0.5;
+/** What an alert does on a theme's one-reading face: the palette it fills the
+ * face with, or null when the number carries it. */
+function surfaceOf(theme: string, level: "warn" | "crit" | "normal", options: { look?: DialBackground; mode?: "theme" | "dim"; color?: string } = {}): Palette | null {
+	const palette = config.themes[theme]!;
+	const look = lookOn(options.look, palette);
+	const on = dialTextPalette(look, palette);
+	const number = options.color ?? resolveTextColors(on, { mode: options.mode ?? "theme", color: undefined, dimSecondary: false }, "normal").value;
+	return dialAlertSurface(DIAL_ALERT_LOOK, level, number, on.bg, look, palette, config);
+}
 
-	it("paints Ember's track in the warning zone shade while warning", () => {
-		const fill = alertTrackFill(ember.accent, "warn", config.alerts, ember.bg, HALF);
-		assert.equal(fill, "#805107");
-		// The same shade drawnZones gives a warning zone on that face.
-		assert.equal(fill, drawnZones([{ from: 0, to: 1, level: "warn" }], config.alerts, ember.bg)[0]?.color);
-		// Measured against the ordinary track it replaces.
-		assert.equal(round2(contrast(fill, ember.track)), 2.69);
-	});
+/** Theme numbers: [number, ΔE00 to the warning number, to the critical one],
+ * each alert color as it draws on that theme's background. */
+const THEME_NUMBERS: Readonly<Record<string, readonly [string, number, number]>> = {
+	void: ["#FFFFFF", 35.0, 42.5],
+	graphite: ["#F4F6FA", 35.6, 42.4],
+	ultraviolet: ["#F3EDFF", 39.9, 42.3],
+	midnight: ["#EFF6FF", 37.8, 44.3],
+	forest: ["#ECFBF2", 36.6, 48.7],
+	ember: ["#FFB84D", 9.2, 35.2],
+	paper: ["#14120D", 35.8, 39.2]
+};
 
-	it("keeps the ordinary track at normal, at critical on Ember, and on every other bar color", () => {
-		assert.equal(alertTrackFill(ember.accent, "normal", config.alerts, ember.bg, HALF), null);
-		assert.equal(alertTrackFill(ember.accent, "crit", config.alerts, ember.bg, HALF), null);
-		for (const [name, palette] of Object.entries(config.themes)) {
-			const accents = name === "ember" ? Object.values(config.typeAccents) : [palette.accent, ...Object.values(config.typeAccents)];
-			for (const accent of accents) {
-				for (const level of ["normal", "warn", "crit"] as const) {
-					assert.equal(alertTrackFill(accent, level, config.alerts, palette.bg, HALF), null, `${name} ${accent} ${level}`);
-				}
+describe("when the number alone shows a dial's alert, and when the alert fills the face", () => {
+	it("records every theme's number against the alert numbers", () => {
+		assert.deepEqual(Object.keys(config.themes).sort(), Object.keys(THEME_NUMBERS).sort());
+		for (const [name, [number, warn, crit]] of Object.entries(THEME_NUMBERS)) {
+			const { value, bg } = config.themes[name]!;
+			assert.equal(value, number, `${name} number`);
+			for (const [level, distance] of [["warn", warn], ["crit", crit]] as const) {
+				assert.equal(Math.round(ciede2000(value, alertValueColor(config, level, bg)) * 10) / 10, distance, `${name} vs ${level}`);
 			}
 		}
 	});
 
-	it("lights the track on every theme while the fill is no longer than its round end, 6 of 176 px, and never at normal", () => {
-		for (const [name, palette] of Object.entries(config.themes)) for (const level of ["warn", "crit"] as const) {
-			const shade = drawnZones([{ from: 0, to: 1, level }], config.alerts, palette.bg)[0]?.color;
-			for (const fraction of [0, 0.01, 6 / 176]) {
-				assert.equal(alertTrackFill(palette.accent, level, config.alerts, palette.bg, fraction), shade, `${name} ${level} ${fraction}`);
-				assert.equal(alertTrackFill(palette.accent, "normal", config.alerts, palette.bg, fraction), null, `${name} normal ${fraction}`);
-			}
+	it("Ember fills at both levels, on every look and in Dimmed text; no other theme does, but on Clear all do", () => {
+		for (const theme of Object.keys(config.themes)) for (const look of DIAL_BACKGROUNDS) for (const mode of ["theme", "dim"] as const) for (const level of ["warn", "crit"] as const) {
+			const fills = theme === "ember" || look === "clear";
+			assert.equal(surfaceOf(theme, level, { look, mode }), fills ? config.alerts[level] : null, `${theme} ${look} ${mode} ${level}`);
 		}
-		assert.equal(alertTrackFill(config.themes.void!.accent, "crit", config.alerts, "#000000", 7 / 176), null, "one pixel longer reads on its own");
 	});
 
-	it("follows the face background it is given", () => {
-		assert.equal(alertTrackFill(ember.accent, "warn", config.alerts, "#FFFFFF", HALF), drawnZones([{ from: 0, to: 1, level: "warn" }], config.alerts, "#FFFFFF")[0]?.color);
+	it("nothing fills while no alert shows", () => {
+		for (const theme of Object.keys(config.themes)) for (const look of DIAL_BACKGROUNDS) assert.equal(surfaceOf(theme, "normal", { look }), null, `${theme} ${look}`);
+	});
+
+	it("a number color someone chose close to either alert color fills at both levels; a distant one never does", () => {
+		for (const color of ["#FF9F0A", "#FFA500", "#FF453A", "#FF3B30"]) for (const level of ["warn", "crit"] as const) assert.equal(surfaceOf("void", level, { color }), config.alerts[level], `${color} ${level}`);
+		for (const color of ["#FFFFFF", "#123ABC", "#FFD60A", "#34C759"]) for (const level of ["warn", "crit"] as const) assert.equal(surfaceOf("void", level, { color }), null, `${color} ${level}`);
 	});
 
 	it("draws the line at the limit itself", () => {
-		const alerts = { warn: { bg: "#808080" }, crit: { bg: "#CB2114" } };
-		// Walk grays toward the fill until the distance first drops to the limit.
+		const gray = { ...config, alertValues: { warn: "#808080", crit: "#CB2114" } };
+		const palette = config.themes.void!;
+		// Walk grays toward the alert color until the distance first drops to the limit.
 		let inside: string | undefined;
 		let outside: string | undefined;
 		for (let v = 0; v <= 255; v++) {
 			const hex = `#${v.toString(16).padStart(2, "0").repeat(3)}`.toUpperCase();
 			const distance = ciede2000(hex, "#808080");
-			if (distance <= ALERT_TRACK_DISTANCE && inside === undefined) inside = hex;
-			if (distance > ALERT_TRACK_DISTANCE) outside = hex;
+			if (distance <= ALERT_COLOR_DISTANCE && inside === undefined) inside = hex;
+			if (distance > ALERT_COLOR_DISTANCE) outside = hex;
 			if (inside !== undefined) break;
 		}
 		assert.ok(inside !== undefined && outside !== undefined);
-		assert.notEqual(alertTrackFill(inside, "warn", alerts, "#000000", HALF), null);
-		assert.equal(alertTrackFill(outside, "warn", alerts, "#000000", HALF), null);
+		assert.ok(contrast("#808080", palette.bg) >= 4.5, "the gray draws unlifted");
+		assert.equal(dialAlertSurface("number", "warn", inside, palette.bg, "theme", palette, gray), gray.alerts.warn);
+		assert.equal(dialAlertSurface("number", "warn", outside, palette.bg, "theme", palette, gray), null);
 	});
 });

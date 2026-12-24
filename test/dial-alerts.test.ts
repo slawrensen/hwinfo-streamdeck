@@ -25,7 +25,6 @@ import { SensorType, type Reading, type SensorSnapshot } from "../src/hwinfo/typ
 import { buildPreview } from "../src/pi-protocol";
 import { poller, type PollerStatus } from "../src/poller";
 import { SessionStatsStore } from "../src/stats";
-import { alertTrackFill } from "../src/ui/alert-track";
 import { DIAL_BACKGROUNDS } from "../src/ui/dial-background";
 import { dialSnoozeBandSvg } from "../src/ui/dial-renderer";
 import { overviewRowColors } from "../src/ui/dial-overview";
@@ -34,6 +33,7 @@ import { applyGlobalThemeSettings } from "../src/ui/theme-store";
 import { mixToward, type TextSettings } from "../src/ui/text-colors";
 import { ZONE_BG_BLEND } from "../src/ui/gauge";
 import { alertValueColor, loadThemes, resolvePalette } from "../src/ui/themes";
+import { contrast } from "./wcag";
 
 applyGlobalThemeSettings({ theme: "void" });
 
@@ -423,10 +423,18 @@ describe("a one-reading dial in alert never shows an empty calm bar", () => {
 		assert.deepEqual(bar(face({ ...LOW, critValue: "" }, 900)), { track: ZONE_ON_BLACK.warn, fill: [6, WARN_FILL] }, "900 RPM, the lowest yet: a warning");
 	});
 
-	it("on every theme and every background look, at both levels", () => {
-		for (const theme of Object.keys(CONFIG.themes)) for (const dialBackground of DIAL_BACKGROUNDS) for (const [rpm, fill] of [[0, CRIT_FILL], [900, WARN_FILL]] as const) {
+	it("on every theme and every background look whose face the alert does not fill, at both levels", () => {
+		for (const theme of Object.keys(CONFIG.themes)) for (const dialBackground of DIAL_BACKGROUNDS) if (theme !== "ember" && dialBackground !== "clear") for (const [rpm, fill] of [[0, CRIT_FILL], [900, WARN_FILL]] as const) {
 			const svg = face({ ...LOW, ...(rpm === 900 ? { critValue: "" } : {}), theme, dialBackground }, rpm);
 			assert.deepEqual(bar(svg, theme), { track: mixToward(fill, resolvePalette(CONFIG, theme, null, "normal").bg, ZONE_BG_BLEND), fill: [6, fill] }, `${theme} ${dialBackground} ${rpm} RPM`);
+		}
+	});
+
+	it("on a face the alert fills, the smallest fill draws in that palette, as on a key", () => {
+		for (const [rpm, palette] of [[0, CONFIG.alerts.crit], [900, CONFIG.alerts.warn]] as const) {
+			const svg = face({ ...LOW, ...(rpm === 900 ? { critValue: "" } : {}), theme: "ember" }, rpm);
+			assert.ok(svg.includes(`<rect x="12" y="84" width="6.0" height="6" rx="3" fill="${palette.accent}"/>`), `${rpm} RPM: the fill`);
+			assert.ok(svg.includes(`<rect x="12" y="84" width="176" height="6" rx="3" fill="${palette.track}"/>`), `${rpm} RPM: the track`);
 		}
 	});
 
@@ -443,8 +451,7 @@ describe("a one-reading dial in alert never shows an empty calm bar", () => {
 	});
 
 	it("a healthy, held or snoozed reading at its session low keeps the empty bar", () => {
-		const { warnValue: _w, critValue: _c, ...noLimits } = LOW;
-		assert.deepEqual(bar(face(noLimits, 0)), { track: DARK_TRACK, fill: null }, "no limits: the plain track alone");
+		assert.deepEqual(bar(face({ readingKey: FAN }, 0)), { track: DARK_TRACK, fill: null }, "no limits: the plain track alone");
 		for (const shown of [NORMAL, { level: "normal", snoozed: "crit" }] as ShownAlert[]) {
 			assert.deepEqual(bar(face(LOW, 0, new Map([[FAN, shown]]))), { track: DARK_TRACK, fill: null }, JSON.stringify(shown));
 		}
@@ -475,39 +482,89 @@ describe("a dial's stamped Warn at and Critical at", () => {
 	});
 });
 
-describe("the single view's bar and Ember Option B", () => {
-	const ember = resolvePalette(CONFIG, "ember", null, "normal");
-	const zone = alertTrackFill(ember.accent, "warn", CONFIG.alerts, ember.bg, 0.5) as string;
-	const face = (settings: DialSettings, values: Values, alertShown?: DialAlertView): string => composeDialSvg({ settings, stats: new SessionStatsStore(), statMode: "current", overlay: null, pinned: false, cyclePaused: false, alertShown }, ok(values));
+describe("what an alert does to a dial face", () => {
+	const face = (settings: DialSettings, values: Values, alertShown?: DialAlertView): string => composeDialSvg({ settings, stats: new SessionStatsStore(), statMode: "current", overlay: null, pinned: false, cyclePaused: false, alertShown }, ok(values), () => [50, 60, 55, 70]);
+	const shown = (level: ShownAlert): DialAlertView => new Map([[T1, level]]);
+	const SNOOZED: ShownAlert = { level: "normal", snoozed: "crit" };
+	/** Each number a face draws, with its color: the 700-weight runs. */
+	const numbers = (svg: string): [string, string][] => [...svg.matchAll(/font-weight="700" fill="(#[0-9A-Fa-f]{6})">([^<]*)</g)].map((m) => [m[2] as string, m[1] as string]);
+	/** A face with every paint taken out: what stands where. */
+	const words = (svg: string): string[] => [...svg.matchAll(/<text\b[\s\S]*?<\/text>/g)].map((m) => m[0].replace(/ fill="#[0-9A-Fa-f]{6}"/g, ""));
+	const HOT = { [T1]: 90, [T2]: 54.9, [FAN]: 1180 };
+	const LIMITS: DialSettings = { readingKey: T1, warnValue: "80", critValue: "95", alertUnit: "°C" };
+	const VIEWS: [string, DialSettings][] = [["one", LIMITS], ["two", { ...LIMITS, dialView: "tworow", rotationKeys: [T1, T2, FAN] }], ["three", { ...LIMITS, dialView: "overview", rotationKeys: [T1, T2, FAN] }]];
 
-	it("the bar fill follows the shown level, not the raw value", () => {
-		const settings: DialSettings = { readingKey: T1, warnValue: "80", critValue: "95" };
-		assert.match(face(settings, { [T1]: 85 }), new RegExp(`fill="${WARN_FILL}"`));
-		assert.doesNotMatch(face(settings, { [T1]: 85 }, new Map([[T1, NORMAL]])), new RegExp(`fill="${WARN_FILL}"`), "held back by a dwell");
-		assert.doesNotMatch(face(settings, { [T1]: 85 }, new Map([[T1, { level: "normal", snoozed: "warn" }]])), new RegExp(`fill="${WARN_FILL}"`), "snoozed");
-		assert.match(face(settings, { [T1]: 85 }, new Map([[T1, CRIT]])), new RegExp(`fill="${CRIT_FILL}"`));
+	it("the bar fill and the number follow the shown level, not the raw value", () => {
+		assert.match(face(LIMITS, HOT), new RegExp(`fill="${WARN_FILL}"/>`));
+		assert.deepEqual(numbers(face(LIMITS, HOT)), [["90.0", "#E8940D"]]);
+		assert.match(face(LIMITS, HOT, shown(CRIT)), new RegExp(`fill="${CRIT_FILL}"/>`));
+		assert.deepEqual(numbers(face(LIMITS, HOT, shown(CRIT))), [["90.0", "#FF3B30"]]);
 	});
 
-	it("Ember lights the track in the warning zone shade while a warning shows on a bar in its own accent", () => {
-		assert.equal(zone, "#805107");
-		const settings: DialSettings = { readingKey: V1, theme: "ember", alertRules: { [V1]: { warn: "1.2", crit: "1.4", unit: "V" } } };
-		// The warning zone itself is drawn in the same shade, so count the
-		// shade's rectangles against the same face with nothing showing.
-		const shade = (svg: string): number => svg.split(`fill="${zone}"`).length - 1;
-		const lit = face(settings, { [V1]: 1.3 }, new Map([[V1, WARN]]));
-		const held = face(settings, { [V1]: 1.3 }, new Map([[V1, NORMAL]]));
-		assert.equal(shade(lit), shade(held) + 1, "one track rectangle more");
-		// A snooze draws its edge band in the same zone shade; the track stays dark.
-		assert.equal(shade(face(settings, { [V1]: 1.3 }, new Map([[V1, { level: "normal", snoozed: "warn" }]])).replace(dialSnoozeBandSvg(zone), "")), shade(held), "not while snoozed");
-		const crit = face(settings, { [V1]: 1.5 }, new Map([[V1, CRIT]]));
-		assert.equal(shade(crit), shade(face(settings, { [V1]: 1.5 }, new Map([[V1, NORMAL]]))), "critical's fill is far from Ember's accent");
+	it("only the alerting reading changes, on every view, theme and background look, and no word moves", () => {
+		for (const [view, settings] of VIEWS) for (const theme of Object.keys(CONFIG.themes)) for (const dialBackground of DIAL_BACKGROUNDS) {
+			const s = { ...settings, theme, dialBackground };
+			const calm = face(s, HOT, shown(NORMAL));
+			for (const level of [WARN, CRIT]) {
+				const where = `${view} ${theme} ${dialBackground} ${level.level}`;
+				const alerting = face(s, HOT, shown(level));
+				assert.deepEqual(words(alerting), words(calm), `${where}: the same words in the same places`);
+				const [before, after] = [numbers(calm), numbers(alerting)];
+				const field = theme === "ember" || dialBackground === "clear";
+				assert.equal(/<rect (?:width="200" height="100"|x="0" y="(?:4|17)" width="200" height="(?:40|26)") fill="#(?:E8940D|CB2114)"\/>/.test(alerting), field, `${where}: the field`);
+				if (!field) assert.notEqual(after[0]?.[1], before[0]?.[1], `${where}: the alerting number changes color`);
+				assert.deepEqual(after.slice(1), before.slice(1), `${where}: the other readings do not`);
+			}
+		}
 	});
 
-	it("every other theme's bar stays the established track and fill", () => {
-		for (const theme of ["void", "graphite", "ultraviolet", "midnight", "forest", "paper"]) {
-			const palette = resolvePalette(CONFIG, theme, null, "normal");
-			assert.equal(alertTrackFill(palette.accent, "warn", CONFIG.alerts, palette.bg, 0.5), null, theme);
-			assert.equal(alertTrackFill(palette.accent, "crit", CONFIG.alerts, palette.bg, 0.5), null, theme);
+	it("a filled face or row reads at 4.5:1 or better in every word, and looks like the key's alert face", () => {
+		for (const [view, settings] of VIEWS) for (const [theme, dialBackground] of [["ember", "theme"], ["ember", "outline"], ["void", "clear"], ["paper", "clear"]] as const) for (const level of ["warn", "crit"] as const) {
+			const where = `${view} ${theme} ${dialBackground} ${level}`;
+			const palette = CONFIG.alerts[level];
+			const svg = face({ ...settings, theme, dialBackground }, HOT, shown({ level, snoozed: null }));
+			const field = view === "one" ? '<rect width="200" height="100"' : `<rect x="0" y="${view === "two" ? 4 : 17}" width="200" height="${view === "two" ? 40 : 26}"`;
+			assert.equal(svg.split(`${field} fill="${palette.bg}"/>`).length, 2, `${where}: one field`);
+			assert.deepEqual(numbers(svg)[0], ["90.0", palette.value], `${where}: the number`);
+			// The alerting reading's words: all of them, or the row's.
+			const row = [...svg.matchAll(/<text x="[\d.]+" y="([\d.]+)"[^>]*? fill="(#[0-9A-Fa-f]{6})">[^<]*(?:<tspan[^>]*? fill="(#[0-9A-Fa-f]{6})")?/g)].filter((m) => view === "one" || (Number(m[1]) > (view === "two" ? 4 : 17) && Number(m[1]) <= (view === "two" ? 44 : 43)));
+			assert.ok(row.length >= 3, `${where}: the label, the number and the unit`);
+			for (const color of row.flatMap((m) => [m[2], m[3]]).filter((c) => c !== undefined)) assert.ok(contrast(color, palette.bg) >= 4.5, `${where}: ${color}`);
+			// Nothing of the theme is painted back over a filled row: its rail,
+			// the window behind its number and its trend are the field's too.
+			if (view === "one") continue;
+			const over = svg.slice(svg.indexOf(field) + field.length).split(/<text x="12" y="(?:59|64\.8)"/)[0] as string;
+			const paints = [...over.matchAll(/<(?:rect|path|polyline|circle)\b[^>]*? (?:fill|stroke)="(#[0-9A-Fa-f]{6})"/g)].map((m) => m[1] as string);
+			assert.ok(paints.length >= 1, `${where}: a rail`);
+			assert.deepEqual(paints.filter((color) => ![palette.bg, palette.accent, palette.track].includes(color)), [], `${where}: only the field's own paint`);
+		}
+	});
+
+	it("a snoozed, held or cleared alert is the healthy face again, to the byte", () => {
+		for (const [view, settings] of VIEWS) for (const theme of ["void", "ember", "paper"]) for (const dialBackground of ["theme", "clear", "nebula"]) {
+			const s = { ...settings, theme, dialBackground };
+			const calm = face(s, HOT, new Map([[T1, NORMAL], [T2, NORMAL], [FAN, NORMAL]]));
+			const snoozed = face(s, HOT, shown(SNOOZED));
+			const band = dialSnoozeBandSvg(mixToward(CRIT_FILL, resolvePalette(CONFIG, theme, null, "normal").bg, ZONE_BG_BLEND));
+			assert.equal(snoozed.replace(band, ""), calm, `${view} ${theme} ${dialBackground}: the band is all a snooze draws`);
+		}
+	});
+
+	it("a Custom text color draws every healthy number exactly, and an alert outranks it", () => {
+		for (const [view, settings] of VIEWS) {
+			const s: DialSettings = { ...settings, textMode: "custom", textColor: "#12abcd" };
+			assert.ok(numbers(face(s, HOT, shown(NORMAL))).every(([, color]) => color === "#12abcd"), view);
+			const [first, ...others] = numbers(face(s, HOT, shown(CRIT)));
+			assert.equal(first?.[1], view === "two" ? alertValueColor(CONFIG, "crit", CONFIG.themes.void!.track) : "#FF3B30", view);
+			assert.ok(others.every(([, color]) => color === "#12abcd"), view);
+		}
+	});
+
+	it("a custom orange, which reads as the warning, fills instead of changing nothing a person could see", () => {
+		for (const [view, settings] of VIEWS) {
+			const svg = face({ ...settings, textMode: "custom", textColor: "#FF9F0A" }, HOT);
+			assert.deepEqual(numbers(svg)[0], ["90.0", CONFIG.alerts.warn.value], view);
+			assert.ok(numbers(svg).slice(1).every(([, color]) => color === "#FF9F0A"), view);
 		}
 	});
 

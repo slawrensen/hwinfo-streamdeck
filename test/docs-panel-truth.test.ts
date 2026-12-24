@@ -4,12 +4,15 @@
 // the 1.8 panels grew a shared Background and Words, four Advanced groups
 // and a Strip section on the dial while the pages kept the 1.7.0 lists and
 // the 1.7.0 captures. These checks read the shipped panel HTML and require
-// the page to name what the panel shows.
+// the page to name what the panel shows. The words of a status face and of
+// the box under the settings header come from the string catalog.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+
+import { EN, PANEL } from "../src/i18n-catalog";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const UI = path.join(ROOT, "com.lawrensen.hwinfo.sdPlugin", "ui");
@@ -144,6 +147,44 @@ describe("each page names every section its panel has", () => {
 		assert.ok(intro, "docs/sensor-dial.md says how the panel groups its settings");
 		const missing = sections(panel("sensor-dial.html")).filter((title) => !intro.includes(`**${title}**`));
 		assert.deepEqual(missing, [], `docs/sensor-dial.md "${intro}"`);
+	});
+});
+
+describe("the pages give a state and a press the words on screen", () => {
+	const has = (text: string, words: readonly string[], where: string): void => {
+		assert.deepEqual(words.filter((word) => !text.includes(word)), [], `docs/${where} leaves these out`);
+	};
+	const faces = Object.values(EN.face);
+	const dials = Object.values(EN.dial);
+
+	it("both tables of key faces hold every face, first line and second", () => {
+		has(page("status-screens.md"), faces.map(({ title, hint }) => `\n| **${title}** / *${hint}*`), "status-screens.md");
+		has(page("troubleshooting.md"), faces.map(({ title, hint }) => `\n| **${title}** / ${hint}`), "troubleshooting.md");
+	});
+
+	it("the dial table holds every dial face", () => {
+		has(page("status-screens.md"), dials.map((face) => `\n| ${face.title} | ${"value" in face ? face.value : ""}`), "status-screens.md");
+	});
+
+	const { guide } = PANEL.pi;
+	const fill = guide.fillKeys.replace("{count}", "8");
+	for (const [file, words] of [
+		["status-screens.md", [guide.checkAgain, guide.allSetupSteps, guide.showThis, guide.pickForKey]],
+		["getting-started.md", [guide.pressAReading, fill, guide.undo, guide.searchAll]],
+		["sensor-reading.md", [guide.pressAReading, fill, guide.undo, guide.searchAll, guide.suggested]],
+		["data-sources.md", [guide.showThis.replaceAll(" ", "\\s"), guide.undo, guide.removeEverywhere, guide.pickForKey]]
+	] as const) {
+		it(`${file} names the presses as the settings panel writes them`, () => {
+			const missing = words.filter((word) => !new RegExp(`\\*\\*${word}\\*\\*`).test(page(file)));
+			assert.deepEqual(missing, [], `docs/${file} leaves these out`);
+		});
+	}
+
+	it("no page of today's version sends a reader to a word that is gone", () => {
+		const gone = /not detected|Reload sensor list|Saved reading not found|No HWiNFO data/;
+		// A release's own page and the changelog say what was.
+		const now = fs.readdirSync(path.join(ROOT, "docs")).filter((name) => name.endsWith(".md") && !/^(changelog|whats-new-.*)\.md$/.test(name));
+		assert.deepEqual(now.filter((name) => gone.test(page(name))), []);
 	});
 });
 

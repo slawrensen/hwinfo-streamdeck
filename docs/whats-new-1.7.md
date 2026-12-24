@@ -29,8 +29,7 @@ The theme strip names the current theme and whether it is local or shared. **Def
 
 <a class="image-link" data-image-viewer href="{{ '/assets/img/v1.7/pi-theme-strip.png' | relative_url }}" aria-label="Enlarge image"><img src="{{ '/assets/img/v1.7/pi-theme-strip.png' | relative_url }}" width="800" height="420" loading="lazy" decoding="async" alt="The top of the key&#x27;s settings panel: the header with the key&#x27;s live face, the reading&#x27;s name and source, and Live · Shared Memory, then the theme line reading Theme, Default (shared: Void) and a Change link, above eight named chips: Default, selected, then Void, Graphite, Ultraviolet, Midnight, Forest, Ember and Paper."></a>
 
-*Actual 1.7.0 settings-panel capture using live HWiNFO readings in a mock
-Stream Deck host.*
+*The header and theme strip of a key's settings in 1.7.0.*
 
 The sections follow: **Reading**, **Display**, **Alerts**, **Press**
 (**Controls** on a dial) and **Advanced**, which holds **Shared defaults**,
@@ -46,8 +45,7 @@ Control key has **Command** and **Advanced**.
 
 <a class="image-link" data-image-viewer href="{{ '/assets/img/v1.7/pi-dial-rotation.png' | relative_url }}" aria-label="Enlarge image"><img src="{{ '/assets/img/v1.7/pi-dial-rotation.png' | relative_url }}" width="800" height="1760" loading="lazy" decoding="async" alt="The dial&#x27;s settings panel: the header with the dial&#x27;s face, the theme strip, then Reading with On the dial now, the Rotation list of three readings with CPU (Tctl/Tdie) selected and filled as the one on the dial, the Earlier, Later, Rename and Remove buttons under it, Split into groups, Title on the dial beside Title when the dial moves on, and the start of Display with Text color and View."></a>
 
-*Actual 1.7.0 settings-panel capture using live HWiNFO readings in a mock
-Stream Deck host.*
+*A dial's settings in 1.7.0, with a rotation of three readings.*
 
 ### Renamed labels
 
@@ -123,8 +121,7 @@ color of every reading in the list.
 
 <a class="image-link" data-image-viewer href="{{ '/assets/img/v1.7/pi-dial-reading-colors-1.7.png' | relative_url }}" aria-label="Enlarge image"><img src="{{ '/assets/img/v1.7/pi-dial-reading-colors-1.7.png' | relative_url }}" width="800" height="1540" loading="lazy" decoding="async" alt="The dial&#x27;s Display section: Text color on Theme text, Background on Theme, View on Overview, three rows, Decimals, the °F box, Row labels, Context line and Separators, the Color numbers by sensor type box, and Reading colors on Signal with five readings, each with its color well and an Auto button."></a>
 
-*Actual 1.7.1 settings-panel capture using live HWiNFO readings in a mock
-Stream Deck host.*
+*The Display section of a dial's settings in 1.7.1.*
 
 Colors follow reading identity through rotation and reordering. On a
 confirmed source link, an exact color for the displayed key wins; otherwise

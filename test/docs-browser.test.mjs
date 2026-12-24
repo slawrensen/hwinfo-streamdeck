@@ -192,6 +192,19 @@ async function assertActualImageEdgesReachable(page) {
 	}
 }
 
+// Three columns once needed 372px, so the last one was cut at the edge of a 390px phone.
+test("three-column tables fit a 390px phone without panning", options, async t => {
+	const page = await pageFor(t, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+	for (const route of ["whats-new-1.9.html", "status-screens.html", "troubleshooting.html"]) {
+		await page.goto(siteUrl(route));
+		const tables = await page.locator(".main-content .table-wrapper").evaluateAll(wrappers => wrappers
+			.filter(wrapper => wrapper.querySelectorAll("thead th").length === 3)
+			.map(wrapper => ({ first: wrapper.querySelector("th").textContent, needs: wrapper.scrollWidth, has: wrapper.clientWidth })));
+		assert.ok(tables.length > 0, `${route} has a three-column table`);
+		assert.deepEqual(tables.filter(table => table.needs > table.has + 1), [], route);
+	}
+});
+
 for (const viewport of [{ width: 360, height: 800 }, { width: 1280, height: 800 }]) {
 	test(`essential documentation text stays readable without page overflow at ${viewport.width}px`, options, async t => {
 		const page = await pageFor(t, { viewport });

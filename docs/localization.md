@@ -4,9 +4,9 @@ nav_order: 11.5
 description: See which languages the plugin ships in and what a new language needs before it ships.
 ---
 
-**1.8.0 ships in English only.** When the Stream Deck app runs in another
+**1.9.0 ships in English only.** When the Stream Deck app runs in another
 language, the plugin's names, tooltips, key and dial faces and settings
-panels stay in English. This page describes the groundwork 1.8.0 carries
+panels stay in English. This page describes the groundwork 1.9.0 carries
 and the rule I follow before adding a language.
 
 ## The rule for a new language
@@ -60,7 +60,7 @@ limits with it, so a reading looks the same on the deck and in the panel.
 ## Reading names in other scripts
 
 A reading you rename in HWiNFO in Japanese, Cyrillic or another script
-shows in its own letters on a key, in English 1.8.0 too: the plugin reads
+shows in its own letters on a key, in English 1.9.0 too: the plugin reads
 HWiNFO's UTF-8 names, prices a Japanese, Korean or Chinese character at a
 full em and a Cyrillic one from the font's own width, and cuts a name too
 long for the key with an ellipsis instead of letting it run off. Renderer
@@ -85,12 +85,13 @@ three-reading keys; I have not yet looked at one on a deck.
   tooltips; it writes `en.json` and `ui/pi-strings.js`, and a unit test
   fails until you do.
 
-## What the catalog covers in 1.8.0
+## What the catalog covers in 1.9.0
 
 The catalog holds the key and dial status faces, the stat badges, the
 settings panels' status sentences, the live preview's words, the strip's
-empty-pane messages, and the fixed labels of the panel sections new in 1.8:
-Strip, the alerts' Timing, Reading links, Calculated readings, Unit and
+empty-pane messages, the empty key's card, the card that shows another reading
+in place of a missing one, and the fixed labels of the panel sections new in
+1.8: Strip, the alerts' Timing, Reading links, Calculated readings, Unit and
 decimals per reading, and the key's Background and Words in the accent
 color.
 

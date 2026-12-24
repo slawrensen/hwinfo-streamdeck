@@ -53,7 +53,7 @@ A per-key or per-dial theme wins over the shared theme. Change that key or dial 
 
 <a class="image-link" data-image-viewer href="{{ '/assets/img/pi-theme-share.png' | relative_url }}" aria-label="Enlarge image"><img src="{{ '/assets/img/pi-theme-share.png' | relative_url }}" width="800" height="420" loading="lazy" decoding="async" alt="The top of a key&#x27;s settings panel: the header with the key&#x27;s live face in Ember, then the theme line reading Theme, Ember (set on this key) and a Make shared link, above eight named chips: Default, Void, Graphite, Ultraviolet, Midnight, Forest, Ember, selected, and Paper."></a>
 
-*Settings-panel capture.*
+*A key with its own theme, **Ember**.*
 
 Folding the strip keeps the chosen chip and its source visible. A new key with no reading shows the theme after you select one.
 
@@ -119,7 +119,7 @@ Automatic quad identity colors adjust for their backgrounds. Individually chosen
 
 <a class="image-link" data-image-viewer href="{{ '/assets/img/pi-key-text.png' | relative_url }}" aria-label="Enlarge image"><img src="{{ '/assets/img/pi-key-text.png' | relative_url }}" width="800" height="284" loading="lazy" decoding="async" alt="Text color on Custom color, with the Custom text color well set to #660000 and the unticked Dim labels, units and stats (the value keeps the exact color) checkbox."></a>
 
-*Settings-panel capture.*
+*A key with **Text color** on **Custom color**.*
 
 ## Text font
 

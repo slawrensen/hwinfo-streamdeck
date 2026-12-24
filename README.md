@@ -32,6 +32,10 @@
 </p>
 
 > [!NOTE]
+> **1.9**: the settings of an empty key list this PC's readings, and one press
+> sets the key. When HWiNFO no longer lists a reading, one press shows another in
+> its place on every page. [What's new in 1.9](https://docs.slawrensen.com/hwinfo-streamdeck/whats-new-1.9.html)
+>
 > **1.8** joins Sensor Dials into one graph across the touch strip and gives
 > each reading its own alert limits, among other additions. Some of it is not
 > yet checked on real hardware; [New in 1.8](#new-in-18) says what was tested.
@@ -80,7 +84,7 @@ One reading with a sparkline, bar or ring, or up to four readings on one key.
 
 One reading or several on each Stream Deck + and + XL touchscreen segment, in any of the seven themes.
 
-<img src=".github/readme/dials.png" width="100%" alt="Nine dial faces with sample values across all seven themes: Void with one CPU temperature reading, Ultraviolet with two power readings and trend lines, Forest with three fan rows, Midnight with three temperature rows, Ember with PSU power, Graphite with memory and CPU usage trends, Paper with a core clock, Graphite at a warn value with an amber bar, and Void at a critical value with a red bar">
+<img src=".github/readme/dials.png" width="100%" alt="Nine dial faces with sample values across all seven themes: Void with one CPU temperature reading, Ultraviolet with two power readings and trend lines, Forest with three fan rows, Midnight with three temperature rows, Ember with PSU power, Graphite with memory and CPU usage trends, Paper with a core clock, Graphite at a warn value with an amber number and bar, and Void at a critical value with a red number and bar">
 
 - **View**: one reading with a range bar, three compact rows, or two rows with big values and a trend line.
 - At warn and critical the number and the bar turn amber or red; in the two- and three-row views, which have no bar, the alerting row's number does. The rest of the face keeps its theme, except on Ember and on the Clear background, where the face or the row is filled.
@@ -99,7 +103,7 @@ One reading or several on each Stream Deck + and + XL touchscreen segment, in an
 
 Seven themes, set per key or once for the whole deck.
 
-<img src=".github/readme/themes.png" width="100%" alt="The seven themes (Void, Graphite, Ultraviolet, Midnight, Forest, Ember, Paper) in two rows of keys: with type accents on, each graph takes its sensor type's color; with type accents off, rings, bars and multi-reading keys take each theme's own color. Below, the alert states: an amber warn key, a red critical key, dials whose bar turns amber or red, and a three-row dial whose alerting row turns amber">
+<img src=".github/readme/themes.png" width="100%" alt="The seven themes (Void, Graphite, Ultraviolet, Midnight, Forest, Ember, Paper) in two rows of keys: with type accents on, each graph takes its sensor type's color; with type accents off, rings, bars and multi-reading keys take each theme's own color. Below, the alert states: an amber warn key, a red critical key, dials whose number and bar turn amber or red, and a three-row dial whose alerting number turns amber">
 
 - At the warn threshold the key turns amber; at critical, red. Alert colors are the same on every theme.
 - **Alert when the value drops to or below these numbers** flips the comparison for fan RPM or free space.
@@ -122,7 +126,7 @@ A key press can open a full page of readings, then return.
 
 ## Troubleshooting
 
-When a key can't show a reading, it names the problem and the fix.
+When a key can't show a reading, it names the problem, and its settings the fix.
 
 <img src=".github/readme/status.png" width="100%" alt="Status screens: Start HWiNFO, Source busy, Shared Memory is off, Access denied, Tick sensors in Gadget, Not updating, Age unknown, Pick a sensor, Sensor missing">
 
@@ -140,7 +144,8 @@ When a key can't show a reading, it names the problem and the fix.
 | **Access denied** | Open the key's settings and choose **Copy support report** under *Advanced → Support*. See the troubleshooting guide before changing elevation. |
 | **Bridge failed** | Reinstall the plugin. If Windows or security software reports a block, keep that report for support. |
 | **Source error** | Open the key's settings and choose **Copy support report** under *Advanced → Support*. |
-| **Pick a sensor** / **Sensor missing** | Open the key's settings and pick the reading again, or check the current source and any reading link. |
+| **Pick a sensor** | Open the key's settings and press one of the readings they list, or search for another. |
+| **Sensor missing** | Open the key's settings: they can show another reading in its place, on every page. A reading saved on the other source needs a reading link. |
 
 </details>
 

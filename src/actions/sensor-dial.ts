@@ -1685,15 +1685,14 @@ function composeDialFace(state: DialRenderState, status: PollerStatus, historyOf
 	// zones come from the shared gauge model: manual sides win exactly,
 	// automatic sides stay the session min/max (the dial's established
 	// behavior) and only expand when thresholds would fall outside. A
-	// reading with separate limits of its own draws those (in the unit on
-	// the face, nothing while they stand down); every other reading draws
-	// the legacy pair as before, converted to the face's unit when the panel
-	// stamped it in the other of °C and °F (alertDisplayUnit), which is
-	// where the alert itself compares it.
+	// reading draws the limits its alert compares (ruleFor), moved to the
+	// face's unit from the other of °C and °F, and none while they stand
+	// down. The bar's ends have no typed unit on record, so they stay with
+	// the unit HWiNFO had when they were typed (`scoped`).
 	const scoped = thresholdsApplyTo(settings.alertUnit, reading.unit);
 	const alertConfig = parseAlertConfig(settings);
 	const own = readingRuleOf(alertConfig, reading) !== undefined;
-	const rule = own || scoped ? ruleFor(alertConfig, "dial", reading, 0) : null;
+	const rule = ruleFor(alertConfig, "dial", reading, 0);
 	const limits = rule === null ? undefined : ruleLimitsOnFace(rule, reading, fahrenheit);
 	const warn = limits?.warn;
 	const crit = limits?.crit;

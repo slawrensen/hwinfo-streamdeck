@@ -314,9 +314,14 @@ export function legacyScopeApplies(scope: unknown, readingUnit: string): boolean
 }
 
 /** Whether the legacy pair covers a reading, numbers aside: a key's first
- * reading only, a dial's readings under thresholdsApplyTo(alertUnit). */
+ * reading only, a dial's readings under thresholdsApplyTo(alertUnit).
+ * alertUnit is HWiNFO's own unit, so HWiNFO switched between °C and °F takes
+ * every temperature out of it: a pair whose typed unit is on record follows
+ * them, converted (ruleUnitFor). One without keeps 1.7.1's scope, because
+ * its numbers would be read in a unit nobody typed them in. */
 function legacyCovers(legacy: LegacyAlertPair, kind: "key" | "dial", reading: Pick<Reading, "unit">, slot: number): boolean {
-	return kind === "key" ? slot === 0 : legacyScopeApplies(legacy.scope, reading.unit);
+	if (kind === "key") return slot === 0;
+	return legacyScopeApplies(legacy.scope, reading.unit) || (legacy.displayUnit !== undefined && typeof legacy.scope === "string" && unitsCompare(legacy.scope, reading.unit));
 }
 
 /** The `alertRules` entry for a reading and the key it is filed under. */
@@ -332,8 +337,8 @@ export function readingRuleOf(config: AlertConfig, reading: Pick<Reading, "key" 
  * The rule for one reading. Precedence:
  * 1. an `alertRules` entry found through [key, ...linkedKeys], exact key
  *    first;
- * 2. otherwise the legacy pair exactly as shipped: a key's first reading
- *    only (slot 0), a dial's readings under thresholdsApplyTo(alertUnit);
+ * 2. otherwise the legacy pair: a key's first reading only (slot 0), a
+ *    dial's readings in alertUnit (legacyCovers);
  * 3. otherwise null.
  * A rule with neither warn nor crit is null: an entry with no usable limit
  * means no alert for that reading, it does not fall back to the legacy pair.

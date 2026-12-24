@@ -412,6 +412,57 @@ describe("a dial's stamped Warn at and Critical at", () => {
 	});
 });
 
+/** The same readings as `ok`, as HWiNFO reports them once its own
+ * temperature unit is Fahrenheit: °F in the unit and in the numbers. */
+function okInF(values: Values): PollerStatus {
+	const s = snapshot(values);
+	const f = (c: number): number => c * 1.8 + 32;
+	const readings = s.readings.map((r) => (r.unit === "°C" ? { ...r, unit: "°F", value: f(r.value), valueMin: f(r.valueMin), valueMax: f(r.valueMax), valueAvg: f(r.valueAvg) } : r));
+	return { state: "ok", source: "shared-memory", snapshot: { ...s, readings, byKey: new Map(readings.map((r) => [r.key, r])) } };
+}
+
+describe("a dial's limits when HWiNFO itself changes between °C and °F", () => {
+	// Typed on a dial whose reading HWiNFO reported in °C: alertUnit is that
+	// unit, alertDisplayUnit the one on the face.
+	const typedInC: DialSettings = { readingKey: T1, rotationKeys: [T1, T2, FAN], warnValue: "80", critValue: "95", alertUnit: "°C", alertDisplayUnit: "°C", alertDisplayUnitFor: { warn: "80", crit: "95" } };
+	const levelsOf = (settings: DialSettings, status: PollerStatus): (string | undefined)[] => {
+		const view = stepDialAlerts(new AlertStore(), "f", settings, status, 0);
+		return [T1, T2, FAN].map((key) => view.get(key)?.level);
+	};
+	const faceOf = (settings: DialSettings, status: PollerStatus): string => composeDialSvg({ settings, stats: new SessionStatsStore(), statMode: "current", overlay: null, pinned: false, cyclePaused: false }, status);
+
+	it("limits typed in °C judge the same temperatures in °F, and still no other unit", () => {
+		// 96 °C is 204.8 °F, 81 °C is 177.8 °F; 900 RPM is past both numbers.
+		const values: Values = { [T1]: 96, [T2]: 81, [T3]: 40, [FAN]: 900 };
+		assert.deepEqual(levelsOf(typedInC, ok(values)), ["crit", "warn", "normal"]);
+		assert.deepEqual(levelsOf(typedInC, okInF(values)), ["crit", "warn", "normal"]);
+		// 79 °C is 174.2 °F: past 80 as a number, not past 80 °C.
+		assert.deepEqual(levelsOf(typedInC, okInF({ [T1]: 79, [T2]: 94, [FAN]: 900 })), ["normal", "warn", "normal"]);
+	});
+
+	it("limits typed in °F, through the dial's own °F or HWiNFO's, judge the same temperatures after the switch either way", () => {
+		const boxed: DialSettings = { ...typedInC, warnValue: "176", critValue: "203", fahrenheit: true, alertDisplayUnit: "°F", alertDisplayUnitFor: { warn: "176", crit: "203" } };
+		const inF: DialSettings = { ...boxed, fahrenheit: false, alertUnit: "°F" };
+		const values: Values = { [T1]: 96, [T2]: 81, [FAN]: 900 };
+		for (const settings of [boxed, inF]) for (const status of [ok(values), okInF(values)]) assert.deepEqual(levelsOf(settings, status), ["crit", "warn", "normal"], JSON.stringify([settings.alertUnit, settings.fahrenheit]));
+	});
+
+	it("the face draws the limits where they convert to, and colors by them", () => {
+		const status = okInF({ [T1]: 81 });
+		const switched = faceOf(typedInC, status);
+		assert.equal(switched, faceOf({ ...typedInC, warnValue: "176", critValue: "203", alertUnit: "°F", alertDisplayUnit: "°F", alertDisplayUnitFor: { warn: "176", crit: "203" } }, status), "80 °C and 95 °C draw as 176 °F and 203 °F");
+		assert.match(switched, new RegExp(`fill="${WARN_FILL}"`));
+	});
+
+	it("limits with no typed unit on record, and Bar from and Bar to, keep their old reach: only the unit HWiNFO had", () => {
+		const unstamped: DialSettings = { readingKey: T1, rotationKeys: [T1, T2, FAN], warnValue: "80", critValue: "95", alertUnit: "°C" };
+		const status = okInF({ [T1]: 96, [T2]: 81, [FAN]: 900 });
+		assert.deepEqual(levelsOf(unstamped, status), ["normal", "normal", "normal"], "80 is never read as 80 °F");
+		assert.equal(faceOf(unstamped, status), faceOf({ readingKey: T1, rotationKeys: [T1, T2, FAN] }, status));
+		assert.equal(faceOf({ ...typedInC, barMin: "30", barMax: "90" }, status), faceOf(typedInC, status), "30 to 90 °C is no range for a bar in °F");
+	});
+});
+
 describe("the single view's bar and Ember Option B", () => {
 	const ember = resolvePalette(CONFIG, "ember", null, "normal");
 	const zone = alertTrackFill(ember.accent, "warn", CONFIG.alerts, ember.bg) as string;

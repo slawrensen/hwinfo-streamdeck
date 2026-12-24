@@ -468,6 +468,8 @@ describe("validation notes", () => {
 	it("notes nothing for a reading the legacy pair does not cover", () => {
 		assert.deepEqual(codes({ warnValue: "80", critValue: "80" }, cpu, "key", 1), []);
 		assert.deepEqual(codes({ warnValue: "80", critValue: "80", alertUnit: "RPM" }, cpu, "dial"), []);
+		// A fan a dial of °C limits rotates to is outside them, not a reading whose unit changed.
+		assert.deepEqual(codes({ warnValue: "80", alertUnit: "°C", alertDisplayUnit: "°C", alertDisplayUnitFor: { warn: "80" } }, reading("fan", "RPM", 1450), "dial"), []);
 	});
 
 	it("writes notes without em dashes", () => {

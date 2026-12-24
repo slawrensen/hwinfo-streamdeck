@@ -86,6 +86,17 @@ jobs:
         run: |
           Get-FileHash com.lawrensen.hwinfo.sdPlugin/bin/plugin.js, com.lawrensen.hwinfo.sdPlugin/bin/hwsm.node -Algorithm SHA256 | Format-List Algorithm, Hash, Path
           npm run e2e:resilience
+      # The same bundle over four short synthetic sources: the Data source
+      # setting and Gadget values, reading links, calculated readings, and a
+      # key's alerts. No HWiNFO, no browser; about 20 s together.
+      - run: npm run e2e:gadget-raw
+        timeout-minutes: 2
+      - run: npm run e2e:reading-links
+        timeout-minutes: 2
+      - run: npm run e2e:calculated
+        timeout-minutes: 2
+      - run: npm run e2e:key-alerts
+        timeout-minutes: 2
       - name: Retain recovery stock logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -63,7 +63,7 @@ Gate map (what runs where, and against which bytes):
 | lint, typecheck, unit (`npm test`) | CI `verify` and locally | source; unit tests never read `release/` | automatic on every push |
 | bundle inventory (no zod, NOTICE-covered packages only) | CI `verify` (unit suite and after the build) and locally | the production rollup configuration in memory, held to the built `bin/plugin.js` | automatic |
 | native build + toolchain record + `test:native` + `validate-native` | CI `verify` and locally | the addons built in that checkout | automatic |
-| `e2e:resilience` on the checkout | CI `verify` and locally | `bin/` of that checkout | automatic |
+| `e2e:resilience`, `e2e:gadget-raw`, `e2e:reading-links`, `e2e:calculated` and `e2e:key-alerts` on the checkout | CI `verify` and locally | `bin/` of that checkout | automatic |
 | pack + archive contract + extraction, ABI and `e2e:resilience` on the extracted bytes | CI `verify` and locally | the archive that run packed | automatic (`qualify.mjs --stages pack,archive,abi,recovery,tree`); the CI pack and record are retained as the `ci-pack-qualification` artifact |
 | ABI matrix (Node 20, 22, 24) | CI `abi-matrix` | the CI-built addons, unchanged | automatic |
 | panel interactions, alerts, strip editor, localization and help | CI `pi-browser`, six isolated Windows jobs | source panels in lockfile-selected Chromium, sample data and simulated host | automatic; retains environment, result and console evidence, never attests to a physical device |

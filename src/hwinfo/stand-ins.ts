@@ -149,7 +149,7 @@ export type StandInRefusal =
 	| "unreadable-list"
 	/** The list holds 128 rows already. */
 	| "cap"
-	/** Remove: no stored row holds that pair. */
+	/** Remove: no stored row is of that missing reading. */
 	| "not-stored"
 	/** Shared Memory is not the live source, so nothing can be checked. */
 	| "not-live"
@@ -160,7 +160,7 @@ export type StandInRefusal =
 	/** This session saw `from`, and it was another kind of reading. */
 	| "kind";
 
-export type StandInEdit = { readonly op: "set"; readonly from: string; readonly to: string } | { readonly op: "remove"; readonly from: string; readonly to?: string };
+export type StandInEdit = { readonly op: "set"; readonly from: string; readonly to: string } | { readonly op: "remove"; readonly from: string };
 
 export type StandInPlan = { readonly ok: true; readonly next: JsonValue[] } | { readonly ok: false; readonly reason: StandInRefusal };
 
@@ -176,7 +176,8 @@ export interface StandInFacts {
 /**
  * Plans one edit of the stored value. Set writes the row of its `from`:
  * replaced where it is, keeping what that row carries, or appended. Remove
- * takes the rows of that `from` (and that `to`, when the press names it).
+ * takes every row of that `from`: rows that repeat it void each other, and
+ * one left behind would come into force.
  * Every other stored element rides along as it is. An absent value is an
  * empty list; any other non-list value is refused, never overwritten.
  */
@@ -185,7 +186,7 @@ export function planStandInEdit(raw: unknown, edit: StandInEdit, facts: StandInF
 	const rows: readonly unknown[] = Array.isArray(raw) ? (raw as unknown[]) : [];
 	const mine = (item: unknown): boolean => isRecord(item) && item.from === edit.from;
 	if (edit.op === "remove") {
-		const next = rows.filter((item) => !(mine(item) && (edit.to === undefined || (item as Record<string, unknown>).to === edit.to)));
+		const next = rows.filter((item) => !mine(item));
 		return next.length === rows.length ? { ok: false, reason: "not-stored" } : { ok: true, next: next as JsonValue[] };
 	}
 	if (edit.from === edit.to || !LINK_SHARED_MEMORY_KEY.test(edit.from) || !LINK_SHARED_MEMORY_KEY.test(edit.to)) return { ok: false, reason: "malformed" };

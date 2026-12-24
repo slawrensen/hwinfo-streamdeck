@@ -347,11 +347,19 @@ describe("the row-scoped edit of a press", () => {
 	it("Remove takes exactly the rows of that missing reading, and needs no live data", () => {
 		const stored = [{ keep: "me" }, row(OLD_TEMP, NEW_TEMP), row(OLD_HOT, NEW_TEMP)];
 		const dead = facts({ view: null });
-		assert.deepEqual(planStandInEdit(stored, { op: "remove", from: OLD_TEMP, to: NEW_TEMP }, dead), { ok: true, next: [{ keep: "me" }, row(OLD_HOT, NEW_TEMP)] });
 		assert.deepEqual(planStandInEdit(stored, { op: "remove", from: OLD_TEMP }, dead), { ok: true, next: [{ keep: "me" }, row(OLD_HOT, NEW_TEMP)] });
-		// Undo of a press names the row it wrote: a row changed since stays.
-		assert.deepEqual(planStandInEdit(stored, { op: "remove", from: OLD_TEMP, to: THIRD }, dead), { ok: false, reason: "not-stored" });
+		assert.deepEqual(planStandInEdit(stored, { op: "remove", from: THIRD }, dead), { ok: false, reason: "not-stored" });
 		assert.deepEqual(planStandInEdit([], { op: "remove", from: OLD_TEMP }, dead), { ok: false, reason: "not-stored" });
 		assert.deepEqual(planStandInEdit("x", { op: "remove", from: OLD_TEMP }, dead), { ok: false, reason: "unreadable-list" });
+	});
+
+	it("Remove on one of two rows a pasted list repeats a missing reading in brings no other reading in its place", () => {
+		const stored = [row(OLD_TEMP, NEW_TEMP), row(OLD_HOT, NEW_TEMP), { ...row(OLD_TEMP, THIRD), note: "pasted" }];
+		const linked = snap(rd(NEW_TEMP, "GPU Temperature", 44), rd(THIRD, "Water", 90));
+		assert.equal(applyStandIns(linked, parseStandIns(stored)).byKey.has(OLD_TEMP), false, "the two void each other");
+		const plan = planStandInEdit(stored, { op: "remove", from: OLD_TEMP }, facts({ view: linked }));
+		assert.ok(plan.ok);
+		assert.deepEqual(plan.next, [row(OLD_HOT, NEW_TEMP)]);
+		assert.equal(applyStandIns(linked, parseStandIns(plan.next)).byKey.has(OLD_TEMP), false, "still missing, as the panel says");
 	});
 });

@@ -246,7 +246,7 @@ async function standInLeg() {
 	await waitUntil(() => face(context, mark).includes("12.10"), 8000);
 	check(face(context, mark).includes("12.10"), "in place: gone again, the other reading shows again, with no press");
 	mark = traffic.length;
-	const removed = await piRequest({ event: "editStandIn", requestId: "in-3", opId: "op-3", op: "remove", from: GONE, to: SHOWN, baseSignature: set.signature }, "standInEdited");
+	const removed = await piRequest({ event: "editStandIn", requestId: "in-3", opId: "op-3", op: "remove", from: GONE, baseSignature: set.signature }, "standInEdited");
 	check(removed.ok === true && removed.previousPresent === true && JSON.stringify(removed.next) === "[]" && JSON.stringify(globals) === JSON.stringify({ ...before, readingStandIns: [] }), "in place: Remove is one write that takes the pair and keeps the rest");
 	await waitUntil(() => face(context, mark).includes("Sensor missing"), 8000);
 	check(face(context, mark).includes("Sensor missing"), "in place: after Remove the key reads Sensor missing again");

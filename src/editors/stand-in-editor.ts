@@ -111,6 +111,5 @@ export function standInEditOf(payload: Readonly<Record<string, JsonValue | undef
 	const { op, from, to } = payload;
 	if (typeof from !== "string") return undefined;
 	if (op === "set") return typeof to === "string" ? { op, from, to } : undefined;
-	if (op === "remove") return to === undefined ? { op, from } : typeof to === "string" ? { op, from, to } : undefined;
-	return undefined;
+	return op === "remove" ? { op, from } : undefined;
 }

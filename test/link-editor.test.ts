@@ -417,8 +417,7 @@ describe("stand-in editor: Set and Remove commit one row-scoped write of reading
 
 	it("reads an edit out of a panel message strictly", () => {
 		assert.deepEqual(standInEditOf({ op: "set", from: GONE, to: SM_GPU }), { op: "set", from: GONE, to: SM_GPU });
-		assert.deepEqual(standInEditOf({ op: "remove", from: GONE, to: SM_GPU }), { op: "remove", from: GONE, to: SM_GPU });
 		assert.deepEqual(standInEditOf({ op: "remove", from: GONE }), { op: "remove", from: GONE });
-		for (const bad of [{ op: "set", from: GONE }, { op: "set", from: 4, to: SM_GPU }, { op: "replace", from: GONE, to: SM_GPU }, { op: "remove", to: SM_GPU }, { op: "remove", from: GONE, to: 4 }]) assert.equal(standInEditOf(bad), undefined, JSON.stringify(bad));
+		for (const bad of [{ op: "set", from: GONE }, { op: "set", from: 4, to: SM_GPU }, { op: "replace", from: GONE, to: SM_GPU }, { op: "remove", to: SM_GPU }]) assert.equal(standInEditOf(bad), undefined, JSON.stringify(bad));
 	});
 });

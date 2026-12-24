@@ -12,7 +12,8 @@
 import streamDeck, { action, SingletonAction, type DidReceiveSettingsEvent, type KeyAction, type KeyDownEvent, type KeyUpEvent, type SendToPluginEvent, type WillAppearEvent, type WillDisappearEvent } from "@elgato/streamdeck";
 import type { JsonObject, JsonValue } from "@elgato/utils";
 
-import { immediateKeyView, keyAlertPanelOf, keyAlerts, referencedSlotKeys, rowGivesWay, type KeyAlertView } from "../alerts/key-alerts";
+import { alertStepGapMs } from "../alerts/dial";
+import { immediateKeyView, keyAlertPanelOf, keyAlerts, referencedSlotKeys, rowGivesWay, type KeyAlertReads, type KeyAlertView } from "../alerts/key-alerts";
 import { parseAlertConfig, ruleFor, ruleUnitFor, valueInUnit } from "../alerts/rules";
 import { alertIdentityOf, alertStore } from "../alerts/store";
 import { monotonicNow } from "../clock";
@@ -370,7 +371,7 @@ export class SensorReadingAction extends SingletonAction<ReadingSettings> {
 		// The first frame already shows the alert (a replay within the hidden
 		// window keeps its dwell and snooze). Reads settings, writes none.
 		const status = poller.getStatus();
-		keyAlerts.appear(ev.action.id, ev.payload.settings, status, monotonicNow());
+		keyAlerts.appear(ev.action.id, ev.payload.settings, status, monotonicNow(), alertReads());
 		this.renderAll(status, ev.action.id);
 	}
 
@@ -444,7 +445,7 @@ export class SensorReadingAction extends SingletonAction<ReadingSettings> {
 		// A reading whose rule now compares differently starts its alert
 		// fresh; the face follows the edit at once. Writes nothing.
 		const status = poller.getStatus();
-		keyAlerts.update(contextId, state.settings, status, monotonicNow());
+		keyAlerts.update(contextId, state.settings, status, monotonicNow(), alertReads());
 		this.renderAll(status, contextId);
 		// The panel sees an edit's result at once, not on the next tick.
 		this.pushPanelPreview(status);
@@ -716,7 +717,7 @@ export class SensorReadingAction extends SingletonAction<ReadingSettings> {
 		// whose alert changed with time alone (a dwell completing, a snooze
 		// ending) repaints while its values hold still; it never moves a
 		// Trend window's right edge, which follows data only.
-		keyAlerts.tick(status, monotonicNow());
+		keyAlerts.tick(status, monotonicNow(), alertReads());
 		let windowed = false;
 		for (const state of this.instances.values()) windowed ||= historyWindowOf(state.settings) !== undefined;
 		const dataSignature = windowed ? `${tickSignature(status)}:h${poller.history.revision}` : tickSignature(status);
@@ -793,6 +794,12 @@ export class SensorReadingAction extends SingletonAction<ReadingSettings> {
 		}
 		return compose(backFallbackSettings(detail), status, true, undefined, backFallbackView(detail, status));
 	}
+}
+
+/** What the poller read, for a key's Alert after wait: the two rules a dial
+ * steps its alerts by (SensorDialAction.refreshAlerts). */
+function alertReads(): KeyAlertReads {
+	return { held: poller.isHolding(), gapMs: alertStepGapMs(poller.diagnostics().intervalMs) };
 }
 
 /** A hidden scoped key's face: the detail page's own themed blank (the

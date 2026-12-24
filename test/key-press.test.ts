@@ -170,6 +170,46 @@ describe("alerts on the key face, stepped by ticks", () => {
 		assert.deepEqual(f.writes, []);
 	});
 
+	it("Alert after does not run while the poller holds its last values, nor through a stretch with no reads", () => {
+		let holding = false;
+		const hold = mock.method(poller, "isHolding", () => holding);
+		restores.push(() => hold.mock.restore());
+		publish(reading("a", 85));
+		const f = fixture({ readingKey: "a", warnValue: "80", alertDwellMs: "10000" });
+		f.appear();
+		const amber = (): boolean => f.face().includes(`fill="${WARN_BG}"`);
+		const read = (seconds: number): boolean => {
+			for (let s = 0; s < seconds; s++) {
+				mono += 1000;
+				publish(reading("a", 85));
+				tick();
+			}
+			return amber();
+		};
+		assert.equal(read(4), false, "4 s of 10 s");
+		holding = true;
+		for (let s = 0; s < 7; s++) {
+			mono += 1000;
+			tick();
+		}
+		f.settings({ readingKey: "a", warnValue: "80", alertDwellMs: "10000", label: "CPU" } as ReadingSettings);
+		assert.equal(amber(), false, "11 s since the first reading, 4 s of them read");
+		holding = false;
+		assert.equal(read(10), false, "the reads are back: the wait started again with the first of them");
+		assert.equal(read(1), true);
+		// The PC sleeps ten minutes: the earned level is back at once, a new wait starts over.
+		mono += 600_000;
+		assert.equal(read(1), true);
+		publish(reading("a", 70));
+		tick();
+		assert.equal(amber(), false);
+		assert.equal(read(3), false);
+		mono += 600_000;
+		assert.equal(read(1), false, "3 s of readings and ten minutes asleep");
+		assert.equal(read(10), true);
+		assert.deepEqual(f.writes, []);
+	});
+
 	it("an opted-in key snoozes on the press that finds it alerting, and the next press acts normally", async () => {
 		publish(reading("a", 85));
 		const f = fixture({ readingKey: "a", warnValue: "80", alertSnoozeMs: "900000" });

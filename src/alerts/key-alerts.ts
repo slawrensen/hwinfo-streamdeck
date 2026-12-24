@@ -16,8 +16,9 @@
  * key that leaves the screen keeps being stepped with its last settings for
  * the store's hidden window, so a detail view's Back tile (which stands for
  * the key that opened it) shows the opener's live alert, and a page flip
- * comes back to the same dwell and snooze. Nothing here writes settings:
- * appearing, settings receipt and ticks only read them.
+ * comes back to the same dwell and snooze. Alert after counts only time in
+ * which data was read (KeyAlertReads), as on a dial. Nothing here writes
+ * settings: appearing, settings receipt and ticks only read them.
  */
 import type { Reading, SensorSnapshot } from "../hwinfo/types";
 import { alertLevel, convertUnit } from "../ui/format";
@@ -105,6 +106,16 @@ export function immediateKeyView(settings: KeyAlertSettings, snapshot: Pick<Sens
 /** The status a step needs: ok with a snapshot, or anything else. */
 export type KeyAlertStatus = { readonly state: "ok"; readonly snapshot: Pick<SensorSnapshot, "byKey"> } | { readonly state: "stale" | "unavailable" };
 
+/** What a step's status says about reading, from the poller. */
+export type KeyAlertReads = {
+	/** The status rides out failed reads on its last values: nothing was read
+	 * since the step before. */
+	readonly held?: boolean;
+	/** The longest a key goes between steps while its data is being read
+	 * (dial.ts alertStepGapMs); none given, any stretch counts as read. */
+	readonly gapMs?: number;
+};
+
 type Tracked = {
 	settings: KeyAlertSettings;
 	config: AlertConfig;
@@ -114,6 +125,8 @@ type Tracked = {
 	view: KeyAlertView;
 	/** The measurement identity of each slot at the last step. */
 	identities: readonly (string | undefined)[];
+	/** Monotonic time of the last step on values that were read. */
+	readAt?: number;
 };
 
 export interface KeyAlertsOptions {
@@ -144,7 +157,7 @@ export class KeyAlerts {
 	 * alert, as 1.7.1's did. A replay within the hidden window keeps its
 	 * dwell and snooze.
 	 */
-	appear(context: string, settings: KeyAlertSettings, status: KeyAlertStatus, now: number): void {
+	appear(context: string, settings: KeyAlertSettings, status: KeyAlertStatus, now: number, reads: KeyAlertReads = {}): void {
 		this.store.appear(context, now);
 		const existing = this.tracked.get(context);
 		if (existing !== undefined) {
@@ -154,7 +167,7 @@ export class KeyAlerts {
 			const config = parseAlertConfig(settings);
 			this.tracked.set(context, { settings, config, fahrenheit: settings.fahrenheit === true, hiddenAt: null, view: NORMAL_VIEW, identities: [] });
 		}
-		this.stepOne(context, this.tracked.get(context) as Tracked, status, now);
+		this.stepOne(context, this.tracked.get(context) as Tracked, status, now, reads);
 	}
 
 	/**
@@ -164,11 +177,11 @@ export class KeyAlerts {
 	 * changed dwell or snooze length keeps every track. Then one step, so the
 	 * face follows the edit at once.
 	 */
-	update(context: string, settings: KeyAlertSettings, status: KeyAlertStatus, now: number): void {
+	update(context: string, settings: KeyAlertSettings, status: KeyAlertStatus, now: number, reads: KeyAlertReads = {}): void {
 		const tracked = this.tracked.get(context);
 		if (tracked === undefined) return;
 		this.adopt(context, tracked, settings, status);
-		this.stepOne(context, tracked, status, now);
+		this.stepOne(context, tracked, status, now, reads);
 	}
 
 	/** The key left the screen. A key with limits keeps being stepped with
@@ -188,7 +201,7 @@ export class KeyAlerts {
 
 	/** One poller tick: steps every tracked key, on screen or hidden, and
 	 * drops hidden keys past the window. */
-	tick(status: KeyAlertStatus, now: number): void {
+	tick(status: KeyAlertStatus, now: number, reads: KeyAlertReads = {}): void {
 		// A Map visits each entry once while the current one is deleted.
 		for (const [context, tracked] of this.tracked) {
 			if (tracked.hiddenAt !== null && now - tracked.hiddenAt > this.hiddenTtlMs) {
@@ -196,7 +209,7 @@ export class KeyAlerts {
 				this.store.forget(context);
 				continue;
 			}
-			this.stepOne(context, tracked, status, now);
+			this.stepOne(context, tracked, status, now, reads);
 		}
 		this.store.sweep(now);
 	}
@@ -265,7 +278,7 @@ export class KeyAlerts {
 		tracked.fahrenheit = fahrenheit;
 	}
 
-	private stepOne(context: string, tracked: Tracked, status: KeyAlertStatus, now: number): void {
+	private stepOne(context: string, tracked: Tracked, status: KeyAlertStatus, now: number, reads: KeyAlertReads): void {
 		const keys = referencedSlotKeys(tracked.settings);
 		const perRow = tracked.config.rules.size > 0;
 		if (status.state !== "ok") {
@@ -276,6 +289,17 @@ export class KeyAlerts {
 			tracked.identities = keys.map(() => undefined);
 			return;
 		}
+		// Alert after counts only time in which data was read. Held values are
+		// the last read's, so they are stepped at its time. After a stretch
+		// with no step (nothing on screen, the PC asleep) a level still
+		// waiting starts its wait again; an earned level and a snooze carry on.
+		if (reads.held === true) {
+			tracked.readAt ??= now;
+		} else {
+			if (tracked.readAt !== undefined && reads.gapMs !== undefined && now - tracked.readAt > reads.gapMs) this.store.gap(context);
+			tracked.readAt = now;
+		}
+		const at = tracked.readAt;
 		const snapshot = status.snapshot;
 		if (!hasAnyLimit(tracked.config) && !this.store.holds(context)) {
 			this.stepWithoutLimits(tracked, keys, snapshot, perRow);
@@ -295,7 +319,7 @@ export class KeyAlerts {
 			identities.push(identity);
 			keep.add(identity);
 			const rule = ruleFor(tracked.config, "key", reading, slot);
-			return this.store.step(context, identity, rule, alertObservation(rule, reading, tracked.fahrenheit, true), now, tracked.config.dwellMs);
+			return this.store.step(context, identity, rule, alertObservation(rule, reading, tracked.fahrenheit, true), at, tracked.config.dwellMs);
 		});
 		// A reading the snapshot lacks has no identity to step; whatever its
 		// tracks held waits in a gap.

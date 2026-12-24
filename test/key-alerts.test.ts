@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { compose, type ReadingSettings } from "../src/actions/sensor-reading";
+import { alertStepGapMs } from "../src/alerts/dial";
 import { immediateKeyView, KeyAlerts, keyAlertPanelOf, referencedSlotKeys, rowGivesWay, type KeyAlertSettings, type KeyAlertView } from "../src/alerts/key-alerts";
 import { AlertStore, HIDDEN_TTL_MS } from "../src/alerts/store";
 import { SensorType, type Reading, type SensorSnapshot } from "../src/hwinfo/types";
@@ -181,6 +182,99 @@ describe("dwell, recovery and snooze through the key path", () => {
 		assert.ok(!quiet.includes(`fill="${WARN_BG}"`), "silenced: the face keeps its theme");
 		snoozed.tick(ok(reading("a", 85)), 301_000);
 		assert.deepEqual(snoozed.view("k").face, { level: "warn", snoozed: null }, "it ends at its own end time, on a live reading");
+	});
+
+	describe("Alert after counts only time in which data was read", () => {
+		// The action's own numbers at the default interval: past 5 s without
+		// a step nothing was read in between (dial.ts alertStepGapMs).
+		const reads = { gapMs: alertStepGapMs(1000) };
+		const held = { ...reads, held: true };
+		const hot = ok(reading("a", 85));
+		const levelAt = (alerts: KeyAlerts, now: number): string => {
+			alerts.tick(hot, now, reads);
+			return alerts.view("k").face.level;
+		};
+
+		it("values the poller holds through failed reads finish no wait, not on a tick, an edit or a page return", () => {
+			const alerts = fresh();
+			const settings: KeyAlertSettings = { readingKey: "a", warnValue: "80", alertDwellMs: "5000" };
+			alerts.appear("k", settings, ok(reading("a", 70)), 0, reads);
+			assert.equal(levelAt(alerts, 1000), "normal", "85 is read once, at 1 s");
+			for (let s = 2; s <= 8; s++) {
+				alerts.tick(hot, s * 1000, held);
+				assert.equal(alerts.view("k").face.level, "normal", `held at ${s} s`);
+			}
+			alerts.update("k", { ...settings, alertHysteresis: "0" }, hot, 8200, held);
+			assert.equal(alerts.view("k").face.level, "normal", "an edit meanwhile");
+			alerts.hide("k", 8400);
+			alerts.appear("k", settings, hot, 8500, held);
+			assert.equal(alerts.view("k").face.level, "normal", "a page return meanwhile");
+			// Read again from 9 s: the wait is 5 s of readings from here.
+			assert.deepEqual([9, 11, 13.9, 14].map((s) => levelAt(alerts, s * 1000)), ["normal", "normal", "normal", "warn"]);
+		});
+
+		it("a stretch with nothing read (no action on screen, the PC asleep) starts the wait again", () => {
+			for (const leaves of [true, false]) {
+				const alerts = fresh();
+				const settings: KeyAlertSettings = { readingKey: "a", warnValue: "80", alertDwellMs: "30000" };
+				alerts.appear("k", settings, hot, 0, reads);
+				assert.equal(levelAt(alerts, 2000), "normal", "2 s of 30 s");
+				if (leaves) alerts.hide("k", 2000);
+				assert.equal(levelAt(alerts, 302_000), "normal", "two readings five minutes apart are not 30 s past the limit");
+				if (leaves) alerts.appear("k", settings, hot, 302_000, reads);
+				assert.equal(alerts.view("k").face.level, "normal", "nor on the first frame back");
+				for (let s = 304; s < 332; s += 2) assert.equal(levelAt(alerts, s * 1000), "normal", `${s} s`);
+				assert.equal(levelAt(alerts, 332_000), "warn", "30 s of readings since the return");
+			}
+		});
+
+		it("an earned level is back on the first reading after it, and a snooze keeps its own end", () => {
+			const alerts = fresh();
+			const settings: KeyAlertSettings = { readingKey: "a", warnValue: "80", alertDwellMs: "2000", alertSnoozeMs: "300000" };
+			alerts.appear("k", settings, hot, 0, reads);
+			assert.equal(levelAt(alerts, 2000), "warn");
+			alerts.tick(hot, 3000, held);
+			assert.equal(alerts.view("k").face.level, "warn", "and stays while the poller holds its values");
+			assert.equal(levelAt(alerts, 62_000), "warn", "a minute with nothing read: no new wait");
+			assert.equal(alerts.snooze("k", 62_000), 1);
+			alerts.tick(hot, 200_000, reads);
+			assert.deepEqual(alerts.view("k").face, { level: "normal", snoozed: "warn" });
+			alerts.tick(hot, 363_000, held);
+			assert.deepEqual(alerts.view("k").face, { level: "normal", snoozed: "warn" }, "it does not end on held values");
+			assert.equal(levelAt(alerts, 364_000), "warn", "it ends on the first reading past its end");
+		});
+
+		it("time that was read still counts: a hidden key other actions keep reading for, a replay, a slow Read every", () => {
+			const settings: KeyAlertSettings = { readingKey: "a", warnValue: "80", alertDwellMs: "30000" };
+			const hidden = fresh();
+			hidden.appear("k", settings, hot, 0, reads);
+			hidden.hide("k", 1000);
+			for (let s = 2; s < 40; s += 2) hidden.tick(hot, s * 1000, reads);
+			hidden.appear("k", settings, hot, 39_000, reads);
+			assert.equal(hidden.view("k").face.level, "warn");
+
+			const replayed = fresh();
+			replayed.appear("k", settings, hot, 0, reads);
+			replayed.appear("k", settings, hot, 100, reads);
+			for (let s = 2; s < 30; s += 2) assert.equal(levelAt(replayed, s * 1000), "normal");
+			assert.equal(levelAt(replayed, 30_000), "warn", "30 s after the first reading, not after the replay");
+
+			const slow = fresh();
+			const minute = { gapMs: alertStepGapMs(60_000) };
+			slow.appear("k", settings, hot, 0, minute);
+			slow.tick(hot, 60_000, minute);
+			assert.equal(slow.view("k").face.level, "warn", "a reading a minute is this key's own pace");
+		});
+
+		it("a key that first appears while values are held shows its alert at once with no wait set, and starts the wait at the first reading", () => {
+			const now = fresh();
+			now.appear("k", { readingKey: "a", warnValue: "80" }, hot, 0, held);
+			assert.equal(now.view("k").face.level, "warn");
+			const waits = fresh();
+			waits.appear("k", { readingKey: "a", warnValue: "80", alertDwellMs: "10000" }, hot, 0, held);
+			for (let s = 1; s <= 14; s++) waits.tick(hot, s * 1000, held);
+			assert.deepEqual([15, 20, 24.9, 25].map((s) => levelAt(waits, s * 1000)), ["normal", "normal", "normal", "warn"]);
+		});
 	});
 
 	it("a key without a snooze length never arms a snooze", () => {

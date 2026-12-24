@@ -102,7 +102,7 @@ A value that is stale, missing or not a number shows that word instead of digits
 
 **Alert bands** shade a warn and a critical range behind one reading, up to four per graph. Each band is drawn only against the reading it names, and that reading's current value takes the band's color while it is inside.
 
-When HWiNFO stops updating, the lines and range marks fade and the graph says **stale**, or **Age unknown** on the Gadget source; with HWiNFO closed it says **unavailable**. A reading HWiNFO no longer lists is named by its last known name or its kind (**Temperature not found**).
+When HWiNFO stops updating, the lines and range marks fade and the graph says **stale**, or **Age unknown** on the Gadget source; with HWiNFO closed it says **unavailable**. A reading HWiNFO no longer lists is named by its last known name or its kind (**Temperature not found**), and the settings of the strip's dials offer [another to show in its place](data-sources.md#replace-a-reading-hwinfo-no-longer-lists).
 
 **Background** and **Words in the accent color** work as on a single dial ([Transparent background](sensor-dial.md#transparent-background)), set under **Display**. A new strip follows **Advanced → Shared defaults → Background**.
 

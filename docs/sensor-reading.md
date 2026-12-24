@@ -32,11 +32,21 @@ The header shows the last rendered key face, reading and data state. A message b
 
 ### Reading
 
-Search by reading or sensor name. Each result shows its value when the list loaded; **Reload the sensor list** refreshes it. Arrow keys browse, Enter selects, and Tab, another click in the box or a click elsewhere closes the list. Stream Deck keeps Escape for its own use. Enter with an empty search leaves the selection unchanged.
+Search by reading or sensor name, or in everyday words such as `cpu temp`, `ram`, `gpu usage`, `graphics card` or `case fan`. The main CPU, GPU, memory and fan readings that match come first, under **Suggested**. Each result shows its value when the list loaded; **Reload the sensor list** refreshes it. Arrow keys browse, Enter selects, and Tab, another click in the box or a click elsewhere closes the list. Stream Deck keeps Escape for its own use. Enter with an empty search leaves the selection unchanged.
 
 Shared Memory stores HWiNFO's `sensor-id : instance : reading-id`; Gadget uses its source name and reading label. Selections survive reordering and restarts while that identity remains valid. Renaming a Gadget source or reading changes its identity.
 
-**Sensor missing / pick again** means the saved reading is absent from a readable source. Its settings remain saved and it recovers if that identity returns. When the source itself is unavailable, the panel reports that instead. See [identities and provider links](data-sources.md).
+**Sensor missing** means the saved reading is absent from a readable source. The key's second line is its own label, or the reading's name when the plugin knows it, or *pick again*. Its settings remain saved and it recovers if that identity returns. If the part is gone for good, the settings offer [another reading in its place](data-sources.md#replace-a-reading-hwinfo-no-longer-lists), on every page at once. When the source itself is unavailable, the panel reports that instead.
+
+### An empty key
+
+> **New in 1.9.**
+
+Until a key has a reading, its settings start with **Press a reading for this key**: up to eight of this PC's readings by plain name, with HWiNFO's own name and the value beside it. One press sets the key. Readings that other keys of the page show already are left out. With two or more GPUs, a list beside the title picks the one the GPU rows read.
+
+- **Fill 8 empty keys on this page** sets one reading on each, left to right and top to bottom. The button shows with two or more empty keys and says how many it fills. It leaves alone every key with a reading, a label or a limit, one set to a layout of several readings, a key in a Multi Action and the keys of a detail page.
+- **Undo** stays for ten minutes in the settings of each key that was filled. It empties the keys that still hold the reading they were given; one you changed since stays.
+- **Search all readings** goes to the **Reading** box.
 
 ### Label on the key
 
@@ -208,7 +218,7 @@ On a two-reading key where both readings have their own format, both values draw
 
 When a number is too long for its place in the layout at the chosen unit (a fixed **B** on a reading of several GB, for example), the face drops its decimals, and if the number is still too long, shortens it (`22.0T` B), keeping the unit and never cutting digits. The row in the settings panel then says what the key shows and what fits, for example *Shows 22031 GB on this key. TB fits with 2 decimals.* On the three-row layout, more decimals leave less room for the row labels; short labels (**Label on the key**, **Label 2**, **Label 3**) keep the rows apart.
 
-The format follows the reading, not the slot: moving a reading to another slot keeps its format, and picking another reading for a slot does not carry the old one's over. A [reading link](data-sources.md#link-readings-across-providers) keeps it across Shared Memory and Gadget; without one, a reading that changes provider shows **Sensor missing** and gets its format back when it returns. Detail pages and the Back tile show the formats of the readings the key itself shows; other readings there use the key's **Decimals**.
+The format follows the reading, not the slot: moving a reading to another slot keeps its format, and picking another reading for a slot does not carry the old one's over. A [reading link](data-sources.md#link-readings-across-providers) keeps it across Shared Memory and Gadget; without one, a reading shows a status screen while its own source is not in use and gets its format back when it returns. Detail pages and the Back tile show the formats of the readings the key itself shows; other readings there use the key's **Decimals**.
 
 The format changes only what the face shows. **Warn at**, **Critical at**, the Bar and Ring ranges and the graph keep using HWiNFO's own number and unit, so changing a unit never re-arms or silences an alert; type limits in HWiNFO's unit even when the key shows another. A [Strip Display](strip-display.md#unit-and-decimals-per-reading) keeps its own unit and decimals per reading, set from a dial of the strip. A version from before 1.8 ignores these choices and shows Auto with the key's **Decimals**; the choices stay saved and apply again after an update.
 
@@ -325,9 +335,9 @@ The detail view's own Back tile is this same Sensor Reading action with one diff
 
 ## Status screens
 
-A two-line message replaces the value when a reading cannot be shown. **Start HWiNFO / not detected**, **Shared Memory / is off**, **Not updating / check sharing** and **Age unknown / check Gadget** describe different source states. **Sensor missing / pick again** concerns the saved selection.
+A two-line message replaces the value when a reading cannot be shown. **Start HWiNFO / check sharing**, **Shared Memory / is off**, **Not updating / check sharing** and **Age unknown / check Gadget** describe different source states. **Sensor missing** concerns the saved selection.
 
-Use the [complete status table](status-screens.md#key-screens) or [Troubleshooting](troubleshooting.md) for the exact message. The settings header offers **Check again**, **HWiNFO setup steps**, **Reload sensor list** or **Pick another reading** as appropriate. A source outage preserves the saved selection and settings.
+Use the [complete status table](status-screens.md#key-screens) or [Troubleshooting](troubleshooting.md) for the exact message. The box under the settings header offers the steps that can help with that message ([In the settings panel](status-screens.md#in-the-settings-panel)). A source outage preserves the saved selection and settings.
 
 **Access denied** and **Source error** need the evidence in **Advanced → Support → Copy support report**. **Bridge failed / reinstall** can require an installation repair and plugin restart; the message alone does not identify the cause.
 
@@ -337,7 +347,7 @@ Use the [complete status table](status-screens.md#key-screens) or [Troubleshooti
 
 - **Shared defaults:** Theme, Text color, Background, Words in the accent color (shown on Glass, Tint and Outline), Stars and Sky color (shown on Stars, Dusk and Nebula, and while this key or dial draws one of them), Text font, Accent colors and Data units. When keys, dials or strips on screen keep a Background or Words of their own, a line under these counts them, with **Use it everywhere** to set them back to **Default** (see [Per-key vs. shared](themes.md#per-key-vs-shared)).
 - **Connection:** Data source, Read every, source links and HWiNFO setup steps.
-- **Reading links** and **Calculated readings** (new in 1.8): see [Link readings](data-sources.md#link-readings-across-providers) and [Calculated readings](data-sources.md#calculated-readings).
+- **Reading links** and **Calculated readings** (new in 1.8): see [Link readings](data-sources.md#link-readings-across-providers) and [Calculated readings](data-sources.md#calculated-readings). Readings shown in place of missing ones are listed under Reading links too.
 - **Support:** Copy support report.
 - **Configuration documents:** copy or replace this key's settings and the shared settings.
 

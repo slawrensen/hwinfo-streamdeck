@@ -6,7 +6,7 @@ description: Choose Shared Memory or Gadget and understand reading identity and 
 
 The plugin reads one local HWiNFO source at a time. Auto prefers Shared Memory and can fall back to the Gadget registry. Switching sources does not automatically match saved readings.
 
-For setup, use [Install](installation.md#one-time-hwinfo-setup). This reference covers 1.7 and later; linking from the settings panel and Calculated readings are new in 1.8. [Upgrade changes](whats-new-1.7.md) describe differences from 1.6.
+For setup, use [Install](installation.md#one-time-hwinfo-setup). This reference covers 1.7 and later; linking from the settings panel and Calculated readings are new in 1.8, and [replacing a reading](#replace-a-reading-hwinfo-no-longer-lists) is new in 1.9. [Upgrade changes](whats-new-1.7.md) describe differences from 1.6.
 
 ## Shared Memory vs. Gadget registry
 
@@ -33,7 +33,7 @@ Saved settings are not rewritten. A selection saved by an older version with a d
 
 ### Enabling Gadget reporting
 
-In HWiNFO's sensor window click **Configure Sensors**, open the **HWiNFO Gadget** tab, tick **Enable reporting to Gadget**, then tick **Report value in Gadget** for each reading you want. Shift-click selects a whole range at once. Tick the readings you put on the deck: every poll reads the whole ticked list on the plugin's one thread, and with all 554 readings on my bench ticked one scan took about 150 ms, against about 5 ms for the 39-row registry test fixture (measured in [PERF.md](https://github.com/slawrensen/hwinfo-streamdeck/blob/main/PERF.md)). Since 1.9 the plugin spaces out the reads of a long list: the next one starts no sooner than ten times what the last one took, and that wait is never longer than 10 seconds. Only ticked readings appear to the plugin. HWiNFO 8.48 creates the registry key only once a reading is ticked: with reporting enabled and nothing ticked, the keys show **Start HWiNFO / not detected** while HWiNFO is running. A key that is there but holds no rows, which unticking everything can leave, shows **Tick sensors / in Gadget**.
+In HWiNFO's sensor window click **Configure Sensors**, open the **HWiNFO Gadget** tab, tick **Enable reporting to Gadget**, then tick **Report value in Gadget** for each reading you want. Shift-click selects a whole range at once. Tick the readings you put on the deck: every poll reads the whole ticked list on the plugin's one thread, and with all 554 readings on my bench ticked one scan took about 150 ms, against about 5 ms for the 39-row registry test fixture (measured in [PERF.md](https://github.com/slawrensen/hwinfo-streamdeck/blob/main/PERF.md)). Since 1.9 the plugin spaces out the reads of a long list: the next one starts no sooner than ten times what the last one took, and that wait is never longer than 10 seconds. Only ticked readings appear to the plugin. HWiNFO 8.48 creates the registry key only once a reading is ticked: with reporting enabled and nothing ticked, the keys show **Start HWiNFO / check sharing** while HWiNFO is running. A key that is there but holds no rows, which unticking everything can leave, shows **Tick sensors / in Gadget**.
 
 HWiNFO gives every ticked reading a numbered slot and leaves that number reserved even while the reading itself is switched off, so the numbering can carry permanent gaps. The plugin reads across them (since 1.6.0; earlier versions stopped at the first gap, see [Troubleshooting](troubleshooting.md#only-some-of-the-readings-i-ticked-in-gadget-show-up)).
 
@@ -69,11 +69,11 @@ The **Data source** setting defaults to **Auto**, and it's what most setups shou
 2. **Falls back to the Gadget registry** when Shared Memory isn't usable, for example after the free version's 12-hour timer expires, or if you turned Shared Memory Support off but still have Gadget reporting on.
 3. **Switches back to Shared Memory** when it becomes readable, checked roughly every 15 seconds while on Gadget.
 
-There's one exception to the "prefer Shared Memory" rule: if Shared Memory is simply not running *and* the Gadget registry key is there but holds no rows, the plugin shows **Tick sensors / in Gadget** rather than "Start HWiNFO", because ticking readings is the step that fixes it. The same goes for a Gadget key that opened but whose scan was refused: a registry changing during the scan shows **Source busy / retrying**, and a registry value that cannot be read as text shows **Source error / open settings**. A Shared Memory mapping that exists but is switched off is still reported as **Shared Memory / is off**. Gadget reporting enabled with nothing ticked is none of these: HWiNFO writes no key then, so the keys show **Start HWiNFO / not detected**.
+There's one exception to the "prefer Shared Memory" rule: if Shared Memory is simply not running *and* the Gadget registry key is there but holds no rows, the plugin shows **Tick sensors / in Gadget** rather than "Start HWiNFO", because ticking readings is the step that fixes it. The same goes for a Gadget key that opened but whose scan was refused: a registry changing during the scan shows **Source busy / retrying**, and a registry value that cannot be read as text shows **Source error / open settings**. A Shared Memory mapping that exists but is switched off is still reported as **Shared Memory / is off**. Gadget reporting enabled with nothing ticked is none of these: HWiNFO writes no key then, so the keys show **Start HWiNFO / check sharing**.
 
 > **Note:** When the free version disables Shared Memory it leaves the named mapping behind flagged with a `DEAD` marker rather than removing it. As of 1.1.5/1.1.6 the plugin validates that marker the moment it opens the mapping, so Auto mode falls back to the Gadget registry instead of getting stuck on the **Shared Memory / is off** screen. (Earlier versions could strand there.)
 
-Provider availability and reading identity are separate. Without explicit links, a saved Shared Memory key is missing on Gadget and a saved Gadget key is missing on Shared Memory. Selecting a similarly named reading is not proof of equivalence.
+Provider availability and reading identity are separate. Without explicit links, a key saved on Shared Memory shows **Shared Memory / is off** while Auto reads Gadget, and a key saved on Gadget shows **Sensor missing** while the plugin reads Shared Memory. Selecting a similarly named reading is not proof of equivalence.
 
 The plugin runs **one reader** across all connected decks, so all keys and dials share the same source.
 
@@ -132,8 +132,8 @@ Each stored link shows both readings, which one is in use, and whether the
 other one would take over (seen in this session in the same unit). Rows
 the plugin ignores (malformed, conflicting, over the limit) are shown as
 stored and left alone. **Unlink** asks for a second press. When a key's
-saved reading belongs to the source that is not in use, the status block
-under **Reading** offers **Link it to a Gadget reading** (or **Link it to a
+saved reading belongs to the source that is not in use, the box under the
+settings header offers **Link it to a Gadget reading** (or **Link it to a
 Shared Memory reading**), which opens this section on it.
 
 Opening the section, picking, filtering and leaving write nothing. A
@@ -204,6 +204,55 @@ color. Removing a pair stops that fallback without rewriting any action. A
 dial session or sparkline segment ends for a pairing edit only when its
 saved key now stands for a different measurement; adding or removing an
 alias for the same measurement resets nothing.
+
+## Replace a reading HWiNFO no longer lists
+
+> **New in 1.9.**
+
+After a new graphics card, for example, the keys, dials and strips that showed
+the old one say **Sensor missing**. The settings of each name the reading and
+offer up to two others to show in its place.
+
+<a class="image-link" data-image-viewer href="{{ '/assets/img/replace-reading-1.9.png' | relative_url }}" aria-label="Enlarge image"><img src="{{ '/assets/img/replace-reading-1.9.png' | relative_url }}" width="WIDTH" height="HEIGHT" loading="lazy" decoding="async" alt="ALT TEXT replace-reading-1.9.png"></a>
+
+*The settings of a key whose reading HWiNFO no longer lists.*
+
+Check the name, the value and the sensor under it, then press **Show this
+instead**.
+
+- **How far it reaches.** The new reading shows wherever the old one was
+  saved: every key, dial and strip, on every page, profile and deck. The panel
+  counts the keys and dials on screen now.
+- **What stays.** No key, dial or strip is changed. The labels, colors,
+  limits, units, decimals and detail lists you set for the old reading apply to
+  the new one.
+- **What starts again.** Graphs and a dial's session statistics start with the
+  new reading. The old reading's line is never drawn under it.
+- **If the old reading comes back**, it shows itself again without a press. A
+  drive can leave HWiNFO's list while it sleeps; when it wakes, its keys show
+  it again.
+- **Taking it back.** **Undo** stands beside the answer to the press while that
+  panel is open. Later, press **Remove on every page** in the settings of a key
+  or dial that shows it, or **Remove** at its entry under **Advanced > Reading
+  links**.
+
+To change one key alone, use **Pick another for this key only** (or dial, or
+strip). What you set for the old reading by itself, such as its own limits or
+its unit, stays with the old reading then.
+
+The panel offers a reading of the same kind that has the old one's name or
+names the same part. For a reading picked before 1.9, which has no saved name,
+it goes by HWiNFO's reading number. It offers nothing while HWiNFO is not
+updating, on the Gadget source or for a calculated reading. If the new reading
+goes missing too, its keys say **Sensor missing** and the panel offers again.
+
+A [link](#link-readings-across-providers) is something else. It says that a
+Shared Memory entry and a Gadget entry are the same sensor, and it works both
+ways. A replacement shows a different reading of Shared Memory, one way, only
+while the old one is missing.
+
+1.8.0 ignores replacements and keeps them stored: a replaced reading says
+**Sensor missing** there until you pick another or come back to 1.9.
 
 ## Calculated readings
 
@@ -317,10 +366,12 @@ row, for the same reason.
 </details>
 
 Sparklines collect changed values between producer timestamps as well as
-advancing timestamps. Repeated held frames do not add points. A skipped
-read, missing or non-finite reading, stale data, reading-type or native-unit
-change, or provider transition clears the segment while retaining the
-subscription. A poll-interval change clears all segments. A pairing edit
+advancing timestamps. Repeated held frames do not add points. A missing or
+non-finite reading, stale data, a reading-type or native-unit change, or a
+provider transition clears the segment while retaining the subscription. A
+read the plugin skips because HWiNFO is busy keeps the samples
+([Sparkline notes](sensor-reading.md#display-sparkline-bar-ring) has the
+limit). A poll-interval change clears all segments. A pairing edit
 clears only the segment of a saved key that now stands for a different
 measurement.
 

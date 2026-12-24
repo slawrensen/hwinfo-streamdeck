@@ -252,7 +252,6 @@ describe("readings this action draws that HWiNFO does not list", () => {
 			const dual = { readingKey: GONE[0], secondaryReadingKey: GONE[1], keyLayout: "dual" };
 			const p = buildPreview(ok, dual, true, { kind: "key" });
 			assert.deepEqual(p.uses, { keys: 2, dials: 1 });
-			assert.equal(p.lacking, 4, "three keys and a dial draw a reading that is not listed, whichever it is");
 		} finally {
 			drawnOnScreen("key", () => []);
 			drawnOnScreen("dial", () => []);
@@ -265,7 +264,6 @@ describe("readings this action draws that HWiNFO does not list", () => {
 		const shown: PollerStatus = { state: "ok", source: "shared-memory", snapshot: applyStandIns({ ...snapshot, byKey: listed }, many.map((from) => ({ from, to: NEW, unit: "°C", sensorType: 1 }))) };
 		const p = buildPreview(shown, { readingKey: "cpu:0:0", rotationKeys: many }, false, { kind: "dial" });
 		assert.deepEqual(p.standIn?.map((pair) => pair.from), many, "the row a press just made is always among them");
-		assert.equal(p.lacking, 0);
 	});
 
 	it("names the pairs in force for this action, and the tree names every pair apart from a row's keys", () => {

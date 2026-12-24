@@ -3,22 +3,19 @@
  * Reading keys of a page, and one press takes them back. The plan and the
  * undo record over keys made up here (src/page-fill.ts), the document it
  * writes against the panel's own pick (ui/pi-model.js), then the whole turn
- * through the real action: the writes, the answer, and the face a pointed
- * reading shows in the panel against the one the deck gets once it is picked.
+ * through the real action: the writes and the answer.
  */
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
 
 import streamDeck from "@elgato/streamdeck";
 
-import { applyStandIns } from "../src/hwinfo/stand-ins";
 import { SensorType, type Reading, type SensorSnapshot } from "../src/hwinfo/types";
 import { PageFill, type PageKey } from "../src/page-fill";
 import { poller, type PollerStatus } from "../src/poller";
 import { withReading } from "../src/saved-as";
 import { sortedJson } from "../src/sorted-json";
 import { deviceCapabilities } from "../src/devices";
-import { applyGlobalThemeSettings } from "../src/ui/theme-store";
 import { loadPanelModels } from "./panel-models";
 
 const { SensorReadingAction } = await import("../src/actions/sensor-reading");
@@ -213,7 +210,6 @@ describe("through the action", () => {
 	});
 	afterEach(() => {
 		for (const restore of restores.splice(0)) restore();
-		applyGlobalThemeSettings({});
 	});
 
 	let decks = 0;
@@ -250,58 +246,5 @@ describe("through the action", () => {
 		p.action.deviceDisconnected(p.device.id);
 		assert.equal(p.tell(0, { event: "undoFill", opId: "z" })[0]?.ok, false);
 		assert.equal(p.keys[0]?.saved.length, 1);
-	});
-
-	const LOOKS: readonly (readonly [string, Doc, Doc])[] = [
-		["a plain key", {}, {}],
-		["an own theme, a layout bar and a limit it is past", { theme: "ember", displayMode: "bar", warnValue: "35" }, {}],
-		["the shared Nebula", {}, { keyBackground: "nebula", theme: "midnight" }],
-		["the shared Dusk under its own Glass", { keyBackground: "glass" }, { keyBackground: "dusk" }]
-	];
-	for (const [name, settings, globals] of LOOKS) {
-		it(`the face tried is the face the deck gets once it is picked: ${name}`, () => {
-			applyGlobalThemeSettings(globals);
-			const p = page({}, { ...settings });
-			const key = p.keys[1] as (typeof p.keys)[number];
-			const before = key.images.length;
-			const tried = p.tell(1, { event: "tryReading", opId: "t", key: CPU })[0] as Doc;
-			assert.deepEqual({ ...tried, face: "" }, { event: "triedReading", context: key.id, opId: "t", key: CPU, face: "" });
-			assert.equal(key.images.length, before, "trying sends the deck nothing");
-			assert.deepEqual(key.saved, [], "and saves nothing");
-			p.tell(1, { event: "fillKeys", opId: `f-${name}`, scope: "key", readings: [CPU] });
-			assert.equal(tried.face, key.images.at(-1)?.replace("data:image/svg+xml,", ""));
-			assert.doesNotMatch(String(tried.face), / data-art=/, "painted, not a marker");
-		});
-	}
-
-	const OLD = "e0001000:0:1000000"; // the card that left: HWiNFO lists none of it
-	const IN_PLACE: readonly (readonly [string, Doc, Doc])[] = [
-		...LOOKS.map(([name, settings, globals]) => [name, { ...settings, readingKey: OLD }, globals] as const),
-		["the missing reading's own limits and format", { readingKey: OLD, alertRules: { [OLD]: { warn: "35", unit: "°C" } }, readingFormats: { [OLD]: { decimals: "2" } } }, {}],
-		["a second reading that is missing", { readingKey: CPU, secondaryReadingKey: OLD, keyLayout: "dual" }, { keyBackground: "nebula" }]
-	];
-	for (const [name, settings, globals] of IN_PLACE) {
-		it(`the face tried in place of a missing reading is the one the deck gets after the press: ${name}`, () => {
-			applyGlobalThemeSettings(globals);
-			const p = page({ ...settings });
-			const key = p.keys[0] as (typeof p.keys)[number];
-			assert.match(key.images.at(-1) ?? "", /Sensor missing/);
-			const before = key.images.length;
-			const tried = p.tell(0, { event: "tryReading", opId: "t", key: GPU, from: OLD })[0] as Doc;
-			assert.deepEqual([key.images.length, key.saved], [before, []], "trying sends the deck nothing and saves nothing");
-			// The press: the pair is in force, the key's own settings are as they were.
-			status = { ...LIVE, snapshot: applyStandIns(snapshot, [{ from: OLD, to: GPU as string, unit: "°C", sensorType: SensorType.Temperature }]) } as PollerStatus;
-			p.action.onWillAppear({ action: key, payload: { settings: { ...settings }, isInMultiAction: false } } as never);
-			assert.equal(key.images.length, before + 1);
-			assert.doesNotMatch(key.images.at(-1) ?? "", /Sensor missing/);
-			assert.equal(tried.face, key.images.at(-1)?.replace("data:image/svg+xml,", ""));
-		});
-	}
-
-	it("nothing is tried once the data stops, or for a reading that is not listed", () => {
-		const p = page({});
-		assert.equal(p.tell(0, { event: "tryReading", opId: "t", key: "f0000501:0:1000099" })[0]?.face, "");
-		status = { state: "stale", snapshot, source: "shared-memory", staleForMs: 20_000 };
-		assert.equal(p.tell(0, { event: "tryReading", opId: "t", key: CPU })[0]?.face, "");
 	});
 });

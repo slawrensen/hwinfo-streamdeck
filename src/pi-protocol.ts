@@ -16,7 +16,7 @@ import { detailProfileFor, type ManagedDetailProfile, type SlotCell } from "./de
 import { previewDetailPage, type DetailPreviewDraft } from "./detail/placement";
 import { deviceCapabilities } from "./devices";
 import { buildSupportReport } from "./diagnostics";
-import { drawnLacking, drawnReadingKeys, drawnUses, type DrawnKey } from "./drawn-readings";
+import { drawnReadingKeys, drawnUses, type DrawnKey } from "./drawn-readings";
 import { handleEditorRequest } from "./editors/editor-runtime";
 import { latestGlobalSettings } from "./global-settings";
 import { globalFieldSignature } from "./global-writer";
@@ -151,9 +151,6 @@ type PreviewPayload = {
 	/** The readings of this action that another reading shows in place of
 	 * now. Absent when none. */
 	standIn?: { from: string; to: string }[];
-	/** With missingKeys or standIn: how many keys and dials on screen draw a
-	 * reading the snapshot does not list, this one included. */
-	lacking?: number;
 	/** With missingKeys or standIn: the basis an editStandIn press sends
 	 * (the signature of the stored readingStandIns). */
 	standInBasis?: string;
@@ -348,8 +345,6 @@ export type StripStatePayload = {
  * panel (bounded messages); the panel is told to clear its picture instead
  * of keeping an older frame. */
 const MAX_FACE_CHARS = 64 * 1024;
-/** `face` as the panel may get it: "" when it is over the limit. */
-export const boundedFace = (face: string): string => (face.length <= MAX_FACE_CHARS ? face : "");
 
 export type PreviewExtras = {
 	context?: string;
@@ -548,7 +543,6 @@ function guideFacts(payload: PreviewPayload, snapshot: SensorSnapshot, drawn: re
 		payload.uses = drawnUses((missing[0] as DrawnKey).key);
 	}
 	if (standIn.length > 0) payload.standIn = standIn;
-	payload.lacking = drawnLacking(snapshot.byKey);
 	if (standInBasis === undefined || standInBasis.of !== stored) standInBasis = { of: stored, signature: globalFieldSignature(stored) };
 	payload.standInBasis = standInBasis.signature;
 }
@@ -577,7 +571,7 @@ export function buildPreview(status: PollerStatus, settings: PreviewSettings | u
 		payload.kind = extras.kind;
 	}
 	if (extras.face !== undefined && extras.face !== "") {
-		payload.face = boundedFace(extras.face);
+		payload.face = extras.face.length <= MAX_FACE_CHARS ? extras.face : "";
 	}
 	if (extras.strip !== undefined) {
 		payload.strip = extras.strip;

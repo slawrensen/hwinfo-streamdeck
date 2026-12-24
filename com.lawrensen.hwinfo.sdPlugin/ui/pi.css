@@ -546,9 +546,8 @@ body[data-kind="control"] > .hw-lede {
 
 /* One press each: the plain name is underlined, as every word that can be
    pressed here is; HWiNFO's own name follows on the same line, cut at the
-   value, and stands whole over the card while the row is aimed at. */
+   value, and the row's title has it whole. */
 .hw-guide-row {
-	position: relative;
 	width: calc(100% + 12px);
 	min-height: var(--hw-target);
 	margin: 0 -6px;
@@ -591,27 +590,6 @@ body[data-kind="control"] > .hw-lede {
 
 .hw-guide-card:has(.hw-guide-fill:is(:hover, :focus-visible)) .hw-guide-row[data-uses] > .hw-guide-name {
 	text-decoration-thickness: 2px;
-}
-
-.hw-guide-row[data-whole]:is(:hover, :focus-visible)::after {
-	content: attr(data-whole) / "";
-	position: absolute;
-	top: 100%;
-	right: 0;
-	left: 0;
-	z-index: 2;
-	padding: 4px 6px;
-	background: var(--hw-raised);
-	border: 1px solid var(--hw-edge);
-	border-radius: var(--hw-radius);
-	overflow-wrap: anywhere;
-	pointer-events: none;
-}
-
-/* The lower rows' names stand above them, inside the panel. */
-.hw-guide-row[data-whole]:nth-child(n + 5):is(:hover, :focus-visible)::after {
-	top: auto;
-	bottom: 100%;
 }
 
 /* A reading to show in place of a missing one: its name and value beside

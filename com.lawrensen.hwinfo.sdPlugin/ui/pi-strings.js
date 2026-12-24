@@ -93,8 +93,6 @@
 					"pickForDial": "Pick another for this dial only",
 					"pickForStrip": "Pick another for this strip only",
 					"shownInPlace": "Shown in its place on every page.",
-					"stillMissingOne": "1 key or dial here still misses a reading.",
-					"stillMissing": "{count} keys and dials here still miss a reading.",
 					"inPlaceOf": "In place of {name}, which HWiNFO no longer lists.",
 					"inPlaceOfMore": "In place of {name} and {count} more, which HWiNFO no longer lists.",
 					"seeLinks": "Reading links"

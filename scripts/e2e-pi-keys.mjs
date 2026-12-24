@@ -48,7 +48,7 @@ import { launch } from "./lib/cdp.mjs";
 import { makeCheck, sleep } from "./lib/e2e-common.mjs";
 import { startPiSim } from "./lib/pi-sim.mjs";
 import { compose } from "../src/actions/sensor-reading.ts";
-import { withStandIn } from "../src/hwinfo/stand-ins.ts";
+import { applyStandIns } from "../src/hwinfo/stand-ins.ts";
 import { immediateKeyView } from "../src/alerts/key-alerts.ts";
 import { PanelFoldMemory } from "../src/panel-folds.ts";
 import { sortedJson } from "../src/sorted-json.ts";
@@ -477,7 +477,7 @@ try {
 		};
 		const card = () => b.evaluate(`(() => {
 			const box = document.querySelector(".hw-guide-card");
-			const rows = [...document.querySelectorAll(".hw-guide-row")].map((row) => ({ words: row.children[0].textContent, label: row.children[1].textContent.slice(3), value: row.children[2].textContent, key: row.dataset.key, uses: row.hasAttribute("data-uses"), stop: row.tabIndex, height: Math.round(row.getBoundingClientRect().height), title: row.title, whole: row.dataset.whole ?? null }));
+			const rows = [...document.querySelectorAll(".hw-guide-row")].map((row) => ({ words: row.children[0].textContent, label: row.children[1].textContent.slice(3), value: row.children[2].textContent, key: row.dataset.key, uses: row.hasAttribute("data-uses"), stop: row.tabIndex, height: Math.round(row.getBoundingClientRect().height), title: row.title, cut: row.children[1].scrollWidth > row.children[1].clientWidth }));
 			const shown = (el) => el !== null && el.getClientRects().length > 0;
 			const fill = document.querySelector(".hw-guide-fill");
 			const done = document.querySelector(".hw-guide-done");
@@ -508,17 +508,9 @@ try {
 
 		// Looking writes nothing: pointing, focus, arrows, a search.
 		const face = () => b.evaluate(`document.getElementById("face-img").dataset.face`);
-		const atRest = await face();
 		await mouse("mouseMoved", await at(row(4)));
-		const gpuFace = compose({ readingKey: gpu }, sim.status());
-		await until("the pointed reading's face in the header", async () => (await face()) === gpuFace);
-		const alt = await b.evaluate(`document.getElementById("face-img").alt`);
-		await mouse("mouseMoved", { x: 5, y: 5 });
-		await until("the key's own face again", async () => (await face()) === atRest);
-		check("the header shows this key with the pointed reading, and says so, then the key itself again", /^Key face with this reading: GPU Temp/.test(alt), alt);
 		await b.evaluate(`document.querySelector(".hw-guide-row").focus()`);
 		await b.key("ArrowDown");
-		await until("the focused reading's face", async () => (await face()) === compose({ readingKey: c.rows[1].key }, sim.status()));
 		await b.key("ArrowUp");
 		await b.key("ArrowUp");
 		check("arrow keys walk the rows and wrap", (await b.evaluate(`[...document.querySelectorAll(".hw-guide-row")].indexOf(document.activeElement)`)) === 7);
@@ -639,11 +631,8 @@ try {
 		long.readings = long.readings.map((r) => (r.key === cpu ? { ...r, label: renamed } : r));
 		long.byKey = new Map(long.readings.map((r) => [r.key, r]));
 		await openEmpty({}, { snapshot: long });
-		const before = await card();
-		await mouse("mouseMoved", await at(row(1)));
-		await sleep(80);
 		c = await card();
-		check("a name too long for its row shows whole over the card while it is pointed at, and nothing moves; with one empty key there is no Fill", c.rows[0].whole === `${renamed} · CPU [#0]: Example 16-Core Processor: Enhanced` && c.height === before.height && c.overflow === 0 && c.fill === null && c.rows.slice(1).every((r) => r.whole === null), JSON.stringify([c.rows[0].whole, c.height, before.height, c.overflow, c.fill]));
+		check("a name too long for its row is cut beside the plain one, and pointing at the row says it whole; with one empty key there is no Fill", c.rows[0].cut && c.rows[0].words === "CPU temperature" && c.rows[0].title === `${renamed} · CPU [#0]: Example 16-Core Processor: Enhanced` && c.rows[0].height === c.rows[1].height && c.overflow === 0 && c.fill === null, JSON.stringify([c.rows[0], c.overflow, c.fill]));
 
 		// Where there is no card: a dial, a Back tile, a held or stopped source.
 		for (const [why, settings, extra] of [["a Back tile", { detailRole: "back" }, {}], ["a source being reopened", {}, { data: "holding" }], ["a stopped source", {}, { data: "stale" }], ["no data", {}, { data: "unavailable" }]]) {
@@ -728,10 +717,6 @@ try {
 		check("a missing reading is named by its saved label, says it may come back, and another is offered in its place on every page, with how many keys and dials on screen that reaches", l.box === "HWiNFO no longer lists GPU Temperature. If it comes back, it shows again by itself." && l.title === "Show another in its place, on every page." && l.reach === "Labels, colors and alerts stay. On screen now: 2 keys and 1 dial." && l.state === "Sensor missing", JSON.stringify(l));
 		check("the offer has its name and value, its whole source and a press; nothing is cut, wide or below the app's panel", same(l.picks, [["GPU Temperature 44.0 °C", "Show this instead", NEW_CARD]]) && same(l.names, [`Show this instead: GPU Temperature, ${NEW_CARD}`]) && l.cut === 0 && l.overflow === 0 && l.bottom <= SIZE[1] && l.tall.every((h) => h >= 24) && NEW_CARD.length >= 110, JSON.stringify(l));
 		await mouse("mouseMoved", await at(PRESS));
-		const inPlaceFace = compose(one, { ...sim.status(), snapshot: withStandIn(sim.status().snapshot, TEMP, TEMP_PAIR.to) });
-		await until("the key with the pointed reading in the missing one's place", async () => (await face()) === inPlaceFace);
-		check("pointing at it shows the real key: its own theme, limit and the format saved under the missing reading", /44\.00/.test(inPlaceFace) && (await b.evaluate(`document.getElementById("face-img").alt`)).startsWith("Key face with this reading: GPU Temp"));
-		await mouse("mouseMoved", { x: 5, y: 5 });
 		await b.evaluate(`document.querySelector(${JSON.stringify(PRESS)}).focus()`);
 		await b.key("Tab");
 		check("the way to pick another for this key alone is the next Tab stop", (await lost()).focus === "Pick another for this key only");
@@ -740,7 +725,8 @@ try {
 		await twice(PRESS);
 		l = await lost();
 		check("a double click on Show this instead is one edit of the shared list, and no key is written; the theme that slid there is untouched", presses().length === 1 && same(stored(), [TEMP_PAIR]) && untouched(one), JSON.stringify({ presses: presses(), stored: stored(), wrote: wrote() }));
-		check("the row after it says where it shows and what still misses a reading, focus is on Undo, and the key is the one the header showed", l.done === "Shown in its place on every page. 1 key or dial here still misses a reading." && l.undo && l.focus === "Undo" && l.title === null && (await face()) === inPlaceFace && l.state === "Live · Shared Memory", JSON.stringify(l));
+		const inPlaceFace = compose(one, { ...sim.status(), snapshot: applyStandIns(swap, [TEMP_PAIR]) });
+		check("the row after it says where it shows, focus is on Undo, and the key keeps its own theme, limit and the format saved under the missing reading", l.done === "Shown in its place on every page." && l.undo && l.focus === "Undo" && l.title === null && /44\.00/.test(inPlaceFace) && (await face()) === inPlaceFace && l.state === "Live · Shared Memory", JSON.stringify(l));
 		await until("the reading list with the pair", () => b.evaluate(`document.getElementById("picker-search").value.startsWith("GPU Temperature")`));
 		check("the line under Reading says what it stands in for, with Remove", l.served === "In place of GPU Temperature, which HWiNFO no longer lists. Remove", l.served);
 		const saveCount = sim.globalWrites.length;
@@ -827,8 +813,6 @@ try {
 		await openLost(dual);
 		l = await lost();
 		check("a missing second reading has its card, under a header that says reading 1 is live; the best match first, two at most", l.box === "HWiNFO no longer lists GPU Core Load. If it comes back, it shows again by itself." && l.state === "Live · Shared Memory" && same(l.picks.map((p) => p[0]), ["GPU Utilization 3.00 %", "GPU D3D Usage 4.00 %"]) && l.bottom <= SIZE[1], JSON.stringify(l));
-		await b.evaluate(`document.querySelector(${JSON.stringify(PRESS)}).focus()`);
-		await until("the pair with the focused reading in its second row", async () => (await face()) === compose(dual, { ...sim.status(), snapshot: withStandIn(sim.status().snapshot, LOAD, "e0001000:0:7000000") }));
 		await b.click('.hw-guide [data-status-action="pick"]');
 		await until("the second reading's list", () => b.evaluate(`document.activeElement?.id === "picker2-search" && !document.getElementById("picker2-list").hidden`));
 		check("Pick another for this key only opens the list of the reading that is missing, and writes nothing", untouched(dual));
@@ -857,11 +841,9 @@ try {
 		await openLost(turning, {}, "dial-configured");
 		l = await lost();
 		check("a dial whose rotation lacks two names the first and counts the other, and its links speak of the dial", l.box === "HWiNFO no longer lists GPU Temperature. If it comes back, it shows again by itself. This dial misses 1 more." && l.reach === "Labels, colors and alerts stay. On screen now: 1 dial." && l.state === "Live · Shared Memory" && l.bottom <= SIZE[1], JSON.stringify(l));
-		await mouse("mouseMoved", await at(PRESS));
-		await sleep(100);
 		await twice(PRESS);
 		l = await lost();
-		check("one press puts another in its place, the dial's own settings stay as they were, and a dial is never asked for a tried face", same(stored(), [TEMP_PAIR]) && presses().length === 1 && untouched(turning) && l.focus === "Undo" && l.picks[0]?.[0] === "GPU Utilization 3.00 %" && !sim.piMessages.some((m) => m.payload?.event === "tryReading"), JSON.stringify({ stored: stored(), l }));
+		check("one press puts another in its place, and the dial's own settings stay as they were", same(stored(), [TEMP_PAIR]) && presses().length === 1 && untouched(turning) && l.focus === "Undo" && l.picks[0]?.[0] === "GPU Utilization 3.00 %", JSON.stringify({ stored: stored(), l }));
 		check("its rotation list names the reading shown", await b.evaluate(`[...document.querySelectorAll("#rotation-set .hw-set-chip")].map((c) => c.classList.contains("missing")).join() === "false,false,true"`));
 		await b.click('.hw-guide [data-status-action="pick"]');
 		await until("the rotation's list", () => b.evaluate(`document.activeElement?.id === "pickerr-search"`));

@@ -212,9 +212,6 @@ async function standInLeg() {
 	check(stale.ok === false && stale.reason === "stale-basis" && typeof stale.reasonText === "string" && stale.reasonText !== "" && traffic.slice(mark).every((msg) => msg.event !== "setGlobalSettings"), "in place: a stale basis is refused in words and writes nothing");
 	const listed = await piRequest({ event: "editStandIn", requestId: "in-1", opId: "op-1", op: "set", from: SHOWN, to: "f0001234:0:1000001", baseSignature: lacking.standInBasis }, "standInEdited");
 	check(listed.ok === false && listed.reason === "listed" && traffic.slice(mark).every((msg) => msg.event !== "setGlobalSettings"), "in place: a reading HWiNFO lists cannot be replaced");
-	send({ event: "sendToPlugin", action: "com.lawrensen.hwinfo.reading", context, payload: { event: "tryReading", opId: "try-1", key: SHOWN, from: GONE } });
-	await waitUntil(() => traffic.slice(mark).some((msg) => msg.payload?.event === "triedReading"), 6000);
-	const tried = traffic.slice(mark).find((msg) => msg.payload?.event === "triedReading")?.payload;
 	const before = structuredClone(globals);
 	const set = await piRequest({ event: "editStandIn", requestId: "in-2", opId: "op-2", op: "set", from: GONE, to: SHOWN, baseSignature: lacking.standInBasis }, "standInEdited");
 	const row = { from: GONE, to: SHOWN, unit: "V", sensorType: 2 };
@@ -224,7 +221,6 @@ async function standInLeg() {
 	check(set.standIns?.rows?.length === 1 && set.standIns.rows[0].state === "in-force" && set.standIns.signature === set.signature, "in place: the answer lists the pair as in use, with the new basis");
 	await waitUntil(() => face(context, mark).includes("12.10") && previewSince(mark, (p) => Array.isArray(p.standIn)) !== undefined, 8000);
 	check(face(context, mark).includes("12.10") && face(context, mark).includes("MY CPU") && !face(context, mark).includes("Sensor missing"), "in place: the key shows the other reading at once, under its own label");
-	check(tried?.opId === "try-1" && framesSince(mark, context).includes(tried.face), "in place: the face the panel tried before the press is the one the deck got after it");
 	for (const id of ["sharedMemory-dual", "sharedMemory-triple", "sharedMemory-quad", "sharedMemory-dial-single"]) {
 		// A quad cell has room for three digits.
 		const value = id.endsWith("-quad") ? "12.1" : "12.10";

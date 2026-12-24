@@ -7,7 +7,7 @@
    reading set here saves what a pick in the reading list saves
    (src/page-fill.ts); one shown in place of another is a row of a shared
    list, and no key or dial is written (src/hwinfo/stand-ins.ts). Opening,
-   pointing, focusing, trying a reading and choosing a GPU write nothing.
+   pointing, focusing and choosing a GPU write nothing.
 
    Everything is built inside #guide, beside the status box's live region
    and never in it, so a rebuild there cannot take a row from under the
@@ -29,7 +29,6 @@
 	const { model, state } = hw;
 	const T = hwT;
 	const ANSWER_MS = 3000;
-	/** Values older than this are asked for again when a row is aimed at. */
 	const VALUES_MS = 10_000;
 
 	const add = (parent, tag, className, text = "") => {
@@ -149,7 +148,6 @@
 		const p = ev?.payload;
 		if (p?.context !== state.context) return;
 		if (p.event === "fillResult" && p.opId === asking?.opId) settle(p);
-		else if (p.event === "triedReading" && p.opId === trying?.opId) tried(p);
 	});
 	list.addEventListener("click", (ev) => {
 		const row = ev.target.closest(".hw-guide-row");
@@ -204,47 +202,15 @@
 		else hw.reveal("sec-links");
 	});
 
-	// --- trying a reading: the header's picture ----------------------------------
-	// The header shows this key with the pointed or focused row's reading, as
-	// the deck would draw it. One request at a time; the last row aimed at
-	// is the one that counts. A dial has no such picture.
-	let trying = null; // { opId, at }
-	let valuesAt = 0; // when the rows' values were last asked for
-	let aimed = null; // the row aimed at: { key, from }, from only in place of one
-	function aim() {
-		const row = root.querySelector("[data-key]:hover") ?? root.querySelector("[data-key]:is(:focus-visible, :has(:focus-visible))");
-		const now = row === null || hw.kind !== "key" ? null : { key: row.dataset.key, from: row.dataset.from };
-		if (row !== null) {
-			// Only a name the row cuts needs its whole text shown over the card.
-			const name = row.querySelector(".hw-guide-label");
-			if (name !== null && name.scrollWidth > name.clientWidth) row.dataset.whole = row.title;
-			else delete row.dataset.whole;
-			if (performance.now() - Math.max(valuesAt, state.treeAt) > VALUES_MS) {
-				valuesAt = performance.now();
-				client.send("sendToPlugin", { event: "getSensorTree" });
-			}
-		}
-		if (now?.key === aimed?.key && now?.from === aimed?.from) return;
-		aimed = now;
-		if (aimed === null) show("");
-		else if (trying === null || performance.now() - trying.at > ANSWER_MS) send();
-	}
-	function send() {
-		trying = { opId: newId("try"), at: performance.now(), row: aimed };
-		client.send("sendToPlugin", { event: "tryReading", opId: trying.opId, ...aimed });
-	}
-	function tried({ face }) {
-		const { row } = trying;
-		trying = null;
-		if (row === aimed) show(face);
-		else if (aimed !== null) send();
-	}
-	function show(face) {
-		if (state.tried === face) return;
-		state.tried = face;
-		hw.scheduleRender();
-	}
-	for (const event of ["pointerover", "pointerleave", "focusin", "focusout"]) root.addEventListener(event, aim);
+	// The rows' values are the reading list's: asked for again when a row is
+	// aimed at and they are over 10 s old.
+	let valuesAt = 0;
+	for (const event of ["pointerover", "focusin"])
+		root.addEventListener(event, (ev) => {
+			if (ev.target.closest("[data-key]") === null || performance.now() - Math.max(valuesAt, state.treeAt) <= VALUES_MS) return;
+			valuesAt = performance.now();
+			client.send("sendToPlugin", { event: "getSensorTree" });
+		});
 
 	list.addEventListener("keydown", (ev) => {
 		const rows = [...list.children];
@@ -311,7 +277,6 @@
 	function pickOf(from, { key, label, source }) {
 		const row = add(document.createDocumentFragment(), "div", "hw-guide-pick");
 		row.dataset.key = key;
-		row.dataset.from = from;
 		add(row, "p", "", `${label} `).appendChild(document.createElement("span")).className = "hw-guide-value";
 		const show = add(row, "button", "hw-btn", T("pi.guide.showThis", "Show this instead"));
 		show.setAttribute("aria-label", `${show.textContent}: ${label}, ${source}`);
@@ -344,7 +309,6 @@
 		const home = model.stripJoined(hw.kind, state.preview) ? document.getElementById("strip-note") : servedHome;
 		if (served.previousElementSibling !== home) home.after(served);
 	}
-	const placedWords = (lacking) => [T("pi.guide.shownInPlace", "Shown in its place on every page."), lacking === 0 ? "" : count(lacking, T("pi.guide.stillMissingOne", "1 key or dial here still misses a reading."), T("pi.guide.stillMissing", "{count} keys and dials here still miss a reading."))].join(" ").trim();
 
 	const onScreen = (el) => el !== null && el.getClientRects().length > 0;
 	const focused = () => root.contains(document.activeElement) || served.contains(document.activeElement);
@@ -356,7 +320,7 @@
 		if (placing) return;
 		const had = focused();
 		const filled = state.preview?.undo;
-		const words = [inPlace() ? placedWords(state.preview.lacking ?? 0) : filled === undefined ? "" : filledWords(filled), said].join(" ").trim();
+		const words = [inPlace() ? T("pi.guide.shownInPlace", "Shown in its place on every page.") : filled === undefined ? "" : filledWords(filled), said].join(" ").trim();
 		const was = [card.hidden, offer.hidden, done.hidden, offeredNow].join();
 		card.hidden = state.status.id !== "empty";
 		offer.hidden = state.status.offer === undefined;
@@ -371,10 +335,7 @@
 		// The card keeps the height it opened with, whatever its rows become.
 		if (!card.hidden && card.style.minHeight === "") card.style.minHeight = `${card.offsetHeight}px`;
 		// What slides under a resting pointer takes no press of the last gesture.
-		if (was !== [card.hidden, offer.hidden, done.hidden, offeredNow].join()) {
-			hw.markPanelScroll();
-			aim();
-		}
+		if (was !== [card.hidden, offer.hidden, done.hidden, offeredNow].join()) hw.markPanelScroll();
 		// A fill's undo comes with the preview, a moment after the answer.
 		if (focusOn === "undo" && undo.hidden) return;
 		if (unsaid) hw.announce("guide", words, { repeat: true });

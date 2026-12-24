@@ -29,11 +29,11 @@ import { drawnOnScreen, drawnReadingKeys } from "../drawn-readings";
 import type { HistoryWindowId } from "../history/types";
 import { parseHistoryWindow } from "../history/window";
 import { PageFill } from "../page-fill";
-import { boundedFace, buildThemesPayload, forgetPanelFace, handlePiRequest, pushPreviewToPi } from "../pi-protocol";
+import { buildThemesPayload, forgetPanelFace, handlePiRequest, pushPreviewToPi } from "../pi-protocol";
 import { poller, type PollerStatus } from "../poller";
 import { savedLabelOf } from "../saved-as";
 import { sortedJson } from "../sorted-json";
-import { runKeysOf, withStandIn } from "../hwinfo/stand-ins";
+import { runKeysOf } from "../hwinfo/stand-ins";
 import type { Reading, SensorSnapshot } from "../hwinfo/types";
 import { convertUnit, isStatMode, nextStatMode, parseThreshold, readingStatBadge, sharedStatBadge, statValue, type AlertLevel, type DecimalsSetting, type StatMode } from "../ui/format";
 import { computeGauge, drawnZones, ZONE_BG_BLEND } from "../ui/gauge";
@@ -649,10 +649,6 @@ export class SensorReadingAction extends SingletonAction<ReadingSettings> {
 				this.pushPanelPreview(poller.getStatus());
 				return;
 			}
-			if (payload.event === "tryReading") {
-				this.tryReading(ev.action.id, payload);
-				return;
-			}
 			if (payload.event === "getPreview") {
 				// A freshly loaded panel asks once: resend the face even when it
 				// has not changed since the previous panel on this context.
@@ -666,22 +662,6 @@ export class SensorReadingAction extends SingletonAction<ReadingSettings> {
 			return;
 		}
 		handlePiRequest(payload);
-	}
-
-	/** The face a key would show with `key` as its reading, or with `key`
-	 * shown in place of the missing reading `from`, for the panel's header:
-	 * the one the press would draw, sent nowhere else. */
-	private tryReading(contextId: string, { key, from, opId }: JsonObject): void {
-		const act = this.actionById(contextId);
-		const state = this.instances.get(contextId);
-		const status = poller.getStatus();
-		const face =
-			act === undefined || state === undefined || status.state !== "ok" || typeof key !== "string" || !status.snapshot.byKey.has(key)
-				? ""
-				: typeof from === "string"
-					? this.faceOf(act, state, { ...status, snapshot: withStandIn(status.snapshot, from, key) }, undefined)
-					: this.faceOf(act, { ...state, settings: { ...state.settings, readingKey: key } }, status, undefined);
-		void streamDeck.ui.sendToPropertyInspector({ event: "triedReading", context: contextId, opId: opId ?? null, key: key ?? null, face: boundedFace(face) });
 	}
 
 	/** What this action knows about the device an instance sits on. */
@@ -822,22 +802,18 @@ export class SensorReadingAction extends SingletonAction<ReadingSettings> {
 			if (state === undefined) {
 				continue;
 			}
-			const svg = this.faceOf(act, state, status, keyAlerts.isTracked(act.id) ? keyAlerts.view(act.id) : undefined);
+			// A Stars or Nebula face gets its piece of the deck's scene here,
+			// where the key's place is known (deck-art.ts); any other face
+			// passes through unchanged.
+			const svg = paintArt(this.composeFor(act.id, state, act.device.id, status), () => {
+				const caps = deviceCapabilities.get(act.device.id);
+				return artPlace({ id: act.device.id, type: caps.type, columns: caps.columns, rows: caps.rows }, act.coordinates, act.id, false);
+			});
 			if (svg !== state.lastSvg) {
 				state.lastSvg = svg;
 				void act.setImage(`data:image/svg+xml,${encodeURIComponent(svg)}`);
 			}
 		}
-	}
-
-	/** One key's face as the deck gets it. A Stars or Nebula face gets its
-	 * piece of the deck's scene here, where the key's place is known
-	 * (deck-art.ts); any other face passes through unchanged. */
-	private faceOf(act: KeyAction<ReadingSettings>, state: InstanceState, status: PollerStatus, alerts: KeyAlertView | undefined): string {
-		return paintArt(this.composeFor(state, act.device.id, status, alerts), () => {
-			const caps = deviceCapabilities.get(act.device.id);
-			return artPlace({ id: act.device.id, type: caps.type, columns: caps.columns, rows: caps.rows }, act.coordinates, act.id, false);
-		});
 	}
 
 	/**
@@ -849,11 +825,12 @@ export class SensorReadingAction extends SingletonAction<ReadingSettings> {
 	 * fresh profile works before any configuration, and with no session
 	 * at all the honest idle Back face keeps the way out obvious.
 	 */
-	private composeFor(state: InstanceState, deviceId: string, status: PollerStatus, alerts: KeyAlertView | undefined): string {
+	private composeFor(contextId: string, state: InstanceState, deviceId: string, status: PollerStatus): string {
 		if (this.hiddenByScope(state)) {
 			return scopedBlankFace(this.detailNavigator.stateFor(deviceId));
 		}
 		const now = this.frameNow ?? monotonicNow();
+		const alerts = keyAlerts.isTracked(contextId) ? keyAlerts.view(contextId) : undefined;
 		if (detailRoleOf(state.settings) !== "back") {
 			return compose(state.settings, status, false, now, alerts);
 		}

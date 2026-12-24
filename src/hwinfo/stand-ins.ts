@@ -131,13 +131,6 @@ export function applyStandIns(linked: SensorSnapshot, rows: readonly ReadingStan
 	return byKey === undefined ? linked : { ...linked, byKey };
 }
 
-/** The published view as it would be with `to` shown in place of `from`:
- * what the panel's header draws before the press. */
-export function withStandIn(view: SensorSnapshot, from: string, to: string): SensorSnapshot {
-	const shown = view.byKey.get(to);
-	return shown === undefined ? view : applyStandIns(view, [{ from, to, unit: shown.unit, sensorType: shown.type }]);
-}
-
 /**
  * The keys whose recorded runs belong on a reading's line (the linkedKeys a
  * history view is asked with). A reading shown in place of a missing one is

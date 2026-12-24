@@ -33,7 +33,7 @@ import { GlobalSettingsWriter } from "../../src/global-writer.ts";
 import { mintCalculatedId, parseCalculatedReadings, withCalculatedReadings } from "../../src/hwinfo/calculated.ts";
 import { ReadingCatalog } from "../../src/hwinfo/link-pairing.ts";
 import { applyReadingLinks, parseReadingLinks } from "../../src/hwinfo/reading-links.ts";
-import { applyStandIns, parseStandIns, withStandIn } from "../../src/hwinfo/stand-ins.ts";
+import { applyStandIns, parseStandIns } from "../../src/hwinfo/stand-ins.ts";
 import { HwinfoError } from "../../src/hwinfo/types.ts";
 import { PageFill } from "../../src/page-fill.ts";
 import { PanelFoldMemory, panelKindOf } from "../../src/panel-folds.ts";
@@ -267,16 +267,9 @@ export async function startPiSim({ httpPort, wsPort, tickMs = 0, extraRoutes = {
 		},
 		now: () => performance.now()
 	});
-	/** Answers the guide's cards: a fill, an undo, a reading tried. */
+	/** Answers the guide's card: a fill, an undo. */
 	const answerCard = (payload) => {
 		if (sim.muteFill) return payload?.event === "fillKeys" || payload?.event === "undoFill";
-		if (payload?.event === "tryReading") {
-			const st = status();
-			const { opId, key, from } = payload;
-			const tried = () => (from === undefined ? compose({ ...sim.settings, readingKey: key }, st) : compose(sim.settings, { ...st, snapshot: withStandIn(st.snapshot, from, key) }));
-			toPi({ event: "triedReading", context: sim.context, opId, key, face: st.state === "ok" ? tried() : "" });
-			return true;
-		}
 		const answer = pageFill.answer(sim.context, payload ?? {}, status());
 		if (answer === undefined) return false;
 		toPi(JSON.parse(JSON.stringify(answer)));

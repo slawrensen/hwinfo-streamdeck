@@ -49,9 +49,6 @@ self.hwShell = (() => {
 		/** What the panel says about its data (pi-model.js statusOf). */
 		status: null,
 		face: "",
-		/** The face of a reading the guide's card is pointed at (pi-guide.js),
-		 * "" for none: the header shows it for that long. */
-		tried: "",
 		/** The plugin's theme palettes (the "themes" message), by id. */
 		themes: null,
 		tree: null,
@@ -1309,23 +1306,22 @@ self.hwShell = (() => {
 		const img = document.getElementById("face-img");
 		const figure = document.getElementById("face");
 		if (img !== null && figure !== null) {
-			const face = state.tried || state.face;
-			if (face !== "" && img.dataset.face !== face) {
-				img.dataset.face = face;
-				img.src = `data:image/svg+xml,${encodeURIComponent(face)}`;
-				faceText = drawnText(face);
+			if (state.face !== "" && img.dataset.face !== state.face) {
+				img.dataset.face = state.face;
+				img.src = `data:image/svg+xml,${encodeURIComponent(state.face)}`;
+				faceText = drawnText(state.face);
 			}
 			// Every render: the palettes can arrive after the first face.
 			// A see-through dial or key face shows the board through it; an
 			// opaque face covers it.
-			if (face !== "") {
-				const tone = seeThroughTone(face);
+			if (state.face !== "") {
+				const tone = seeThroughTone(state.face);
 				if (img.dataset.clear !== tone) img.dataset.clear = tone;
 			}
-			figure.hidden = face === "";
+			figure.hidden = state.face === "";
 			// The alt text reads what the face itself draws (a status screen
 			// included), so it can never describe a value the key is not showing.
-			const alt = `${kind === "dial" ? "Dial" : "Key"} face ${state.tried === "" ? "now" : "with this reading"}: ${faceText !== "" ? faceText : (custom ?? reading?.label ?? ds.text)}`;
+			const alt = `${kind === "dial" ? "Dial" : "Key"} face now: ${faceText !== "" ? faceText : (custom ?? reading?.label ?? ds.text)}`;
 			if (img.alt !== alt) img.alt = alt;
 		}
 	}

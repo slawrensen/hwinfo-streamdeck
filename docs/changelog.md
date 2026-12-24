@@ -13,56 +13,105 @@ One entry per version. A tagged version is built and staged as a draft GitHub
 release by the workflow; I publish the draft by hand. The Elgato Marketplace
 listing is a separate track.
 
-## 1.8.1.0 - 2026-11-14
+## 1.9.0.0 - 2026-12-24
 
-A fix for the gap 1.8.0 listed: a pasted Sensor Dial could replace a strip's
-setup without asking.
+An empty key offers this PC's readings, one press each, and a reading HWiNFO
+no longer lists can be replaced on every page at once.
 
-- In the case 1.8.0 listed, a Sensor Dial copied from a second copy of
-  the strip's profile, where the strip was changed later, and pasted
-  beside the strip's dials on their page, the strip now keeps its setup
-  and shows **Pasted strip setup differs, see dial settings**, and the
-  pasted dial's settings ask **Keep the strip's setup** or **Use this
-  dial's copy**. In 1.8.0 that dial could bring its copy's setup to the
-  whole strip, and a copy that kept its own **Background** or **Words in
-  the accent color** from before the last **Use it everywhere** was saved
-  as soon as the dial appeared.
-- About a second after the dial appears I save the pasted copy apart in
-  that dial's own settings, so the question is still there after a restart.
-  The strip's other dials are not written.
-- The check is best effort, because the Stream Deck app does not say where
-  a dial's settings came from. The plugin asks only when it saw the strip
-  standing on screen before the dial arrived and still sees one of those
-  dials about a second later, or when a change made in a dial's settings
-  inside that second settles the question sooner. Whenever it cannot tell
-  a pasted dial from one of the strip's own, the strip's dials on screen
-  go by revision, as in 1.8.0. That includes a dial pasted while the
-  strip's page is not on screen or has just come up, while the plugin is
-  not running, or over the strip's only dial on screen, and a paste
-  followed within about a second, with no change in a dial's settings in
-  between, by a plugin restart, a deck disconnect or a switch to another
-  page or profile.
+- **An empty key's settings** list up to eight of this PC's readings: the
+  CPU's temperature, usage and power, RAM usage, the GPU's temperature, usage
+  and power, and the pump or a fan. Press one and the key shows it. **Fill 8
+  empty keys on this page** puts one on each empty key, and for ten minutes
+  **Undo** takes them off again.
+- **A reading HWiNFO no longer lists**, after a new graphics card for
+  example, is named in the settings of each key, dial and strip that uses it,
+  with up to two readings to show in its place. **Show this instead** does
+  that on every page at once. Labels, colors, limits and detail lists stay,
+  no key or dial is changed, and if the old reading comes back it shows again
+  by itself.
+- The box under the settings header names the problem in the words the key
+  shows and offers the step that helps with that one. With no data a key says
+  **Start HWiNFO / check sharing**, because the plugin cannot tell a closed
+  HWiNFO from one that shares nothing.
+- The reading search takes everyday words: **cpu temp**, **ram**,
+  **gpu usage**, **graphics card**, **case fan**.
+
+Alerts:
+
+- **A dial's alert colors its number**, not only the thin bar. On **Ember**,
+  on the **Clear** background and where a color you chose sits close to amber
+  or red, the face or the row is filled like a key's.
+- A stopped pump or fan past its low limit now shows in the dial's bar, which
+  used to be empty at the lowest value of the session.
+- **Limits keep to the unit they were typed in.** Critical at 85 °C stays off
+  when the key later shows a fan, and the panel says so under **Warn at**
+  until you type the limits again. If you moved a key to a reading in another
+  unit and kept its numbers, its alert is off after this update until you do.
+- A dial's limits typed in 1.8 or later convert when HWiNFO itself is switched
+  between °C and °F. Older ones turn off at that switch, and the dial's
+  settings say so.
+- A key's **Alert after** counts only time in which the plugin read HWiNFO,
+  not sleep or a closed HWiNFO.
+- A Bar or Ring key in alert keeps the limit's zone in sight.
+
+Strips:
+
+- In **Tiles** and **Now**, memory sizes and transfer rates carry their unit
+  beside each number, or under it in a narrow tile. Before, 453 MB beside
+  14.9 GB read as 453 under **GB**.
+- The current value turns amber or red past its limit on **Trend**, **Area**,
+  **Compare**, **Lanes** and **Heat** too.
+- When HWiNFO stops, a strip's lines fade. On the Gadget source it says
+  **Age unknown**, as keys and dials do, instead of **stale**.
+- A reading HWiNFO no longer lists is named by its last name or its kind,
+  never by an internal number.
+- Screens of every temperature work when HWiNFO reports °F.
+- The gap 1.8 listed: a Sensor Dial copied from a second copy of a strip's
+  profile, where the strip was changed later, and pasted beside the strip's
+  dials now asks **Keep the strip's setup** or **Use this dial's copy**. The
+  check is best effort, because the Stream Deck app does not say where a
+  dial's settings came from.
   [Copies and other decks](https://docs.slawrensen.com/hwinfo-streamdeck/strip-display.html#copies-and-other-decks)
-  has more on these cases.
-- The same check can ask about a dial that was not pasted, where 1.8.0
-  never asked: for example a dial of the strip that the plugin sees for
-  the first time since it started, more than a second after the others,
-  holding a newer setup than they do (a dial stack turned to its strip
-  face after a restart). **Use this dial's copy** brings its setup to the
-  strip.
+  names the cases it cannot tell.
+- A dial that left a running strip always offers **Rejoin**, and an answered
+  question about a pasted copy stays answered.
+- Editing a strip keeps what a newer version stored with its readings,
+  formats and bands.
+
+Reliability:
+
+- **An open detail page comes back with its deck.** After a sleep or a replug
+  it showed **No detail selected** on every key until you pressed Back.
+- The plugin starts and keeps running while a backup, a virus scan or a log
+  viewer holds its log file, or the file is read-only.
+- A HWiNFO set to update every 20 seconds or slower no longer shows **Not
+  updating** between two updates.
+- With several hundred Gadget readings ticked, the plugin spaces its reads
+  out and leaves the dials room to turn: at 554 readings its reads took 8 %
+  of its thread instead of 19 %.
+- One missed read no longer empties the **Recent samples** graphs.
+- After a reading link changes, a graph never draws the old reading's line
+  under the new name.
+- A press on a key that shows a status such as **Start HWiNFO** no longer
+  changes **Value shown**, and a push you hold while **Auto cycle** moves the
+  dial does nothing.
+- **Use it everywhere** and **Replace shared settings**, pressed right after
+  the panel opens, wait for the shared settings instead of losing the press.
+- With **Auto** decimals, 99.97 shows as 100 and 9.996 as 10.0, so a number no
+  longer shrinks for one reading.
 
 Compatibility:
 
-- 1.8.1 adds no settings. 1.8.0 reads what 1.8.1 saves, a pasted copy kept
-  apart included.
-- Requirements are unchanged.
+- 1.9 only adds settings, and reads every 1.8.0 setting as before, apart from
+  the limits rule under Alerts.
+- Going back to 1.8.0 keeps what 1.9 saved. A key filled by 1.9 is an
+  ordinary key there. A replaced reading shows **Sensor missing** again,
+  until you pick another or come back to 1.9.
+- Requirements are unchanged: Windows 10 or later (x64), Stream Deck 6.9 or
+  later, HWiNFO.
 
 Checked so far:
 
-- The fix ran on a simulated deck only: the built plugin under a mock
-  Stream Deck app, and the settings panel in headless Chromium. I have not
-  pasted a dial on a real deck with this build, and the one second is a
-  chosen figure, not a measurement of how fast a real page's dials arrive.
 - `hwsm.node` is the 1.8.0 file, byte for byte.
 
 ## 1.8.0.0 - 2026-11-13

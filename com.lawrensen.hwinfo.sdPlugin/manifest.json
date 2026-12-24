@@ -2,7 +2,7 @@
 	"$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
 	"UUID": "com.lawrensen.hwinfo",
 	"Name": "HWiNFO Sensors",
-	"Version": "1.8.1.0",
+	"Version": "1.9.0.0",
 	"Author": "Stephen Lawrensen",
 	"Description": "Live HWiNFO sensor readings on your Stream Deck: temperatures, clocks, fan speeds, voltages, power and usage, with seven display themes, sensor-type accents, warn and critical alert colors, sparklines that can span the last 1, 5 or 15 minutes, and bar and ring gauges. A key can show one reading or stack two, three or four, and each reading can carry its own alert limits with an optional wait, recovery margin and snooze. On the Stream Deck + and + XL, a dial shows one reading or a rotation overview over the theme or the touch strip picture, and the dials can join into one graph across the touch strip or two side by side. A key press can open a detail page of related readings. Calculated readings combine 2 to 8 readings, and reading links made in the settings panel keep a saved reading working on both sources. Requires HWiNFO with Shared Memory Support or Gadget reporting enabled; Auto can switch to Gadget, and saved readings need explicit source links. Not affiliated with or endorsed by REALiX, s.r.o. (HWiNFO) or Elgato.",
 	"Category": "HWiNFO Sensors",

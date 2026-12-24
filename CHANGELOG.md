@@ -99,9 +99,10 @@ Compatibility:
 
 - 1.9 only adds settings, and reads every 1.8.0 setting as before, apart from
   the rules under Alerts.
-- Going back to 1.8.0 keeps what 1.9 saved. A key filled by 1.9 is an
-  ordinary key there. A replaced reading shows **Sensor missing** again,
-  until you pick another or come back to 1.9.
+- 1.8.0 keeps what 1.9 saved. A key filled by 1.9 is an ordinary key there.
+  A replaced reading shows **Sensor missing** again, until you pick another
+  or come back to 1.9. Stream Deck puts no older version over a newer one, so
+  [remove the plugin first](https://docs.slawrensen.com/hwinfo-streamdeck/installation.html#updating-and-removing).
 - Requirements are unchanged: Windows 10 or later (x64), Stream Deck 6.9 or
   later, HWiNFO.
 
@@ -112,6 +113,8 @@ Checked so far:
   two of them with a whole strip. On a test page, **Fill 8 empty keys on this
   page**, **Show this instead** and the **Undo** of each did what this entry
   says. The missing reading there was made up; no graphics card was changed.
+- The update from 1.8.0 in the same app: every saved key and dial kept its
+  settings, 2,995 of them.
 - Stream Deck 8.0 and HWiNFO 8.70 are untested.
 - `hwsm.node` is the 1.8.0 file, byte for byte.
 

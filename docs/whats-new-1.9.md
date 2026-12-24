@@ -82,7 +82,7 @@ These show after the update without a press.
 ## Upgrading and going back
 
 - 1.9 only adds settings, and reads every 1.8.0 setting as before, apart from the alert rules in the table above.
-- Going back to 1.8.0 keeps what 1.9 saved. A key filled by 1.9 is an ordinary key there. A replaced reading says **Sensor missing** until you pick another or come back to 1.9.
+- Going back to 1.8.0 takes [one step more](installation.md#updating-and-removing), because Stream Deck puts no older version over a newer one. 1.8.0 keeps what 1.9 saved. A key filled by 1.9 is an ordinary key there. A replaced reading says **Sensor missing** until you pick another or come back to 1.9.
 - Requirements are unchanged.
 
 The 1.9.0.0 entry of the [changelog](changelog.md) says what has been checked so far.

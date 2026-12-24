@@ -25,6 +25,12 @@
 //   quick presses on a tile's size or Next detail page step three times;
 //   a single press 300 ms after the calculated readings editor's Cancel or
 //   Save, where the pointer rests, presses nothing that slid there
+//   an empty key's card offers this PC's readings by role; looking at it
+//   writes nothing; a row sets this key as a pick does and Fill the page's
+//   empty keys, once for a double click; Undo takes back what still holds;
+//   the panel's own save waits for the answer; a search finds a reading by
+//   its kind and its part, under Suggested; each reason for no data offers
+//   what helps against it
 //   one disabled look: the pointer on a disabled Link lights nothing (no
 //   fill, full opacity); Link, Save, the detail pager, and on the dial
 //   panel Make the strip, Add a band, the strip arrows and the screen
@@ -37,7 +43,11 @@
 import { launch } from "./lib/cdp.mjs";
 import { makeCheck, sleep } from "./lib/e2e-common.mjs";
 import { startPiSim } from "./lib/pi-sim.mjs";
+import { compose } from "../src/actions/sensor-reading.ts";
 import { immediateKeyView } from "../src/alerts/key-alerts.ts";
+import { PanelFoldMemory } from "../src/panel-folds.ts";
+import { sortedJson } from "../src/sorted-json.ts";
+import { sampleSnapshot } from "./lib/pi-fixtures.mjs";
 
 const failures = [];
 const checksRun = [];
@@ -74,6 +84,14 @@ async function open(settings, fixture = "key-configured", extra = {}) {
 	await b.evaluate(`document.querySelectorAll("details.hw-sec, details.hw-sub").forEach((d) => { d.open = true; })`);
 	await b.evaluate("new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
 }
+const until = async (what, fn, ms = 4000) => {
+	const deadline = performance.now() + ms;
+	while (!(await fn())) {
+		if (performance.now() >= deadline) throw new Error(`timed out waiting for ${what}`);
+		await sleep(30);
+	}
+};
+const frames = () => b.evaluate("new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
 /** Focuses a field, selects what it holds and types `text` like a person. */
 async function typeInto(selector, text) {
 	await b.evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); el.focus(); el.select?.(); })()`);
@@ -348,14 +366,6 @@ try {
 
 	// ---- one disabled look: every disabled button in the family (the owner's pick, 2026-11-08) ----
 	{
-		const until = async (what, fn, ms = 4000) => {
-			const deadline = performance.now() + ms;
-			while (!(await fn())) {
-				if (performance.now() >= deadline) throw new Error(`timed out waiting for ${what}`);
-				await sleep(30);
-			}
-		};
-		const frames = () => b.evaluate("new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
 		/** A control's computed look, and whether the pointer is on it. */
 		const lookOf = (selector) => b.evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (el === null) return null; const s = getComputedStyle(el); return { disabled: el.getAttribute("aria-disabled"), background: s.backgroundColor, opacity: s.opacity, color: s.color, border: s.borderTopColor, hover: el.matches(":hover") }; })()`);
 		const pointerOn = async (selector) => {
@@ -443,6 +453,211 @@ try {
 		check("one disabled look (forced colors): all 7 wear GrayText for their words and edge", grays.length === 7 && grays.every((g) => g.disabled === "true" && g.color === g.grayText && g.border === g.grayText), JSON.stringify(gray));
 	}
 
+	// ---- an empty key: this PC's readings by role, Fill, Undo, and the search
+	// by the words people use. At the app's own panel size.
+	{
+		const SIZE = [373, 410];
+		await b.viewport(...SIZE);
+		const others = (n, settings = {}) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`beside-${i + 1}`, { at: { column: (i + 1) % 5, row: Math.floor((i + 1) / 5) }, settings: structuredClone(settings) }]));
+		const ready = `document.readyState === "complete" && !!window.__hwPanel?.context && window.__hwPanel?.tree != null && window.__hwPanel?.preview != null && !document.documentElement.hasAttribute("data-folds-pending")`;
+		/** Opens the panel as a person first sees it, folds at their defaults. */
+		const openEmpty = async (settings = {}, extra = {}) => {
+			sim.folds = new PanelFoldMemory();
+			sim.setFixture("key-empty", { settings, ...extra });
+			await b.goto(sim.url("key-empty"));
+			await until("the panel", () => b.evaluate(ready));
+			sim.pushPreview();
+			await frames();
+			await sleep(60);
+		};
+		const card = () => b.evaluate(`(() => {
+			const box = document.querySelector(".hw-guide-card");
+			const rows = [...document.querySelectorAll(".hw-guide-row")].map((row) => ({ words: row.children[0].textContent, label: row.children[1].textContent.slice(3), value: row.children[2].textContent, key: row.dataset.key, uses: row.hasAttribute("data-uses"), stop: row.tabIndex, height: Math.round(row.getBoundingClientRect().height), title: row.title, whole: row.dataset.whole ?? null }));
+			const shown = (el) => el !== null && el.getClientRects().length > 0;
+			const fill = document.querySelector(".hw-guide-fill");
+			const done = document.querySelector(".hw-guide-done");
+			return { shown: shown(box), top: Math.round(box.getBoundingClientRect().top), height: Math.round(box.getBoundingClientRect().height), rows, fill: shown(fill) ? fill.textContent : null, done: shown(done) ? done.querySelector("p").textContent : null, undo: shown(done.querySelector("button")), focus: document.activeElement?.className ?? null, overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+		})()`);
+		/** Settings are compared whatever their key order: the app sorts keys. */
+		const sameDoc = (a, c) => sortedJson(a) === sortedJson(c);
+		const wrote = () => ({ panel: sim.writes.length, globals: sim.globalWrites.length, plugin: sim.pluginWrites.length });
+		const at = (selector) => b.evaluate(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: Math.round(r.left + Math.min(40, r.width / 2)), y: Math.round(r.top + r.height / 2) }; })()`);
+		const mouse = (type, p, clickCount = 0) => b.send("Input.dispatchMouseEvent", { type, ...p, ...(clickCount > 0 ? { button: "left", clickCount } : {}) });
+		const twice = async (selector) => {
+			const p = await at(selector);
+			await mouse("mouseMoved", p);
+			for (const n of [1, 2]) {
+				await mouse("mousePressed", p, n);
+				await mouse("mouseReleased", p, n);
+				if (n === 1) await sleep(120);
+			}
+			await sleep(400);
+		};
+		const row = (n) => `.hw-guide-row:nth-child(${n})`;
+		const UNDO = ".hw-guide-done button";
+
+		await openEmpty({}, { keysBeside: others(7) });
+		let c = await card();
+		check("an empty key offers this PC's readings by role under the header, whole at the app's panel size, with no scroll", c.shown && same(c.rows.map((r) => r.words), ["CPU temperature", "CPU usage", "CPU power", "GPU temperature", "GPU usage", "GPU power", "Fan or pump", "Fan or pump"]) && c.rows[0].label === "CPU (Tctl/Tdie)" && c.rows[0].value === "67.4 °C" && c.fill === "Fill 8 empty keys on this page" && c.top + c.height <= SIZE[1] && c.rows.every((r) => r.height >= 24) && c.overflow === 0, JSON.stringify(c));
+		check("the rows are one Tab stop, and each says HWiNFO's own name with its source", c.rows.filter((r) => r.stop === 0).length === 1 && c.rows[3].title === "GPU Temperature · GPU [#0]: Example Graphics 24GB", JSON.stringify(c.rows.map((r) => [r.stop, r.title])));
+
+		// Looking writes nothing: pointing, focus, arrows, a search.
+		const face = () => b.evaluate(`document.getElementById("face-img").dataset.face`);
+		const atRest = await face();
+		await mouse("mouseMoved", await at(row(4)));
+		const gpuFace = compose({ readingKey: gpu }, sim.status());
+		await until("the pointed reading's face in the header", async () => (await face()) === gpuFace);
+		const alt = await b.evaluate(`document.getElementById("face-img").alt`);
+		await mouse("mouseMoved", { x: 5, y: 5 });
+		await until("the key's own face again", async () => (await face()) === atRest);
+		check("the header shows this key with the pointed reading, and says so, then the key itself again", /^Key face with this reading: GPU Temp/.test(alt), alt);
+		await b.evaluate(`document.querySelector(".hw-guide-row").focus()`);
+		await b.key("ArrowDown");
+		await until("the focused reading's face", async () => (await face()) === compose({ readingKey: c.rows[1].key }, sim.status()));
+		await b.key("ArrowUp");
+		await b.key("ArrowUp");
+		check("arrow keys walk the rows and wrap", (await b.evaluate(`[...document.querySelectorAll(".hw-guide-row")].indexOf(document.activeElement)`)) === 7);
+		await b.key("Tab");
+		check("Fill is the next Tab stop, and pointing at it marks the rows it will use", (await card()).focus.includes("hw-guide-fill"));
+		await b.key("Tab");
+		await b.key("Enter");
+		await until("the reading list", () => b.evaluate(`document.activeElement?.id === "picker-search" && !document.getElementById("picker-list").hidden`));
+		check("looking wrote nothing: open, point, focus, arrows and Search all readings", same(wrote(), { panel: 0, globals: 0, plugin: 0 }), JSON.stringify(wrote()));
+
+		// The words people type, against the shipped picker.
+		const typed = async (words) => {
+			await b.evaluate(`document.getElementById("picker-search").select()`);
+			await b.type(words);
+			await sleep(60);
+			return b.evaluate(`[...document.querySelectorAll("#picker-list .hw-optgroup:not([hidden])")].map((g) => ({ group: g.querySelector(".hw-group > span").textContent, rows: [...g.querySelectorAll(".hw-row:not([hidden])")].map((r) => r.dataset.key) }))`);
+		};
+		let list = await typed("cpu temp");
+		check('"cpu temp" puts the CPU\'s temperature first, under Suggested, and keeps it under its own source', list[0]?.group === "Suggested" && same(list[0].rows, [cpu]) && list.slice(1).some((g) => g.rows.includes(cpu)), JSON.stringify(list.map((g) => [g.group, g.rows.length])));
+		const walked = [];
+		for (let i = 0; i < 4; i++) {
+			await b.key("ArrowDown");
+			walked.push(await b.evaluate(`(() => { const row = document.getElementById(document.getElementById("picker-search").getAttribute("aria-activedescendant")); return row.dataset.at; })()`));
+		}
+		check("arrow keys pass from the suggested row through the same reading's own row and on", walked[0] === `suggested ${cpu}` && walked.includes(cpu) && new Set(walked).size === 4, JSON.stringify(walked));
+		await typed("cpu temp");
+		await b.key("Enter");
+		await sleep(150);
+		const pickedDoc = structuredClone(sim.settings);
+		check("Enter picks it, and the pick saves its label and unit in the one write", sim.writes.length === 1 && sameDoc(pickedDoc, { readingKey: cpu, savedAs: { [cpu]: { label: "CPU (Tctl/Tdie)", unit: "°C" } } }), JSON.stringify(sim.writes));
+
+		// One press is one reading, for a double click too; what slides up
+		// under the pointer takes nothing.
+		await openEmpty({}, { keysBeside: others(7) });
+		await twice(row(1));
+		c = await card();
+		check("a double click on a row sets this key alone, once, exactly as a pick does; the theme that slid there is untouched", same(wrote(), { panel: 0, globals: 0, plugin: 1 }) && sameDoc(sim.settings, pickedDoc) && sim.pluginWrites[0].context === sim.context, JSON.stringify({ wrote: wrote(), settings: sim.settings }));
+		check("the row after it says so, and focus is on Undo", !c.shown && c.done === "This key is set." && c.undo && c.focus === "hw-link", JSON.stringify({ done: c.done, focus: c.focus }));
+
+		// Fill, and the undo.
+		await openEmpty({ theme: "forest", futureBlob: FUTURE_BLOB }, { keysBeside: { ...others(8), "beside-3": { at: { column: 3, row: 0 }, settings: { label: "Water" } }, "beside-5": { at: { column: 0, row: 1 }, settings: { readingKey: gpu } } } });
+		c = await card();
+		check("a reading on the page already is not offered, and more fans take its place; keys somebody set up are not counted", !c.rows.some((r) => r.key === gpu) && c.rows.filter((r) => r.words === "Fan or pump").length === 3 && c.fill === "Fill 7 empty keys on this page", JSON.stringify([c.fill, c.rows.map((r) => r.words)]));
+		await mouse("mouseMoved", await at(".hw-guide-fill"));
+		await sleep(80);
+		const marked = await b.evaluate(`[...document.querySelectorAll(".hw-guide-row")].map((r) => getComputedStyle(r).backgroundColor !== "rgba(0, 0, 0, 0)")`);
+		check("pointing at Fill marks the seven rows it will use and moves nothing", same(marked, [true, true, true, true, true, true, true, false]) && (await card()).height === c.height, JSON.stringify(marked));
+		await twice(".hw-guide-fill");
+		const filled = sim.pluginWrites.map((w) => [w.context, w.settings.readingKey]);
+		check("a double click on Fill fills the seven once, by row then column, in the rows' order; the theme is untouched", same(wrote(), { panel: 0, globals: 0, plugin: 7 }) && same(filled.map(([, key]) => key), c.rows.slice(0, 7).map((r) => r.key)) && same(filled.map(([context]) => context), [sim.context, "beside-1", "beside-2", "beside-4", "beside-6", "beside-7", "beside-8"]) && sim.settings.theme === "forest" && same(sim.settings.futureBlob, FUTURE_BLOB), JSON.stringify({ wrote: wrote(), filled }));
+		check("and says how many", (await card()).done === "7 keys filled.", (await card()).done);
+
+		// The undo is the plugin's: it is there after a reload, and while
+		// HWiNFO is stopped.
+		sim.data = "unavailable";
+		await b.goto(sim.url("key-empty"));
+		await until("the panel again", () => b.evaluate(ready));
+		await frames();
+		c = await card();
+		check("Undo is offered after the panel is opened again, beside a stopped HWiNFO", c.done === "7 keys filled." && c.undo && (await textOf("#head-state")) === "Start HWiNFO", JSON.stringify([c.done, await textOf("#head-state")]));
+		sim.keysBeside["beside-2"].settings = { ...sim.keysBeside["beside-2"].settings, readingKey: cpu };
+		sim.keysBeside["beside-4"].settings = { ...sim.keysBeside["beside-4"].settings, statMode: "max" };
+		sim.data = "ok";
+		sim.pushPreview();
+		await frames();
+		await b.click(UNDO);
+		await until("the undo", async () => (await card()).done !== "6 keys filled.");
+		c = await card();
+		check("Undo empties what still holds the fill, a pressed key included, keeps a key changed since, and puts focus back on the rows", c.done === "6 keys are empty again. 1 changed since and stays." && !c.undo && c.focus === "hw-guide-row" && same(sim.settings, { theme: "forest", futureBlob: FUTURE_BLOB }) && same(sim.keysBeside["beside-4"].settings, { statMode: "max" }) && sim.keysBeside["beside-2"].settings.readingKey === cpu, JSON.stringify([c.done, c.focus, sim.settings, sim.keysBeside["beside-4"].settings]));
+
+		// Text typed as the press goes out is kept, on the reading it set.
+		await openEmpty({}, { keysBeside: others(1) });
+		sim.replyDelayMs = 300;
+		await b.click(row(1));
+		await frames();
+		await typeInto("#f-label", "Water");
+		await until("the answer", async () => (await card()).done === "This key is set.");
+		await sleep(150);
+		sim.replyDelayMs = 0;
+		check("a label typed while the plugin answers is saved with the reading it set, in one save", sim.writes.length === 1 && sameDoc(sim.settings, { ...pickedDoc, label: "Water" }), JSON.stringify(sim.writes));
+		await openEmpty({}, { keysBeside: others(1) });
+		sim.muteFill = true;
+		await b.click(row(1));
+		await frames();
+		await typeInto("#f-label", "Water");
+		check("while no answer comes the save waits", sim.writes.length === 0);
+		await until("the plugin's silence", async () => (await card()).done === "No answer from the plugin.");
+		check("after 3 s it goes out as typed, and the panel says there was no answer", sim.writes.length === 1 && same(sim.settings, { label: "Water" }), JSON.stringify(sim.writes));
+
+		// A list HWiNFO changed since.
+		await openEmpty({}, { keysBeside: others(1) });
+		const smaller = sampleSnapshot();
+		smaller.readings = smaller.readings.filter((r) => r.key !== cpu);
+		smaller.byKey = new Map(smaller.readings.map((r) => [r.key, r]));
+		sim.snapshot = smaller;
+		await b.click(row(1));
+		await until("the refusal", async () => /^Nothing was set/.test((await card()).done ?? ""));
+		await until("the new list", async () => (await card()).rows[0].key !== cpu);
+		check("a reading HWiNFO stopped listing sets nothing, and the rows follow its new list", sim.pluginWrites.length === 0 && (await card()).shown, JSON.stringify((await card()).rows[0]));
+
+		// Two GPUs: the select names the one its rows read.
+		const two = sampleSnapshot();
+		const second = two.sensors.length;
+		two.sensors.push({ index: second, id: 0xe0002001, instance: 1, name: "GPU [#1]: Example Graphics 8GB: Example Maker Example Graphics 8GB Low Profile" });
+		two.readings.push({ ...two.readings.find((r) => r.key === gpu), key: "e0002001:1:1000000", sensorIndex: second, value: 33 });
+		two.byKey = new Map(two.readings.map((r) => [r.key, r]));
+		await openEmpty({}, { snapshot: two, keysBeside: others(3) });
+		const height = (await card()).height;
+		await b.evaluate(`(() => { const s = document.querySelector(".hw-guide-gpu"); s.value = "1"; s.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+		await frames();
+		c = await card();
+		const gpus = await b.evaluate(`(() => { const s = document.querySelector(".hw-guide-gpu"); return { options: [...s.options].map((o) => o.textContent), title: s.title }; })()`);
+		check("with two GPUs a select names the one the GPU rows read; its choice changes them alone, moves nothing and writes nothing", same(gpus.options, ["Example Graphics 24GB", "Example Graphics 8GB"]) && /Low Profile$/.test(gpus.title) && c.rows.find((r) => r.words === "GPU temperature")?.value === "33.0 °C" && !c.rows.some((r) => r.words === "GPU usage") && c.height === height && same(wrote(), { panel: 0, globals: 0, plugin: 0 }), JSON.stringify({ gpus, rows: c.rows.map((r) => [r.words, r.value]) }));
+
+		// A long name is cut on its row and stands whole over the card.
+		const long = sampleSnapshot();
+		const renamed = `CPU (Tctl/Tdie) ${"as the embedded controller reports it ".repeat(2)}`.trim();
+		long.readings = long.readings.map((r) => (r.key === cpu ? { ...r, label: renamed } : r));
+		long.byKey = new Map(long.readings.map((r) => [r.key, r]));
+		await openEmpty({}, { snapshot: long });
+		const before = await card();
+		await mouse("mouseMoved", await at(row(1)));
+		await sleep(80);
+		c = await card();
+		check("a name too long for its row shows whole over the card while it is pointed at, and nothing moves; with one empty key there is no Fill", c.rows[0].whole === `${renamed} · CPU [#0]: Example 16-Core Processor: Enhanced` && c.height === before.height && c.overflow === 0 && c.fill === null && c.rows.slice(1).every((r) => r.whole === null), JSON.stringify([c.rows[0].whole, c.height, before.height, c.overflow, c.fill]));
+
+		// Where there is no card: a dial, a Back tile, a held or stopped source.
+		for (const [why, settings, extra] of [["a Back tile", { detailRole: "back" }, {}], ["a source being reopened", {}, { data: "holding" }], ["a stopped source", {}, { data: "stale" }], ["no data", {}, { data: "unavailable" }]]) {
+			await openEmpty(settings, extra);
+			check(`no card for ${why}`, !(await card()).shown);
+		}
+
+		// The box under the header offers what helps against its reason.
+		const box = () => b.evaluate(`({ steps: [...document.querySelectorAll("#reading-status li")].map((li) => li.textContent), actions: [...document.querySelectorAll("#reading-status button")].map((x) => [x.textContent, x.className]) })`);
+		await openEmpty({}, { data: "unavailable" });
+		check("no mapping: the two steps in the box, Check again, and a quiet way to every setup step", same(await box(), { steps: ["Open HWiNFO.", "In its Settings, tick Shared Memory Support."], actions: [["Check again", "hw-btn"], ["All setup steps", "hw-link"]] }), JSON.stringify(await box()));
+		await openEmpty({ readingKey: cpu }, { data: "unavailable:access-denied" });
+		await b.click('#reading-status [data-status-action="support"]');
+		await until("the report asked for", () => sim.piMessages.some((m) => m.payload?.event === "getSupportReport"));
+		await until("what became of it", async () => /Copied|failed/.test((await textOf("#support-report")) ?? ""));
+		check("access denied offers the support report itself, and its own button says how that went", await visible("#support-report"), await textOf("#support-report"));
+		await b.viewport(400, 900);
+	}
+
 	check("no page errors", pageErrors.length === 0, pageErrors.slice(0, 3).join(" | "));
 } catch (error) {
 	console.error(error);
@@ -455,7 +670,8 @@ for (const required of [
 	"opening the panel, its sections and a preview writes nothing",
 	"the entry is filed under the reading's key with the unit it shows, in the same write",
 	"reading 1's edit writes the number and the unit it was typed in together",
-	"a Back tile hides the snooze choice"
+	"a Back tile hides the snooze choice",
+	"looking wrote nothing: open, point, focus, arrows and Search all readings"
 ]) {
 	if (!checksRun.includes(required)) {
 		console.log(`FAIL  required check did not run: ${required}`);

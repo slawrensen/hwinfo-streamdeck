@@ -32,6 +32,7 @@ import { mintCalculatedId, parseCalculatedReadings, withCalculatedReadings } fro
 import { ReadingCatalog } from "../../src/hwinfo/link-pairing.ts";
 import { applyReadingLinks, parseReadingLinks } from "../../src/hwinfo/reading-links.ts";
 import { HwinfoError } from "../../src/hwinfo/types.ts";
+import { PageFill } from "../../src/page-fill.ts";
 import { PanelFoldMemory, panelKindOf } from "../../src/panel-folds.ts";
 import { DETAIL_PROFILES } from "../../src/detail/managed-profiles.ts";
 import { buildPreview, buildSensorTree, buildThemesPayload, detailPreviewPayloadOf, detailSupportPayloadOf } from "../../src/pi-protocol.ts";
@@ -60,7 +61,8 @@ const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".
 
 /** The data states a fixture can put the provider in. */
 function statusFor(data, snapshot) {
-	if (data === "unavailable") return { state: "unavailable", reason: "not-running", message: "HWiNFO is not running (simulated)." };
+	// "unavailable" is no mapping; "unavailable:busy" and so on name another reason.
+	if (data.startsWith("unavailable")) return { state: "unavailable", reason: data.split(":")[1] ?? "not-running", message: "No HWiNFO data (simulated)." };
 	if (data === "stale") return { state: "stale", snapshot, source: "shared-memory", staleForMs: 42_000 };
 	if (data === "gadget") return { state: "ok", snapshot, source: "gadget" };
 	// The poller riding out a source reopen: the status is still the last ok
@@ -110,6 +112,15 @@ export async function startPiSim({ httpPort, wsPort, tickMs = 0, extraRoutes = {
 		/** The plugin's count of the visible actions keeping their own
 		 * Background or Words (the getOwnLooks answer); null is none. */
 		ownLooks: null,
+		/** The page's other Sensor Reading keys, as the plugin's fill sees
+		 * them: { context: { at: { column, row }, settings, ... } }. The open
+		 * panel's own key sits at column 0, row 0. Set per fixture through
+		 * setFixture's overrides.keysBeside. */
+		keysBeside: {},
+		/** Settings the plugin wrote (a fill, its undo), in order. */
+		pluginWrites: [],
+		/** While true the plugin answers no fill, as one that restarts. */
+		muteFill: false,
 		/** A fixture with `strip` gets the plugin's real strip runtime over a
 		 * simulated deck of Sensor Dials (pi-strip-sim.mjs); else null. */
 		strip: null,
@@ -224,7 +235,33 @@ export async function startPiSim({ httpPort, wsPort, tickMs = 0, extraRoutes = {
 	const keyExtras = () => {
 		const st = status();
 		const view = st.state === "ok" ? immediateKeyView(sim.settings, st.snapshot) : NORMAL_VIEW;
-		return { keyAlerts: keyAlertPanelOf(sim.settings, st.state === "unavailable" ? null : st.snapshot, view) };
+		return { keyAlerts: keyAlertPanelOf(sim.settings, st.state === "unavailable" ? null : st.snapshot, view), page: st.state === "ok" ? pageFill.page(sim.context, st.snapshot) : undefined, undo: pageFill.offer(sim.context) };
+	};
+	// The plugin's own fill over this page. A write to the open panel's key
+	// reaches it twice, as in the app: the host's echo, then the answer.
+	const pageFill = new PageFill({
+		keys: () => [{ context: sim.context, at: { column: 0, row: 0 }, settings: sim.settings }, ...Object.entries(sim.keysBeside).map(([context, key]) => ({ context, ...key }))].map((key) => ({ deviceId: "dev1", onDetailPage: false, ...key })),
+		write: (context, settings) => {
+			sim.pluginWrites.push({ context, settings: structuredClone(settings) });
+			if (context === sim.context) sim.pushSettings(settings);
+			else sim.keysBeside[context].settings = settings;
+			sim.pushPreview();
+		},
+		now: () => performance.now()
+	});
+	/** Answers the empty key's card: a fill, an undo, a reading tried. */
+	const answerCard = (payload) => {
+		if (sim.muteFill) return payload?.event === "fillKeys" || payload?.event === "undoFill";
+		if (payload?.event === "tryReading") {
+			const st = status();
+			toPi({ event: "triedReading", context: sim.context, opId: payload.opId, key: payload.key, face: st.state === "ok" ? compose({ ...sim.settings, readingKey: payload.key }, st) : "" });
+			return true;
+		}
+		const answer = pageFill.answer(sim.context, payload ?? {}, status());
+		if (answer === undefined) return false;
+		toPi(JSON.parse(JSON.stringify(answer)));
+		sim.pushPreview();
+		return true;
 	};
 	sim.face = face;
 	sim.status = status;
@@ -264,6 +301,10 @@ export async function startPiSim({ httpPort, wsPort, tickMs = 0, extraRoutes = {
 		sim.snapshot = overrides.snapshot ?? sampleSnapshot();
 		sim.detailPlacement = overrides.detailPlacement ?? null;
 		sim.ownLooks = overrides.ownLooks ?? null;
+		sim.keysBeside = structuredClone(overrides.keysBeside ?? {});
+		sim.muteFill = false;
+		if (overrides.keepUndo !== true) pageFill.deviceGone("dev1");
+		sim.pluginWrites.length = 0;
 		sim.writes.length = 0;
 		sim.globalWrites.length = 0;
 		sim.piMessages.length = 0;
@@ -327,6 +368,7 @@ export async function startPiSim({ httpPort, wsPort, tickMs = 0, extraRoutes = {
 				case "sendToPlugin": {
 					const event = msg.payload?.event;
 					const reply = () => {
+						if (answerCard(msg.payload)) return;
 						if (event === "getSensorTree") toPi(buildSensorTree(status()));
 						else if (event === "getThemes") toPi(JSON.parse(JSON.stringify(buildThemesPayload())));
 						else if (event === "getDetailSupport" && sim.detailPlacement !== null) toPi(detailSupportPayloadOf(standardDetail, "Stream Deck", sim.detailPlacement.opener ?? null));

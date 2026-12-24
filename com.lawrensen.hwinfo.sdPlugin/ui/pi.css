@@ -483,6 +483,151 @@ body[data-kind="control"] > .hw-lede {
 	margin: var(--hw-s2) var(--hw-gutter) 0;
 }
 
+/* An empty key's readings, and the row that takes a press back: the status
+   box's note style, built once in #guide (pi-guide.js). */
+.hw-guide {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--hw-s2);
+	margin: var(--hw-s2) var(--hw-gutter) 0;
+}
+
+.hw-guide-done,
+.hw-guide-card {
+	box-sizing: border-box;
+	padding: var(--hw-s2) 10px;
+	border-radius: var(--hw-radius);
+	background: var(--hw-info-bg);
+}
+
+.hw-guide-done,
+.hw-guide-head,
+.hw-guide-foot,
+.hw-guide-row {
+	display: flex;
+	align-items: center;
+}
+
+.hw-guide-done {
+	justify-content: space-between;
+	gap: var(--hw-s2);
+	min-height: 40px;
+}
+
+.hw-guide p {
+	margin: 0;
+}
+
+.hw-guide-head {
+	flex-wrap: wrap;
+	justify-content: space-between;
+	gap: 0 var(--hw-s2);
+	min-height: var(--hw-target);
+}
+
+.hw-guide-title {
+	font-weight: 600;
+}
+
+/* Quiet: a link's words with the select's own arrow. */
+.hw-guide-gpu {
+	flex: 0 1 auto;
+	min-width: 0;
+	max-width: 100%;
+	min-height: var(--hw-target);
+	padding: 0;
+	background: var(--hw-info-bg);
+	border: none;
+	color: var(--hw-link);
+	font: inherit;
+	font-size: var(--hw-size-sm);
+	text-overflow: ellipsis;
+}
+
+/* One press each: the plain name is underlined, as every word that can be
+   pressed here is; HWiNFO's own name follows on the same line, cut at the
+   value, and stands whole over the card while the row is aimed at. */
+.hw-guide-row {
+	position: relative;
+	width: calc(100% + 12px);
+	min-height: var(--hw-target);
+	margin: 0 -6px;
+	padding: 2px 6px;
+	background: none;
+	border: none;
+	border-radius: var(--hw-radius);
+	color: var(--hw-text);
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+
+.hw-guide-name {
+	flex: 0 1 auto;
+	color: var(--hw-link);
+	text-decoration: underline;
+}
+
+.hw-guide-label {
+	flex: 1 1 0;
+	min-width: 0;
+	overflow: hidden;
+	color: var(--hw-muted);
+	text-overflow: ellipsis;
+	white-space: pre;
+}
+
+.hw-guide-value {
+	flex: none;
+	padding-left: var(--hw-s2);
+	font-variant-numeric: tabular-nums;
+}
+
+.hw-guide-row:hover,
+.hw-guide-row:focus-visible,
+.hw-guide-card:has(.hw-guide-fill:is(:hover, :focus-visible)) .hw-guide-row[data-uses] {
+	background: rgba(142, 203, 255, 0.16);
+}
+
+.hw-guide-card:has(.hw-guide-fill:is(:hover, :focus-visible)) .hw-guide-row[data-uses] > .hw-guide-name {
+	text-decoration-thickness: 2px;
+}
+
+.hw-guide-row[data-whole]:is(:hover, :focus-visible)::after {
+	content: attr(data-whole) / "";
+	position: absolute;
+	top: 100%;
+	right: 0;
+	left: 0;
+	z-index: 2;
+	padding: 4px 6px;
+	background: var(--hw-raised);
+	border: 1px solid var(--hw-edge);
+	border-radius: var(--hw-radius);
+	overflow-wrap: anywhere;
+	pointer-events: none;
+}
+
+/* The lower rows' names stand above them, inside the panel. */
+.hw-guide-row[data-whole]:nth-child(n + 5):is(:hover, :focus-visible)::after {
+	top: auto;
+	bottom: 100%;
+}
+
+.hw-guide-foot {
+	flex-wrap: wrap;
+	gap: 6px var(--hw-s3);
+	min-height: var(--hw-field-h);
+	margin-top: var(--hw-s1);
+}
+
+@media (forced-colors: active) {
+	.hw-guide-done,
+	.hw-guide-card {
+		border: 1px solid CanvasText;
+	}
+}
+
 /* --- the look band: the palette, first under the face ---------------------- */
 
 /* One line names what is drawn and where it comes from ("Theme  Default

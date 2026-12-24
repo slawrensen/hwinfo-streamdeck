@@ -173,6 +173,23 @@ export const PANEL = {
 			openHwinfo: "Open HWiNFO.",
 			tickSharing: "In its Settings, tick Shared Memory Support.",
 			goesOn: "This panel goes on by itself when readings arrive.",
+			/** An empty key's card: this PC's readings, one press each. */
+			pressAReading: "Press a reading for this key",
+			gpuOfTheRows: "GPU the GPU rows read",
+			fillKeys: "Fill {count} empty keys on this page",
+			searchAll: "Search all readings",
+			/** The row after a press there. */
+			undo: "Undo",
+			keySet: "This key is set.",
+			filledOne: "1 key filled.",
+			filled: "{count} keys filled.",
+			stillEmpty: "{count} still empty.",
+			emptyAgainOne: "This key is empty again.",
+			emptyAgain: "{count} keys are empty again.",
+			changedSinceOne: "1 changed since and stays.",
+			changedSince: "{count} changed since and stay.",
+			listChanged: "Nothing was set: HWiNFO's list changed. Press again.",
+			noAnswer: "No answer from the plugin.",
 			sourceOff: "This reading comes from Shared Memory, which HWiNFO is not sharing now. Turn Shared Memory Support on again, or link it to a Gadget reading."
 		},
 		/** Sensor Dial panel, Strip section. */

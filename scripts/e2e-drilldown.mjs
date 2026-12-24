@@ -8,6 +8,8 @@
 // honest idle tiles with Back still working. Run with `npm run
 // e2e:drilldown` (after `npm run build`).
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
@@ -34,6 +36,8 @@ const showAlerts = []; // context
 const piMessages = []; // every payload the plugin sent to a panel
 
 const latestSvg = (context) => latestSvgIn(images, context);
+/** The running plugin's log so far. */
+const pluginLog = () => fs.readFileSync(path.join(pluginDir, "logs", "com.lawrensen.hwinfo.0.log"), "utf8");
 /** The first text node of a face: a reading tile's label. */
 const firstText = (svg) => /<text[^>]*>([^<]*)</.exec(svg ?? "")?.[1];
 
@@ -923,6 +927,115 @@ async function scenario(send) {
 	removeDetailSurface(send, "devsc", scCells.filter((c) => !placedAt.includes(c.coord)));
 	await sleep(300);
 
+	// RC. A deck that goes away with its page open and comes back: every
+	// sleep and wake, every USB reconnect. The app was seen to send neither
+	// willDisappear nor a second willAppear for it, so the connect alone has to
+	// bring the page back. Then the other ways back: with replayed appears,
+	// left by hand, and on another page with the slots never reported gone. A
+	// second deck keeps its own page open throughout. The openers sit on the
+	// Back key's cell, the one cell of the page that holds no hidden slot.
+	const rcSlots = r2Cells.filter((c) => c.uuid === "com.lawrensen.hwinfo.detail-slot");
+	const rcOpener = { readingKey: primary.key, pressBehavior: "open-details", detailMode: "filter", detailFilter: "*" };
+	const rcAt = { column: 0, row: 0 };
+	const rcOpen = async (device) => {
+		appearOpener(send, `ctx-${device}`, device, rcOpener, rcAt);
+		await sleep(300);
+		const before = switches.length;
+		await keyPress(send, `ctx-${device}`, device, rcOpener);
+		await waitUntil(() => switches.length > before, 500);
+		send({ event: "willDisappear", action: "com.lawrensen.hwinfo.reading", context: `ctx-${device}`, device, payload: { settings: rcOpener, coordinates: rcAt, controller: "Keypad", isInMultiAction: false } });
+		installDetailSurface(send, device, r2Cells);
+		return switches.slice(before);
+	};
+	const rcAway = (device) => send({ event: "deviceDidDisconnect", device });
+	const rcReturn = (device) => send({ event: "deviceDidConnect", device, deviceInfo: info.devices.find((d) => d.id === device) });
+	/** What the page shows: slots drawn since `mark`, slots on the idle face,
+	 * the title's range and the first tile's reading. */
+	const rcPage = (device, mark = 0) => {
+		const contexts = rcSlots.map((c) => slotCtx(device, c.coord));
+		return {
+			drawn: contexts.filter((context) => images.slice(mark).some((i) => i.context === context)).length,
+			idle: contexts.filter((context) => (latestSvg(context) ?? "No detail").includes("No detail")).length,
+			range: />(\d+-\d+ \/ \d+)</.exec(latestSvg(slotCtx(device, cellOfRole(r2Cells, "title").coord)) ?? "")?.[1],
+			first: firstText(latestSvg(slotCtx(device, cellOfIndex(r2Cells, 0).coord)))
+		};
+	};
+	/** The device's sessions as the support report lists them. */
+	const rcSessions = async (device) => {
+		const before = piMessages.length;
+		send({ event: "sendToPlugin", action: "com.lawrensen.hwinfo.reading", context: "ctx-rc-panel", payload: { event: "getSupportReport" } });
+		const reports = () => piMessages.slice(before).filter((p) => p.event === "supportReport");
+		await waitUntil(() => reports().length > 0, 900);
+		const id = createHash("sha256").update(device).digest("hex").slice(0, 12);
+		return JSON.parse(reports().at(-1)?.report ?? "{}").detailNav?.filter((s) => s.device === id).map(({ pending, surfaceCount }) => ({ pending, surfaceCount }));
+	};
+	appearOpener(send, "ctx-rc-panel", "dev1", { readingKey: primary.key }, { column: 0, row: 0 });
+	send({ event: "propertyInspectorDidAppear", action: "com.lawrensen.hwinfo.reading", context: "ctx-rc-panel", device: "dev1" });
+	const rcLogged = pluginLog().length;
+	await rcOpen("devrcb");
+	await rcOpen("devrc");
+	await sleep(1300);
+	results.rcOpened = rcPage("devrc");
+	let rcMark = images.length;
+	rcAway("devrc");
+	await sleep(2300); // two poll ticks: whatever draws on the absent deck has drawn
+	results.rcAwayFrames = rcPage("devrc", rcMark).drawn;
+	rcMark = images.length;
+	rcReturn("devrc");
+	await sleep(700);
+	results.rcReturned = rcPage("devrc", rcMark);
+	results.rcReturnedBack = latestSvg(slotCtx("devrc", r2Back.coord));
+	results.rcLogLines = pluginLog().slice(rcLogged).split("\n").map((l) => /Device (?:dis)?connected: .*/.exec(l)?.[0]).filter((l) => l !== undefined);
+	rcMark = images.length;
+	rcAway("devrc");
+	rcReturn("devrc");
+	await sleep(700);
+	results.rcReturnedTwice = rcPage("devrc", rcMark);
+	results.rcOtherDeck = rcPage("devrcb");
+	// With replayed appears: still one count per slot, so leaving by hand
+	// (every slot gone, no Back) still ends the session.
+	rcAway("devrc");
+	rcReturn("devrc");
+	installDetailSurface(send, "devrc", r2Cells);
+	await sleep(400);
+	results.rcReplayed = rcPage("devrc");
+	results.rcReplayedSessions = await rcSessions("devrc");
+	removeDetailSurface(send, "devrc", r2Cells);
+	await sleep(3000); // past the 2.5 s the navigator waits for slots to come back
+	results.rcLeftSessions = await rcSessions("devrc");
+	results.rcOtherSessions = await rcSessions("devrcb");
+	// Back on the opener's page, the slots never reported gone: the press
+	// opens the page anew, and the slots the plugin still has registered count
+	// in the new session (uncounted, it was dropped as unconfirmed 30 s later).
+	await rcOpen("devrc");
+	await sleep(1600);
+	rcAway("devrc");
+	rcReturn("devrc");
+	results.rcAgainSwitches = await rcOpen("devrc");
+	await sleep(700);
+	results.rcAgain = rcPage("devrc");
+	results.rcAgainSessions = await rcSessions("devrc");
+	// Back on a page with a key where a slot stood: that is no detail page.
+	// The key is limited to another sensor's detail pages and draws its reading
+	// all the same, and the page nobody sees any more is let go.
+	rcAway("devrc");
+	rcReturn("devrc");
+	const rcScoped = { readingKey: primary.key, detailScope: { sources: ["abcd:0"] } };
+	appearOpener(send, "ctx-rc-scoped", "devrc", rcScoped, { column: 3, row: 1 });
+	await sleep(300);
+	results.rcScopedFace = latestSvg("ctx-rc-scoped");
+	await sleep(2700);
+	results.rcScopedSessions = await rcSessions("devrc");
+	send({ event: "willDisappear", action: "com.lawrensen.hwinfo.reading", context: "ctx-rc-scoped", device: "devrc", payload: { settings: rcScoped, coordinates: { column: 3, row: 1 }, controller: "Keypad", isInMultiAction: false } });
+	const switchesBeforeRcBack = switches.length;
+	send({ event: "keyDown", action: r2Back.uuid, context: slotCtx("devrcb", r2Back.coord), device: "devrcb", payload: { settings: r2Back.settings, coordinates: rcAt } });
+	send({ event: "keyUp", action: r2Back.uuid, context: slotCtx("devrcb", r2Back.coord), device: "devrcb", payload: { settings: r2Back.settings, coordinates: rcAt } });
+	await waitUntil(() => switches.length > switchesBeforeRcBack, 500);
+	for (const device of ["devrc", "devrcb"]) removeDetailSurface(send, device, r2Cells);
+	send({ event: "propertyInspectorDidDisappear", action: "com.lawrensen.hwinfo.reading", context: "ctx-rc-panel", device: "dev1" });
+	send({ event: "willDisappear", action: "com.lawrensen.hwinfo.reading", context: "ctx-rc-panel", device: "dev1", payload: { settings: { readingKey: primary.key }, coordinates: { column: 0, row: 0 }, controller: "Keypad", isInMultiAction: false } });
+	await sleep(300);
+
 	// Teardown: every action gone, the poller must idle, the process exit.
 	for (const ctx of ["ctx-ped", "ctx-gone", "ctx-th"]) {
 		const device = ctx === "ctx-ped" ? "devped" : "dev1";
@@ -1143,6 +1256,24 @@ async function finish() {
 	check("scoped keys: the panel's questions write nothing", results.scPiWrites === 0, `${results.scPiWrites} writes`);
 	check("scoped keys: Back leaves, and the limited key stays blank through the beat", results.scBackSwitch?.device === "devsc" && results.scBackSwitch?.profile === undefined && blankFace(results.scOtherAfterBack), JSON.stringify(results.scBackSwitch));
 
+	// A deck that goes away with its page open (RC). Fourteen slots, six
+	// readings, and the first of them is Test Fan before and after.
+	const rcLive = (page) => page?.idle === 0 && page?.range === "1-6 / 6" && page?.first === "Test Fan";
+	check("reconnect: the page is open before the deck goes away", rcLive(results.rcOpened) && results.rcOpened.drawn === 14, JSON.stringify(results.rcOpened));
+	check("reconnect: nothing is drawn on the deck while it is away", results.rcAwayFrames === 0, `${results.rcAwayFrames} slots drawn`);
+	check("reconnect: with no replayed appear, every slot of the open page draws again at once", rcLive(results.rcReturned) && results.rcReturned.drawn === 14, JSON.stringify(results.rcReturned));
+	check("reconnect: the log says when the deck left and when it came back, naming it the same way", JSON.stringify(results.rcLogLines) === JSON.stringify(['Device disconnected: "Harness Deck K" (StreamDeck, 5x3)', 'Device connected: "Harness Deck K" (StreamDeck, 5x3)']), JSON.stringify(results.rcLogLines));
+	check("reconnect: the Back tile still shows the opener's reading", typeof results.rcReturnedBack === "string" && results.rcReturnedBack.includes("M33 119") && !results.rcReturnedBack.includes(">Back<"), (results.rcReturnedBack ?? "no frame").slice(0, 120));
+	check("reconnect: a second time in a row too", rcLive(results.rcReturnedTwice) && results.rcReturnedTwice.drawn === 14, JSON.stringify(results.rcReturnedTwice));
+	check("reconnect: the other deck's page never changed", rcLive(results.rcOtherDeck), JSON.stringify(results.rcOtherDeck));
+	const rcOne = JSON.stringify([{ pending: false, surfaceCount: 14 }]);
+	check("reconnect: replayed appears keep the page and count each slot once", rcLive(results.rcReplayed) && JSON.stringify(results.rcReplayedSessions) === rcOne, `${JSON.stringify(results.rcReplayed)} ${JSON.stringify(results.rcReplayedSessions)}`);
+	check("reconnect: leaving the page by hand still ends the session, and only that deck's", JSON.stringify(results.rcLeftSessions) === "[]" && JSON.stringify(results.rcOtherSessions) === rcOne, `${JSON.stringify(results.rcLeftSessions)} ${JSON.stringify(results.rcOtherSessions)}`);
+	check("reconnect: back on the opener's page, its press opens the page with one switch", results.rcAgainSwitches?.length === 1 && results.rcAgainSwitches[0].device === "devrc" && results.rcAgainSwitches[0].profile === "profiles/detail-r3-standard" && rcLive(results.rcAgain), `${JSON.stringify(results.rcAgainSwitches)} ${JSON.stringify(results.rcAgain)}`);
+	check("reconnect: slots that never left count in the new session, so it does not expire", JSON.stringify(results.rcAgainSessions) === rcOne, JSON.stringify(results.rcAgainSessions));
+	check("reconnect: back on another page, a key limited to other detail pages is an ordinary key", results.rcScopedFace?.includes(">Test Temp<") === true, (results.rcScopedFace ?? "no frame").slice(0, 120));
+	check("reconnect: and the detail page left without a word is let go", JSON.stringify(results.rcScopedSessions) === "[]", JSON.stringify(results.rcScopedSessions));
+
 	check("poller idles once every action is gone", results.idleDelta === 0, `${results.idleDelta} frames in 2.5 s`);
 
 	const shutdown = await new Promise((resolve) => {
@@ -1199,7 +1330,10 @@ const info = buildInfo({
 		// The page layout leg (a second Stream Deck +) and the scoped placed
 		// keys leg, each on a device no other leg touches.
 		{ id: "devgap", name: "Harness Plus B", size: { columns: 4, rows: 2 }, type: 7 },
-		{ id: "devsc", name: "Harness Deck J", size: { columns: 5, rows: 3 }, type: 0 }
+		{ id: "devsc", name: "Harness Deck J", size: { columns: 5, rows: 3 }, type: 0 },
+		// The reconnect leg: the deck that goes away, and one that stays.
+		{ id: "devrc", name: "Harness Deck K", size: { columns: 5, rows: 3 }, type: 0 },
+		{ id: "devrcb", name: "Harness Deck L", size: { columns: 5, rows: 3 }, type: 0 }
 	]
 });
 
@@ -1247,4 +1381,4 @@ setTimeout(() => {
 		}
 		process.exit(1);
 	}
-}, 120000);
+}, 150000);

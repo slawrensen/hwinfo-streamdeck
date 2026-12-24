@@ -1,7 +1,8 @@
 /**
  * Device-scoped drill-down navigation. One state per physical Stream
  * Deck: two connected decks can show different groups on different pages
- * at the same time, and disconnecting one cancels only its own session.
+ * at the same time, and a deck that goes away with its page open finds its
+ * own session when it comes back.
  *
  * The SDK is injected (switchProfile), never imported: entry switches the
  * device to its class's bundled detail profile, Back restores the
@@ -127,10 +128,19 @@ export type DeviceDetailState = {
 	 *  undefined until the reading resolves. Re-resolved on fresh data and
 	 *  kept while it does not resolve, like the group. */
 	openerSource?: DetailSource;
-	/** Registered visible detail slots on this device (controller-fed). */
-	surfaceCount: number;
+	/** The action contexts of the detail slots that appeared in this
+	 *  session (controller-fed). A set, so a replayed appear is still one
+	 *  slot. Absent on states built outside enter(). */
+	readonly slotContexts?: Set<string>;
+	/** How many they are: the page is on the deck while any is. */
+	readonly surfaceCount: number;
 	/** True until the first detail slot appears after the switch. */
 	pending: boolean;
+	/** Set when the deck goes away with this page open: the session waits
+	 *  for the deck, then, once that is back, for a slot to appear and show
+	 *  the page is still up. The app need not replay appears, so that second
+	 *  wait can last as long as the page is open. */
+	awaiting?: "deck" | "slot";
 	/** When this session's switch was dispatched (deps.now clock). A second
 	 *  entry inside the app's switch beat is refused, not re-dispatched: the
 	 *  app may record "previous" on a same-profile switch, which would turn
@@ -166,6 +176,7 @@ type NavigatorDeps = {
 
 const PENDING_EXPIRY_MS = 30_000;
 const DISAPPEAR_GRACE_MS = 2_500;
+const SURFACE_GONE = "detail surface disappeared";
 
 /** Repeat Back presses inside this window are one hop, not two: the app
  * takes a beat to actually switch, and a double-tap during it would hop
@@ -247,9 +258,11 @@ export class DetailNavigator {
 		}
 		const now = this.deps.now();
 		const existing = this.states.get(deviceId);
-		if (existing !== undefined && existing.surfaceCount > 0) {
+		if (existing !== undefined && existing.surfaceCount > 0 && existing.awaiting === undefined) {
 			// The detail surface is already live on this device; a second
 			// entry would nest profile history. Refuse rather than stack.
+			// Not after a reconnect that no slot confirmed: the deck can be
+			// back on the opener's page, and this press replaces the session.
 			this.deps.log?.warn(`Detail entry refused: already active on ${deviceId}`);
 			return "already-active";
 		}
@@ -290,6 +303,7 @@ export class DetailNavigator {
 		// timer, so if the retry's dispatch fails, the rollback must leave
 		// the tombstone that timer would have written.
 		const replacedPending = existing !== undefined && existing.pending;
+		const slotContexts = new Set<string>();
 		const state: DeviceDetailState = {
 			deviceId,
 			pageSize: readingSlotCapacity(profile),
@@ -340,7 +354,10 @@ export class DetailNavigator {
 			...(openerContext !== undefined ? { openerContext } : {}),
 			offset: 0,
 			statModes: new Map(),
-			surfaceCount: 0,
+			slotContexts,
+			get surfaceCount() {
+				return slotContexts.size;
+			},
 			pending: true,
 			dispatchedAt: now
 		};
@@ -562,8 +579,10 @@ export class DetailNavigator {
 		}
 	}
 
-	/** Controller: a detail slot registered on this device. */
-	surfaceSeen(deviceId: string): void {
+	/** Controller: a detail slot appeared on this device, for the first time
+	 * or again. Counted once per session, whatever is still registered from
+	 * an earlier one. */
+	surfaceSeen(deviceId: string, contextId: string): void {
 		const state = this.states.get(deviceId);
 		if (state === undefined) {
 			// No session owns this surface. If a pending entry expired here
@@ -582,8 +601,9 @@ export class DetailNavigator {
 			}
 			return;
 		}
-		state.surfaceCount++;
+		state.slotContexts?.add(contextId);
 		state.pending = false;
+		state.awaiting = undefined;
 		this.clearCleanupTimer(deviceId);
 	}
 
@@ -592,19 +612,27 @@ export class DetailNavigator {
 	 * one goes without Back having been pressed (the user switched
 	 * profiles by hand), the state is dropped after a short grace window
 	 * — long enough to survive appear/disappear churn, short enough not
-	 * to hold a dead session.
+	 * to hold a dead session. A slot this session never counted (left over
+	 * from an earlier one) changes nothing, and the window does not start
+	 * while the deck itself is away.
 	 */
-	surfaceGone(deviceId: string): void {
+	surfaceGone(deviceId: string, contextId: string): void {
 		const state = this.states.get(deviceId);
-		if (state === undefined) {
+		if (state === undefined || state.slotContexts?.delete(contextId) !== true) {
 			return;
 		}
-		state.surfaceCount = Math.max(0, state.surfaceCount - 1);
-		if (state.surfaceCount === 0) {
-			this.armCleanupTimer(deviceId, this.deps.disappearGraceMs, "detail surface disappeared");
+		if (state.surfaceCount === 0 && state.awaiting !== "deck") {
+			this.armCleanupTimer(deviceId, this.deps.disappearGraceMs, SURFACE_GONE);
 		}
 	}
 
+	/**
+	 * The deck went away (sleep, USB, the app's own restart of it). A page
+	 * that was open stays open: the app shows it again on return and need not
+	 * announce its slots a second time, so the session waits for the deck. At
+	 * most one per device, replaced by the next entry. An entry no slot had
+	 * confirmed yet has no page to come back to and is dropped.
+	 */
 	deviceDisconnected(deviceId: string): void {
 		this.clearCleanupTimer(deviceId);
 		this.clearLeaveRepaint(deviceId);
@@ -613,8 +641,25 @@ export class DetailNavigator {
 		// with device churn.
 		this.leftAt.delete(deviceId);
 		this.expiredPendingAt.delete(deviceId);
-		if (this.states.delete(deviceId)) {
-			this.deps.log?.info(`Detail session dropped: ${deviceId} disconnected`);
+		const state = this.states.get(deviceId);
+		if (state?.pending === true) {
+			this.drop(deviceId, "disconnected before the page opened");
+		} else if (state !== undefined) {
+			state.awaiting = "deck";
+		}
+	}
+
+	/** The deck is back. Its page is taken to be up until something says
+	 * otherwise; when every slot was reported gone around the disconnect,
+	 * they get the usual grace to appear again. */
+	deviceConnected(deviceId: string): void {
+		const state = this.states.get(deviceId);
+		if (state?.awaiting !== "deck") {
+			return;
+		}
+		state.awaiting = "slot";
+		if (state.surfaceCount === 0) {
+			this.armCleanupTimer(deviceId, this.deps.disappearGraceMs, SURFACE_GONE);
 		}
 	}
 
@@ -646,11 +691,16 @@ export class DetailNavigator {
 				// stranding the user on an idle page.
 				this.expiredPendingAt.set(deviceId, this.deps.now());
 			}
-			this.states.delete(deviceId);
-			this.deps.log?.info(`Detail session dropped on ${deviceId}: ${reason}`);
-			this.deps.onChanged?.(deviceId);
+			this.drop(deviceId, reason);
 		}, ms);
 		this.cleanupTimers.set(deviceId, handle);
+	}
+
+	/** Ends a session nobody pressed Back on; the caller has settled its timer. */
+	private drop(deviceId: string, reason: string): void {
+		this.states.delete(deviceId);
+		this.deps.log?.info(`Detail session dropped on ${deviceId}: ${reason}`);
+		this.deps.onChanged?.(deviceId);
 	}
 
 	private clearCleanupTimer(deviceId: string): void {

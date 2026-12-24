@@ -21,7 +21,7 @@
 	if (root === null || hw.kind !== "key") return;
 	const client = SDPIComponents.streamDeckClient;
 	const { model, state } = hw;
-	const T = (key, english, params) => hwT(key, english, params);
+	const T = hwT;
 	const ANSWER_MS = 3000;
 	/** Values older than this are asked for again when a row is aimed at. */
 	const VALUES_MS = 10_000;
@@ -97,7 +97,7 @@
 			client.didReceiveSettings.dispatch({ payload: { settings: doc } });
 		}
 		if (held !== null) client.setSettings(wrote === null ? held : state.settings);
-		said = answer === null ? T("pi.guide.noAnswer", "No answer from the plugin.") : answer.op === "undo" ? undoneWords(answer) : answer.ok ? "" : T("pi.guide.listChanged", "Nothing was set: HWiNFO's list changed. Press again.");
+		said = answer === null ? T("pi.guide.noAnswer", "No answer from the plugin.") : answer.op === "undo" ? undoneWords(answer) : answer.ok ? "" : T("pi.guide.notSet", "Nothing was set. The list is loaded again: press once more.");
 		if (answer?.ok === false) client.send("sendToPlugin", { event: "getSensorTree" });
 		focusOn = answer?.ok !== true ? null : answer.op === "undo" ? "rows" : "undo";
 		unsaid = true;
@@ -138,6 +138,7 @@
 	// the deck would draw it. One request at a time; the last row aimed at
 	// is the one that counts.
 	let trying = null; // { opId, at }
+	let valuesAt = 0; // when the rows' values were last asked for
 	let aimed = null; // the reading aimed at
 	function aim() {
 		const row = card.hidden ? null : (list.querySelector(".hw-guide-row:hover") ?? list.querySelector(".hw-guide-row:focus-visible"));
@@ -147,7 +148,10 @@
 			const name = row.querySelector(".hw-guide-label");
 			if (name.scrollWidth > name.clientWidth) row.dataset.whole = row.title;
 			else delete row.dataset.whole;
-			if (performance.now() - state.treeAt > VALUES_MS) client.send("sendToPlugin", { event: "getSensorTree" });
+			if (performance.now() - Math.max(valuesAt, state.treeAt) > VALUES_MS) {
+				valuesAt = performance.now();
+				client.send("sendToPlugin", { event: "getSensorTree" });
+			}
 		}
 		if (key === aimed) return;
 		aimed = key;

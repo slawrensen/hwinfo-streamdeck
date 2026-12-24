@@ -196,7 +196,7 @@ export const PANEL = {
 			emptyAgain: "{count} keys are empty again.",
 			changedSinceOne: "1 changed since and stays.",
 			changedSince: "{count} changed since and stay.",
-			listChanged: "Nothing was set: HWiNFO's list changed. Press again.",
+			notSet: "Nothing was set. The list is loaded again: press once more.",
 			noAnswer: "No answer from the plugin.",
 			sourceOff: "This reading comes from Shared Memory, which HWiNFO is not sharing now. Turn Shared Memory Support on again, or link it to a Gadget reading."
 		},

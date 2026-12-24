@@ -1406,7 +1406,9 @@ try {
 
 	// ---- keyboard: combobox, rotation reorder, IME ---------------------------
 	await open("key-empty");
-	const bandOf = () => b.evaluate(`({ current: document.getElementById("theme-current").textContent, help: document.getElementById("theme-help").textContent, readingTop: Math.round(document.getElementById("sec-reading").getBoundingClientRect().top + scrollY) })`);
+	// Reading's place is measured from the band: the empty key's card above
+	// both goes with the pick, and takes neither along in steps.
+	const bandOf = () => b.evaluate(`({ current: document.getElementById("theme-current").textContent, help: document.getElementById("theme-help").textContent, readingTop: Math.round(document.getElementById("sec-reading").getBoundingClientRect().top - document.getElementById("sec-theme").getBoundingClientRect().top) })`);
 	const emptyBand = await bandOf();
 	check("theme band: a key with no reading says when its theme will show", emptyBand.current === "Default (shared: Void)" && emptyBand.help === "Shows on the key once a reading is picked.", JSON.stringify(emptyBand));
 	await b.evaluate(`document.getElementById("picker-search").focus()`);
@@ -3157,7 +3159,7 @@ try {
 		await open("dial-configured");
 		await b.click("#picker-search");
 		await sleep(250);
-		const p = await b.evaluate(`(() => { const el = document.querySelector("#p1-1"); el.scrollIntoView({ block: "center" }); const r = el.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), key: el.dataset.key }; })()`);
+		const p = await b.evaluate(`(() => { const el = [...document.querySelectorAll("#picker-list .hw-row")].filter((row) => row.getClientRects().length > 0)[1]; el.scrollIntoView({ block: "center" }); const r = el.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), key: el.dataset.key }; })()`);
 		await sleep(100);
 		const w0 = sim.writes.length;
 		await b.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: p.x, y: p.y });
@@ -4479,7 +4481,7 @@ try {
 		const keyFace = await headFace();
 		const keyGone = await gone();
 		const keyStatus = await b.evaluate(`document.getElementById("picker-search").placeholder`);
-		check("stored (key): a remote PC's reading draws the plain missing state, and opening writes nothing", keyFace !== null && keyFace === sim.face() && keyFace.includes("Sensor missing") && /not found/i.test(keyStatus) && !keyGone.remote && !keyGone.words && sim.writes.length === 0 && sim.globalWrites.length === 0, JSON.stringify({ face: keyFace?.length ?? null, missing: keyFace?.includes("Sensor missing"), keyStatus, keyGone, writes: writes() }));
+		check("stored (key): a remote PC's reading draws the plain missing state, and opening writes nothing", keyFace !== null && keyFace === sim.face() && keyFace.includes("Sensor missing") && /^Sensor missing/.test(keyStatus) && !keyGone.remote && !keyGone.words && sim.writes.length === 0 && sim.globalWrites.length === 0, JSON.stringify({ face: keyFace?.length ?? null, missing: keyFace?.includes("Sensor missing"), keyStatus, keyGone, writes: writes() }));
 
 		await open("dial-configured", { settings: { readingKey: remoteKey, futureBlob: FUTURE_BLOB } });
 		await sleep(250);

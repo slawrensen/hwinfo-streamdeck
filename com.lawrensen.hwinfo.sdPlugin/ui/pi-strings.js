@@ -38,6 +38,7 @@
 					"sensorMissing": "Sensor missing",
 					"sharedMemoryOff": "Shared Memory off",
 					"pickAnother": "{state}. Search to pick another",
+					"suggested": "Suggested",
 					"checkAgain": "Check again",
 					"allSetupSteps": "All setup steps",
 					"openHwinfo": "Open HWiNFO.",

@@ -114,6 +114,11 @@
 		return treeEntryOf(key)?.reading.label ?? null;
 	}
 
+	// The label a reading is picked under is saved with the pick, in one
+	// write: staged here, sent by the save of the setting that holds the key.
+	const [, stageSavedAs] = useSettings("savedAs", undefined, null, false);
+	const keepLabelOf = (key, settings) => stageSavedAs(model.savedAsWith(settings, key, treeEntryOf(key)?.reading ?? null));
+
 	/** A saved key the last snapshot does not list, including a held stale
 	 * snapshot, just like the live preview's missing-reading check. The
 	 * empty tree of an unavailable source would accuse every saved key of
@@ -370,6 +375,7 @@
 				group.keys = group.keys.filter((k) => !keys.includes(k));
 			}
 		}
+		if (present) keepLabelOf(key, hw.state.settings);
 		writeRotation(rotationGroups !== null);
 	}
 
@@ -3069,7 +3075,9 @@
 	// is a search box over a native checklist: every row is a real checkbox
 	// with its label, so nothing interactive hides inside a listbox option.
 	// Every matching reading renders: no row budget, so a deep selection is
-	// always reachable and visible when the list opens.
+	// always reachable and visible when the list opens. While a search is
+	// typed, the CPU, RAM, GPU and cooling readings it finds come first, under
+	// Suggested (pi-model.js rolesOf); each stays under its own source too.
 	const pickers = [];
 	let optionSeq = 0;
 
@@ -3126,7 +3134,9 @@
 		// the box is programmatically rewritten, so a stale display text can
 		// never filter the list.
 		let searchTyped = false;
-		let activeKey = ""; // the highlighted option (combobox only)
+		// The highlighted option (combobox only), by its row: a Suggested
+		// reading has two, told apart by data-at.
+		let activeKey = "";
 		// One id per reading key, numbered as keys appear: an encoded key
 		// could throw (a lone surrogate) or collide ("Core 0" and "Core_200")
 		// (external review AX75, AX76).
@@ -3244,17 +3254,21 @@
 		// keystroke toggles `hidden` on the rows whose match changed and
 		// repaints nothing else, so typing stays fast with thousands of
 		// readings and never loses the list's scroll position.
-		let built = null; // { tree, rows: [{ key, el, box, hay, tick, badge }], byKey, boxes: [{ box, rows }], none }
+		let built = null; // { tree, byKey (by data-at), boxes: [{ box, rows: [{ key, el, hay, tick, badge }], suggested }], none }
 		const ROW_PX = 28; // a rendered .hw-row: 24 px content plus its padding
 		const GROUP_HEAD_PX = 27; // .hw-group line plus padding
 
 		function build() {
 			const frag = document.createDocumentFragment();
-			const rows = [];
 			const byKey = new Map();
 			const boxes = [];
-			for (let gi = 0; gi < tree.length; gi++) {
-				const group = tree[gi];
+			const { find } = model.rolesOf(tree);
+			const suggested = [...find.keys()].map(treeEntryOf);
+			const folder = (gi) => ({ name: tree[gi].name, entries: tree[gi].readings.map((reading) => ({ group: tree[gi], reading })) });
+			for (let gi = -1; gi < tree.length; gi++) {
+				// The readings a search suggests are in one group ahead of the sources.
+				const repeats = gi < 0;
+				const group = repeats ? { name: T("pi.guide.suggested", "Suggested"), entries: suggested } : folder(gi);
 				const box = document.createElement("div");
 				box.className = "hw-optgroup";
 				const header = document.createElement("div");
@@ -3269,7 +3283,7 @@
 				box.setAttribute("role", "group");
 				box.setAttribute("aria-labelledby", header.id);
 				header.setAttribute("role", "presentation");
-				if (config.onGroupAdd !== undefined) {
+				if (config.onGroupAdd !== undefined && !repeats) {
 					// "Add this whole source" in one press. Bound by position in
 					// the rendered tree, not by name: source names are not unique
 					// (identical hardware, user renames, the orphan fallback).
@@ -3283,16 +3297,16 @@
 					header.appendChild(addAll);
 				}
 				box.appendChild(header);
-				const groupLower = group.name.toLowerCase();
 				const members = [];
-				for (const reading of group.readings) {
+				for (const { group: source, reading } of group.entries) {
+					const at = repeats ? `suggested ${reading.key}` : reading.key;
 					const typeName = SENSOR_TYPE_NAMES[reading.type] || "";
 					let row;
 					let tick = null;
 					if (combobox) {
 						row = document.createElement("div");
 						row.setAttribute("role", "option");
-						row.id = optionId(reading.key);
+						row.id = optionId(at);
 						row.setAttribute("aria-selected", "false");
 						row.className = "hw-row";
 					} else {
@@ -3309,25 +3323,28 @@
 						row.appendChild(tick);
 					}
 					row.dataset.key = reading.key;
+					row.dataset.at = at;
 					const label = document.createElement("span");
 					label.className = "hw-label";
-					label.textContent = reading.label;
+					// Two cards' "GPU Temperature" are told apart by the card.
+					const twin = repeats && suggested.some((other) => other.reading !== reading && other.reading.label === reading.label);
+					label.textContent = twin ? `${reading.label} · ${model.gpuName(source.name)}` : reading.label;
+					if (repeats) row.title = `${reading.label} · ${source.name}`;
 					const val = document.createElement("span");
 					val.className = "hw-val";
 					val.textContent = `${reading.display ?? ""}${typeName ? " · " + typeName : ""}`;
 					row.append(label, val);
-					if (tick !== null) tick.setAttribute("aria-label", [reading.label, group.name, reading.display ?? "", typeName].filter((part) => part !== "").join(", "));
+					if (tick !== null) tick.setAttribute("aria-label", [reading.label, source.name, reading.display ?? "", typeName].filter((part) => part !== "").join(", "));
 					box.appendChild(row);
-					const entry = { key: reading.key, el: row, hay: `${groupLower} ${reading.label.toLowerCase()}`, tick, badge: null, selected: false, marker: "" };
-					rows.push(entry);
+					const entry = { key: reading.key, el: row, hay: model.searchText(source, reading, find), tick, badge: null, selected: false, marker: "" };
 					members.push(entry);
-					byKey.set(reading.key, entry);
+					byKey.set(at, entry);
 				}
 				// Off-screen groups skip rendering (content-visibility in
 				// pi.css); their placeholder height is estimated from the real
 				// row geometry so a scroll to a deep row lands on it.
 				box.style.containIntrinsicSize = `auto ${GROUP_HEAD_PX + members.length * ROW_PX}px`;
-				boxes.push({ box, rows: members });
+				boxes.push({ box, rows: members, repeats });
 				frag.appendChild(box);
 			}
 			const none = document.createElement("div");
@@ -3340,7 +3357,7 @@
 			}
 			frag.appendChild(none);
 			listEl.replaceChildren(frag);
-			built = { tree, rows, byKey, boxes, none };
+			built = { tree, byKey, boxes, none };
 		}
 
 		function renderList() {
@@ -3365,14 +3382,15 @@
 			// Alias-aware: a saved key the tree lists under a linked key
 			// highlights the live row it names.
 			const selectedRowKey = findSelected()?.reading.key ?? selectedKey;
-			for (const { box, rows } of built.boxes) {
+			for (const { box, rows, repeats } of built.boxes) {
 				let inBox = 0;
 				for (const row of rows) {
-					const visible = tokens.length === 0 || tokens.every((t) => row.hay.includes(t));
+					const visible = tokens.length === 0 ? !repeats : tokens.every((t) => row.hay.includes(t));
 					if (row.el.hidden === visible) row.el.hidden = !visible;
 					if (visible) inBox++;
 					if (combobox) {
-						const selected = row.key === selectedRowKey;
+						// The reading's own row alone wears the saved choice.
+						const selected = !repeats && row.key === selectedRowKey;
 						if (row.selected !== selected) {
 							row.selected = selected;
 							row.el.classList.toggle("selected", selected);
@@ -3482,6 +3500,7 @@
 		function commit(key) {
 			if (!combobox || !key) return;
 			config.onCommit?.(key); // a pick made here, never an echo
+			if (key !== selectedKey) keepLabelOf(key, { ...hw.state.settings, [config.setting]: key });
 			selectedKey = key;
 			setKey(selectedKey);
 			closeList();
@@ -3570,10 +3589,10 @@
 				openList(ev.key === "ArrowDown");
 				const rows = options();
 				if (rows.length === 0) return;
-				const at = rows.findIndex((r) => r.dataset.key === activeKey);
+				const at = rows.findIndex((r) => r.dataset.at === activeKey);
 				const step = ev.key === "ArrowDown" ? 1 : ev.key === "ArrowUp" ? -1 : ev.key === "PageDown" ? 10 : -10;
 				const next = at < 0 ? (step > 0 ? 0 : rows.length - 1) : Math.max(0, Math.min(rows.length - 1, at + step));
-				setActive(rows[next].dataset.key);
+				setActive(rows[next].dataset.at);
 			} else if (ev.key === "Enter" && listOpen) {
 				ev.preventDefault();
 				// Enter commits the highlighted option. With no highlight, it
@@ -3581,7 +3600,7 @@
 				// otherwise the list is the whole unfiltered tree, whose top row
 				// is unrelated, and picking it would silently swap the saved
 				// reading. Just close instead.
-				if (activeKey !== "") commit(activeKey);
+				if (activeKey !== "") commit(built?.byKey.get(activeKey)?.key ?? activeKey);
 				else if (searchTyped && searchEl.value !== "") commit(options()[0]?.dataset.key);
 				else closeList();
 			} else if (ev.key === "Tab" && listOpen) {
@@ -3635,7 +3654,9 @@
 				const tick = ev.target;
 				if (!(tick instanceof HTMLInputElement) || !tick.classList.contains("hw-tick") || tick.disabled) return;
 				const row = tick.closest(".hw-row");
-				if (row?.dataset.key) config.onTick(row.dataset.key, tick.checked);
+				if (!row?.dataset.key) return;
+				config.onTick(row.dataset.key, tick.checked);
+				renderList(); // a Suggested reading's other row follows
 			});
 			listEl.addEventListener("keydown", (ev) => {
 				if (ev.key === "Escape") {

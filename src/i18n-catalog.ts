@@ -166,6 +166,8 @@ export const PANEL = {
 			sensorMissing: "Sensor missing",
 			sharedMemoryOff: "Shared Memory off",
 			pickAnother: "{state}. Search to pick another",
+			/** The first group of a typed search, in every reading list. */
+			suggested: "Suggested",
 			checkAgain: "Check again",
 			allSetupSteps: "All setup steps",
 			openHwinfo: "Open HWiNFO.",

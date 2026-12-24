@@ -182,9 +182,9 @@ describe("undo a fill", () => {
 });
 
 describe("Fill equals pick", () => {
-	const { hwModel } = loadPanelModels<unknown, { withSavedAs(settings: Doc, field: string, key: string, reading: { label: string; unit: string } | null): Doc["savedAs"] }>();
+	const { hwModel } = loadPanelModels<unknown, { savedAsWith(settings: Doc, key: string, reading: { label: string; unit: string } | null): unknown }>();
 	/** The document the panel's store saves for a pick (ui/pi-common.js commit). */
-	const picked = (settings: Doc, key: string, reading: { label: string; unit: string }): string => sortedJson({ ...settings, readingKey: key, savedAs: hwModel.withSavedAs(settings, "readingKey", key, reading) });
+	const picked = (settings: Doc, key: string, reading: { label: string; unit: string }): string => sortedJson({ ...settings, readingKey: key, savedAs: hwModel.savedAsWith({ ...settings, readingKey: key }, key, reading) });
 	const reading = { label: "CPU (Tctl/Tdie)", unit: "°C" };
 	const many = Object.fromEntries(Array.from({ length: 80 }, (_, i) => [`f0000501:0:${(0x2000000 + i).toString(16)}`, reading]));
 	const STARTS: readonly Doc[] = [{}, { theme: "ember", future: [1] }, { savedAs: { [GPU as string]: reading } }, { secondaryReadingKey: GPU, savedAs: { [GPU as string]: { ...reading, note: "kept" }, [FAN as string]: reading } }, { savedAs: "junk" }, { savedAs: [1, 2] }, { savedAs: many, secondaryReadingKey: Object.keys(many)[3] }];

@@ -11,7 +11,7 @@ import type { Reading } from "./hwinfo/types";
 
 type Doc = Record<string, unknown>;
 
-/** Most labels an action keeps (ui/pi-model.js withSavedAs too). */
+/** Most labels an action keeps (ui/pi-model.js savedAsWith too). */
 const SAVED_AS_MAX = 64;
 
 const isDoc = (value: unknown): value is Doc => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -31,7 +31,7 @@ function withEntries(settings: Doc, entries: readonly (readonly [string, unknown
 
 /**
  * A key's settings with `key` as its reading: exactly what the panel's own
- * pick of that reading saves (ui/pi-model.js withSavedAs), so a filled key
+ * pick of that reading saves (ui/pi-model.js savedAsWith), so a filled key
  * and a picked one are the same key.
  */
 export function withReading(settings: Doc, key: string, reading: Pick<Reading, "label" | "unit">): Doc {

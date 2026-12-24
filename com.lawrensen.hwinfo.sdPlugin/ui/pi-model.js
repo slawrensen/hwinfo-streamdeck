@@ -605,16 +605,16 @@ self.hwModel = (() => {
 	// Most labels an action keeps (src/saved-as.ts too).
 	const SAVED_AS_MAX = 64;
 	/**
-	 * `savedAs` for the save that puts `reading` (its label and unit) under
-	 * `key` in `field`: the labels the action's other readings were picked
-	 * under, without those it no longer holds, and this one's, which names it
-	 * once HWiNFO stops listing it. A Shared Memory reading only: a Gadget
-	 * key carries its name. src/saved-as.ts writes the same for a fill.
+	 * `savedAs` for the save that puts the reading `key` on an action whose
+	 * settings are then `settings`: the labels its other readings were picked
+	 * under, without those it no longer holds, and this one's label and unit,
+	 * which name it once HWiNFO stops listing it. A Shared Memory reading
+	 * only: a Gadget key carries its name. src/saved-as.ts writes the same for
+	 * a fill.
 	 */
-	function withSavedAs(settings, field, key, reading) {
-		const next = { ...settings, [field]: key };
-		const groups = Array.isArray(next.rotationGroups) ? next.rotationGroups.map((g) => g?.keys) : [];
-		const held = [...slotKeys(next), ...[next.rotationKeys, ...groups].flatMap((keys) => (Array.isArray(keys) ? keys : []))];
+	function savedAsWith(settings, key, reading) {
+		const groups = Array.isArray(settings.rotationGroups) ? settings.rotationGroups.map((g) => g?.keys) : [];
+		const held = [...slotKeys(settings), ...[settings.rotationKeys, ...groups].flatMap((keys) => (Array.isArray(keys) ? keys : []))];
 		const kept = Object.entries(isPlainObject(settings.savedAs) ? settings.savedAs : {}).filter(([k]) => k !== key && held.includes(k));
 		const all = SHARED_MEMORY_KEY.test(key) && reading !== null ? [...kept.slice(0, SAVED_AS_MAX - 1), [key, { label: reading.label, unit: reading.unit }]] : kept;
 		return all.length === 0 ? undefined : Object.fromEntries(all);
@@ -1729,7 +1729,7 @@ self.hwModel = (() => {
 		stripJoined,
 		missingWord,
 		statusOf,
-		withSavedAs,
+		savedAsWith,
 		rolesOf,
 		offersOf,
 		gpuName,

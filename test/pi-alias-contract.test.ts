@@ -445,6 +445,8 @@ function mountPanel(shape: "dial" | "reading", seed: Record<string, unknown>, gl
 		return [
 			() => Promise.resolve(target[name]),
 			(v: unknown) => {
+				// A field set to nothing leaves the document, as in its JSON.
+				if (v === undefined) return void delete target[name];
 				target[name] = v;
 				writes.push({ name, value: plain(v) });
 				storeSaving = true;
@@ -594,7 +596,9 @@ const header = (m: Mounted): { reading: string; state: string } => ({ reading: m
 
 const chips = (m: Mounted, list = "rotation-set"): FakeElement[] => m.el(list).querySelectorAll(".hw-set-chip");
 const chipNames = (m: Mounted, list = "rotation-set"): string[] => chips(m, list).map((c) => c.querySelector(".hw-set-name")!.textContent);
-const pickerRows = (m: Mounted, list = "picker-list"): FakeElement[] => m.el(list).querySelectorAll(".hw-row");
+/** The list's rows, one per reading: the Suggested group a typed search
+ * shows repeats some of them. */
+const pickerRows = (m: Mounted, list = "picker-list"): FakeElement[] => m.el(list).querySelectorAll(".hw-row").filter((row) => row.dataset.at === row.dataset.key);
 const tickOf = (row: FakeElement): FakeElement => {
 	const tick = row.querySelector(".hw-tick");
 	assert.ok(tick !== null, `${row.dataset.key} has a membership tick`);

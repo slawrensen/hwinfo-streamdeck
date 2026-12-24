@@ -15,6 +15,7 @@ import { rotationGroupsOf } from "../src/rotation";
 import { ART_LOOKS, ART_STARS, ART_TONES, artFits, drawnStars } from "../src/ui/deck-art";
 import { PANEL } from "../src/i18n-catalog";
 import { measureFor } from "../src/ui/reading-format";
+import { CATALOGS, type PanelGroup, type PanelReading } from "./panel-catalogs";
 
 type Settings = Record<string, unknown>;
 type Model = {
@@ -67,6 +68,10 @@ type Model = {
 	lightTheme(bg: unknown): boolean;
 	STARS_TEXT: Record<string, [string, string]>;
 	TONE_TEXT: Record<string, [string, string]>;
+	rolesOf(groups: unknown): { gpus: { name: string }[]; gpu: number; find: Map<string, string> };
+	offersOf(groups: unknown, options?: { gpu?: number; shown?: string[] }): { words: string; key: string; label: string; source: string }[];
+	gpuName(name: string): string;
+	searchText(group: unknown, reading: unknown, find: Map<string, string>): string;
 };
 
 const source = readFileSync(fileURLToPath(new URL("../com.lawrensen.hwinfo.sdPlugin/ui/pi-model.js", import.meta.url)), "utf8");
@@ -701,5 +706,99 @@ describe("the Stars look's Off in the panel (pi-common.js offerOff)", () => {
 		assert.deepEqual({ ...off }, { value: "off", hidden: true, disabled: true, textContent: "Few" }, "a second render keeps it");
 		offerOff(select, true);
 		assert.deepEqual({ ...off }, { value: "off", hidden: false, disabled: false, textContent: "Off" });
+	});
+});
+
+describe("this PC's readings by role", () => {
+	const offers = (groups: readonly PanelGroup[], options?: { gpu?: number; shown?: string[] }): string[] => model.offersOf(groups, options).map((row) => `${row.words}: ${row.label}`);
+	const keyOf = (groups: readonly PanelGroup[], label: string, unit: string): string => groups.flatMap((g) => g.readings).find((r) => r.label === label && r.unit === unit)?.key ?? "";
+
+	it("an empty key's card offers the CPU, the RAM and the GPU in one order, then a fan or pump", () => {
+		assert.deepEqual(offers(CATALOGS.amd), [
+			"CPU temperature: CPU (Tctl/Tdie)",
+			"CPU usage: Total CPU Usage",
+			"CPU power: CPU Package Power",
+			"RAM usage: Physical Memory Load",
+			"GPU temperature: GPU Temperature",
+			"GPU usage: GPU Core Load",
+			"GPU power: GPU Power",
+			"Fan or pump: PUMP SYS1"
+		]);
+		assert.deepEqual(offers(CATALOGS.swapped).slice(4, 7), ["GPU temperature: GPU Temperature", "GPU usage: GPU Utilization", "GPU power: Total Board Power (TBP)"]);
+	});
+
+	it("starts from the card with its own temperature, not a processor's own graphics; the other GPU's rows are that GPU's alone", () => {
+		const { gpus, gpu } = model.rolesOf(CATALOGS.intel);
+		assert.deepEqual(gpus.map((g) => model.gpuName(g.name)), ["Intel UHD Graphics 770", "NVIDIA GeForce RTX 4070"]);
+		assert.equal(gpu, 1);
+		assert.ok(offers(CATALOGS.intel).includes("GPU temperature: GPU Temperature"));
+		const own = offers(CATALOGS.intel, { gpu: 0 });
+		assert.ok(own.includes("GPU usage: GPU D3D Usage") && !own.some((row) => /GPU temperature|GPU power/.test(row)), own.join(" | "));
+		assert.equal(own.length, 8, "further fans take the places it leaves");
+		assert.equal(own.filter((row) => row.startsWith("Fan or pump")).length, 3);
+	});
+
+	it("a CPU named after its own graphics is no GPU, and one GPU's missing role may sit elsewhere", () => {
+		const cpu = { name: "CPU [#0]: AMD Ryzen 7 8700G with Radeon 780M Graphics: Enhanced", readings: [{ key: "f0000501:0:1000000", label: "CPU (Tctl/Tdie)", unit: "°C", type: 1 }, { key: "f0000501:0:1000001", label: "CPU Die (average)", unit: "°C", type: 1 }] };
+		const gpu = { name: "GPU [#0]: AMD Radeon 780M", readings: [{ key: "e0001000:0:7000000", label: "GPU Utilization", unit: "%", type: 7 }] };
+		const board = { name: "Notebook EC", readings: [{ key: "f7000001:0:1000000", label: "GPU", unit: "°C", type: 1 }] };
+		assert.deepEqual(offers([cpu, gpu] as PanelGroup[]), ["CPU temperature: CPU (Tctl/Tdie)", "GPU usage: GPU Utilization"], "never the CPU's second temperature as the GPU's");
+		assert.deepEqual(offers([cpu, gpu, board] as PanelGroup[]), ["CPU temperature: CPU (Tctl/Tdie)", "GPU temperature: GPU", "GPU usage: GPU Utilization"]);
+		assert.deepEqual(offers([]), []);
+	});
+
+	it("leaves out what the page shows already and never offers one reading twice", () => {
+		const shown = [keyOf(CATALOGS.amd, "CPU (Tctl/Tdie)", "°C"), keyOf(CATALOGS.amd, "PUMP SYS1", "RPM")];
+		const rows = model.offersOf(CATALOGS.amd, { shown });
+		assert.equal(rows.length, 8);
+		assert.ok(rows.every((row) => !shown.includes(row.key)));
+		assert.equal(rows[0]?.words, "CPU usage", "a role on the page gives no second best");
+		assert.equal(new Set(rows.map((row) => row.key)).size, 8);
+	});
+
+	it("works the roles out once per reading list", () => {
+		assert.equal(model.rolesOf(CATALOGS.amd), model.rolesOf(CATALOGS.amd));
+	});
+});
+
+describe("the words people search by", () => {
+	/** The rows a typed search shows, the Suggested ones first, as the picker lists them. */
+	const found = (groups: readonly PanelGroup[], typed: string): PanelReading[] => {
+		const { find } = model.rolesOf(groups);
+		const tokens = typed.toLowerCase().split(" ");
+		const all = groups.flatMap((group) => group.readings.map((reading) => ({ reading, text: model.searchText(group, reading, find) }))).filter((row) => tokens.every((token) => row.text.includes(token)));
+		return [...[...find.keys()].flatMap((key) => all.filter((row) => row.reading.key === key)), ...all].map((row) => row.reading);
+	};
+	// The audit's list: the word typed, the reading it means on the AMD PC
+	// and on the Intel one (after the card swap the AMD PC's, but for the GPU).
+	const PHRASES: readonly (readonly [string, readonly [string, string], readonly [string, string], (readonly [string, string])?])[] = [
+		["cpu temp", ["CPU (Tctl/Tdie)", "°C"], ["CPU Package", "°C"]],
+		["cpu temperature", ["CPU (Tctl/Tdie)", "°C"], ["CPU Package", "°C"]],
+		["cpu usage", ["Total CPU Usage", "%"], ["Total CPU Usage", "%"]],
+		["cpu load", ["Total CPU Usage", "%"], ["Total CPU Usage", "%"]],
+		["cpu power", ["CPU Package Power", "W"], ["CPU Package Power", "W"]],
+		["cpu clock", ["Core 0 Clock (perf #1)", "MHz"], ["P-core 0 Clock", "MHz"]],
+		["gpu temp", ["GPU Temperature", "°C"], ["GPU Temperature", "°C"], ["GPU Temperature", "°C"]],
+		["gpu usage", ["GPU Core Load", "%"], ["GPU Core Load", "%"], ["GPU Utilization", "%"]],
+		["gpu load", ["GPU Core Load", "%"], ["GPU Core Load", "%"], ["GPU Utilization", "%"]],
+		["gpu power", ["GPU Power", "W"], ["GPU Power", "W"], ["Total Board Power (TBP)", "W"]],
+		["ram", ["Physical Memory Load", "%"], ["Physical Memory Load", "%"]],
+		["memory usage", ["Physical Memory Load", "%"], ["Physical Memory Load", "%"]],
+		["cpu fan", ["CPU", "RPM"], ["CPU", "RPM"]],
+		["pump", ["PUMP SYS1", "RPM"], ["AIO Pump", "RPM"]]
+	];
+	for (const [typed, amd, intel, swapped] of PHRASES) {
+		it(`"${typed}" shows the reading it means in the first three rows on each PC`, () => {
+			for (const [groups, [label, unit]] of [[CATALOGS.amd, amd], [CATALOGS.intel, intel], [CATALOGS.swapped, swapped ?? amd]] as const) {
+				const rows = found(groups, typed).slice(0, 3);
+				assert.ok(rows.some((r) => r.label === label && r.unit === unit), `${label} not in ${rows.map((r) => `${r.label} ${r.unit}`).join(" | ")}`);
+			}
+		});
+	}
+
+	it("a word that means one part never brings up another's", () => {
+		assert.deepEqual(found(CATALOGS.amd, "pump").map((r) => r.label), ["PUMP SYS1", "PUMP SYS1"]);
+		assert.deepEqual(found(CATALOGS.intel, "gpu temp").filter((r) => r.unit !== "°C"), []);
+		assert.equal(found(CATALOGS.intel, "gpu usage")[0]?.label, "GPU Core Load", "the card before the processor's own graphics");
 	});
 });

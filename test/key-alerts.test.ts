@@ -14,6 +14,7 @@ import { immediateKeyView, KeyAlerts, keyAlertPanelOf, referencedSlotKeys, rowGi
 import { AlertStore, HIDDEN_TTL_MS } from "../src/alerts/store";
 import { SensorType, type Reading, type SensorSnapshot } from "../src/hwinfo/types";
 import type { PollerStatus } from "../src/poller";
+import { ciede2000 } from "../src/ui/color-difference";
 import { alertLevel, convertUnit, parseThreshold } from "../src/ui/format";
 import { applyGlobalThemeSettings } from "../src/ui/theme-store";
 import { loadThemes } from "../src/ui/themes";
@@ -88,6 +89,37 @@ describe("a key with no new alert fields alerts exactly as 1.7.1", () => {
 			assert.ok(svg.includes(`fill="${WARN_BG}"`), "the whole key recolors");
 			assert.doesNotMatch(svg, BAND);
 		}
+	});
+});
+
+describe("the limit zones of a Bar or Ring key in alert", () => {
+	// 65 of a 0 to 100 percent range: over the warning at 60, or over both.
+	const usage = { ...reading("a", 65, "%", "CPU Usage"), type: SensorType.Usage };
+	const low = { ...reading("a", 15, "%", "Free Space"), type: SensorType.Usage };
+	/** The gauge's colors in paint order: the track, each zone, the fill. */
+	const gaugeColors = (svg: string, display: "bar" | "ring"): string[] => [...new Set([...svg.matchAll(display === "bar" ? /<rect x="[\d.]+" y="120" [^>]*fill="(#[0-9A-F]{6})"/g : /<path d="M[^"]* A[^"]*" fill="none" stroke="(#[0-9A-F]{6})"/g)].map((m) => m[1] as string))];
+
+	it("the zone of the level that shows stands out from the alert field, the track and the fill", () => {
+		// Two colors within CIEDE2000 10 read as one (ALERT_TRACK_DISTANCE).
+		for (const display of ["bar", "ring"] as const) for (const [name, field, settings, of] of [
+			["warning", WARN_BG, { warnValue: "60", critValue: "90" }, usage],
+			["critical", CRIT_BG, { warnValue: "30", critValue: "60" }, usage],
+			["low warning", WARN_BG, { warnValue: "20", critValue: "10", alertBelow: true }, low],
+			["low critical", CRIT_BG, { warnValue: "40", critValue: "20", alertBelow: true }, low]
+		] as const) {
+			const svg = compose({ readingKey: "a", displayMode: display, ...settings }, ok(of));
+			assert.ok(svg.includes(`<rect width="144" height="144" fill="${field}"/>`), `${display} ${name}: the alert field`);
+			const colors = gaugeColors(svg, display);
+			assert.equal(colors.length, 4, `${display} ${name}: a track, two zones and a fill, each its own color: ${colors.join(" ")}`);
+			const zone = colors[settings.critValue === "60" || settings.critValue === "20" ? 2 : 1] as string;
+			for (const other of [field, colors[0], colors[3]] as string[]) {
+				assert.ok(ciede2000(zone, other) > 10, `${display} ${name}: zone ${zone} against ${other} is ${ciede2000(zone, other).toFixed(1)}`);
+			}
+		}
+	});
+
+	it("a healthy key keeps its muted amber and red zones", () => {
+		assert.deepEqual(gaugeColors(compose({ readingKey: "a", displayMode: "bar", warnValue: "70", critValue: "90" }, ok(usage)), "bar").slice(1, 3), ["#805107", "#70120B"]);
 	});
 });
 

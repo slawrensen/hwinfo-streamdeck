@@ -395,6 +395,10 @@ describe("with no run open, a view draws the reading the saved key stands for no
 			f.store.ingest(ok(at, snap()));
 		}
 		assert.deepEqual(drawn(f.store.view(KEY, "1m", 60, 16_500)), [40, 41]);
+		// A frame is drawn while still unpaired. A strip asks at times
+		// aligned to its columns, so the next frame can ask at this same
+		// instant: the commit in between must still be seen.
+		assert.deepEqual(drawn(f.store.view(KEY, "1m", 60, 17_000)), [40, 41]);
 		// Commit two: the key is paired with another reading. No read.
 		f.store.realign(snap(reading(KEY, 70, OTHER)), "shared-memory");
 		const first = f.store.view(KEY, "1m", 60, 17_000);

@@ -76,7 +76,7 @@ import { emitPrim, snap, type Layer, type Prim, type TextPrim } from "./prims";
 import { fitNameRung, nameRungs, onlyStacks, phraseRungs, planReadout, planSpread, type ReadoutBox, type ReadoutItem, type ReadoutPlan } from "./readout";
 import { GROUP_BAND_OPACITY, GROUP_BAR_OPACITY, GROUP_BOTTOM, GROUP_NAMED_LINES, GROUP_NOW_GUTTER, GROUP_TOP, groupColumns, groupDrawOf, groupGraphExtent, groupPlotOf, groupRows, groupRuleOf, ICE_RAMP, type GroupDraw, type GroupStatus } from "./group";
 import { ambientPane, ambientPlotOf, everyReadingStopped } from "./ambient";
-import { tileShapeOf, tilesPane } from "./tiles";
+import { tileShapeOf, tilesPane, unitPerValue, valueWithUnit, widestWithUnit } from "./tiles";
 import { activePanes, drawnSeries, isRuleStyle, isValuesOnly, paneWindowOf, seriesLimitsOf, type StripConfigV1, type StripGapMode, type StripPaneV1, type StripStyle } from "./settings";
 import { autoTarget, candidateScales, endText, nextHeldScale, reserveSlot, resolvedScale, scaleKindOf, scaleStartsAtZero, scaleTicks, scaleUnitWord, scaleView, slotTexts, stampedLimits, tickNative, toView, type HeldScale, type ResolvedScale, type ScaleAsk, type ScaleDialInfo, type ScaleTicks, type ScaleView, type TypedEnds } from "./scale";
 import { eventsStyle } from "./events";
@@ -2859,9 +2859,13 @@ export class SceneBuilder {
 		const leadCol = cols[lead];
 		if (leadCol !== undefined) this.prims.push({ k: "cells", layer: "marks", rects: [leadCol.x0, GROUP_BOTTOM + 2, leadCol.x1 - leadCol.x0, 2], paint: `fill="${highlight}"` });
 		// Values above the bars: all of them when every one fits its column,
-		// else the highlighted reading's and the highest.
-		const texts = values.map((v, i) => (v === undefined ? "" : this.formatOf(draws[i] as SeriesDraw, v).valueText));
-		const everyFits = cols.every((c, i) => texts[i] === "" || widthOf(texts[i] as string, SMALL_SIZE, 700) <= c.x1 - c.x0 + 2);
+		// else the highlighted reading's and the highest. A number with its
+		// unit beside it asks for the widest the scale can print, so the
+		// labels never come and go as a reading crosses a size step.
+		const own = unitPerValue(this, f, draws);
+		const texts = values.map((v, i) => (v === undefined ? "" : valueWithUnit(this.formatOf(draws[i] as SeriesDraw, v), own)));
+		const widest = own ? widestWithUnit(this, draws, scale, SMALL_SIZE) : 0;
+		const everyFits = cols.every((c, i) => texts[i] === "" || (own ? widest : widthOf(texts[i] as string, SMALL_SIZE, 700)) <= c.x1 - c.x0 + 2);
 		let highest = -1;
 		values.forEach((v, i) => {
 			if (v !== undefined && (highest < 0 || v > (values[highest] as number))) highest = i;

@@ -57,10 +57,14 @@
  * tile, the labels, the seams and the widest text the held scale prints,
  * never on a value within that scale, and never on whether a value shows (a
  * word can move once, when the held scale steps up).
- * The bottom row (window, a highlighted thread's label, notes, the unit when
- * it is not %, LIVE or PAUSED) is the Group's own (groupBottomRow), drawn
- * over the bottom tiles, so a stack of four, whose bottom tile would reach
- * it, takes smaller words higher in its tiles (baselineOf).
+ * A byte amount or a transfer rate on Auto prints its unit beside its number
+ * (unitPerValue); there a tile takes a longer form of its own, or the small
+ * value, before its name is one another reading could be called.
+ * The bottom row (window, a highlighted thread's label, notes, the one unit
+ * the numbers share when it is not %, LIVE or PAUSED) is the Group's own
+ * (groupBottomRow), drawn over the bottom tiles, so a stack of four, whose
+ * bottom tile would reach it, takes smaller words higher in its tiles
+ * (baselineOf).
  *
  * Bytes: the lines and fills go through the slicer's ladder like every
  * graph (tileBucketPx), their points on whole pixels and without the inner
@@ -84,7 +88,7 @@
  */
 import { faceFont } from "../ui/face-font";
 import { inkEdges, inkSpan, type InkSpan } from "../ui/format";
-import { formatMeasurement, type MeasureOptions, type Measurement } from "../ui/measure";
+import { formatMeasurement, isDataUnit, type MeasureOptions, type Measurement } from "../ui/measure";
 import { luminance, mixToward } from "../ui/text-colors";
 import { SLICE_W, type PaneExtent, type PanePlot } from "./geometry";
 import { bucketX, MARK_INKS, markInkOf, markPoints, runPoints, type YMap } from "./graph";
@@ -799,18 +803,38 @@ export function tilesPane(b: SceneBuilder, f: PaneFrame, draws: readonly SeriesD
 
 	tileWords(b, f, draws, tiles, shape, values, levels, highlighted, scale === null ? null : { lo, hi });
 	// The bottom row: the Group's own, and the unit before LIVE (a
-	// percentage needs none).
+	// percentage needs none, and numbers that carry their own have no one word).
 	const d0 = draws.find((d) => d.input.state !== "missing");
-	const unit = d0 === undefined || !f.pane.overlays.unit ? "" : formatMeasurement(hi, d0.unit, tileMeasure(b, d0)).unitText;
+	const unit = d0 === undefined || !f.pane.overlays.unit || unitPerValue(b, f, draws) ? "" : formatMeasurement(hi, d0.unit, tileMeasure(b, d0)).unitText;
 	// Under Names, a highlighted thread by the label HWiNFO gives it: its tile
 	// prints only the core's number.
 	const thread = lit === undefined || (shape.cores[lit.column] ?? null) === null || !f.pane.overlays.legend ? undefined : threadPlaceOf(draws[lit.index]?.input.name ?? "");
 	b.groupBottomRow(f, info, draws, unit === "" || unit === "%" ? [] : [[{ kind: "text", text: unit, fill: b.rowColors.unit, gap: 0 }]], thread);
 }
 
+/**
+ * Whether each number of a Tiles or Now pane prints its unit beside it. A
+ * byte amount or a transfer rate on Auto picks its own size step (453 MB
+ * beside 14.9 GB), so no one word is true of them all; readings all fixed to
+ * one unit by their own formats keep the one word. Decided by the kind and
+ * the settings alone, never by a value, so nothing moves as a reading
+ * crosses a step; one HWiNFO stops listing still counts, in the Group's unit.
+ */
+export function unitPerValue(b: SceneBuilder, f: PaneFrame, draws: readonly SeriesDraw[]): boolean {
+	const unit = f.pane.overlays.unit ? draws.find((d) => isDataUnit(d.unit))?.unit : undefined;
+	if (unit === undefined) return false;
+	const fixed = new Set(draws.map((d) => b.measureOf({ input: d.input, unit: d.unit === "" ? unit : d.unit }).fixedUnit));
+	return fixed.size > 1 || fixed.has(undefined);
+}
+
+/** A measurement as Tiles and Now print it: `own`, its unit beside it. */
+export function valueWithUnit(m: Measurement, own: boolean): string {
+	return own && m.unitText !== "" ? `${m.valueText} ${m.unitText}` : m.valueText;
+}
+
 /** A value as its tile prints it, "" for none. */
-function tileText(b: SceneBuilder, d: SeriesDraw, v: number | undefined): string {
-	return v === undefined ? "" : formatMeasurement(v, d.unit, tileMeasure(b, d)).valueText;
+function tileText(b: SceneBuilder, d: SeriesDraw, v: number | undefined, own: boolean): string {
+	return v === undefined ? "" : valueWithUnit(formatMeasurement(v, d.unit, tileMeasure(b, d)), own);
 }
 
 /** Each way the readings print (a unit and a measure), once, by a key. */
@@ -828,11 +852,25 @@ function formsKeyOf(b: SceneBuilder, draws: readonly SeriesDraw[], scale: { read
 	return `${scale.lo}|${scale.hi}|${[...printingsOf(b, draws).keys()].sort().join("/")}`;
 }
 
-/** Every form a tile of these readings prints a value in on the scale. */
-function printedForms(b: SceneBuilder, draws: readonly SeriesDraw[], scale: { readonly lo: number; readonly hi: number }): ValueForm[] {
+/** Every form a tile of these readings prints a value in on the scale, the
+ * unit it carries (`own`, unitPerValue) included. */
+function printedForms(b: SceneBuilder, draws: readonly SeriesDraw[], scale: { readonly lo: number; readonly hi: number }, own: boolean): ValueForm[] {
 	const out: ValueForm[] = [];
-	for (const [key, p] of printingsOf(b, draws)) out.push(...memo(formsMemo, `${scale.lo}|${scale.hi}|${key}`, () => valueForms((v) => formatMeasurement(v, p.unit, p.measure), scale.lo, scale.hi)));
+	for (const [key, p] of printingsOf(b, draws)) {
+		const print = (v: number): Measurement => {
+			const m = formatMeasurement(v, p.unit, p.measure);
+			return { valueText: valueWithUnit(m, own), unitText: m.unitText };
+		};
+		out.push(...memo(formsMemo, `${own ? "u|" : ""}${scale.lo}|${scale.hi}|${key}`, () => valueForms(print, scale.lo, scale.hi)));
+	}
 	return out;
+}
+
+/** The widest number these readings print anywhere on the scale, its unit
+ * beside it, at `size`: what Now asks of its columns, so whether every
+ * column says its number never follows a value. */
+export function widestWithUnit(b: SceneBuilder, draws: readonly SeriesDraw[], scale: { readonly lo: number; readonly hi: number }, size: number): number {
+	return memo(inkMemo, `now|${faceFont().id}|${size}|${formsKeyOf(b, draws, scale)}`, () => valueInkOf(printedForms(b, draws, scale, true), size)).w;
 }
 
 /** The words of every tile, in slots fixed by the geometry (see the module
@@ -848,11 +886,12 @@ function tileWords(b: SceneBuilder, f: PaneFrame, draws: readonly SeriesDraw[], 
 	if (draws.length === 0) return;
 	// The value slot holds the widest text any reading prints anywhere on
 	// the scale (valueForms), held for the setup.
-	const formsKey = scale === null ? "100" : formsKeyOf(b, draws, scale);
+	const own = unitPerValue(b, f, draws);
+	const formsKey = scale === null ? "100" : `${own ? "u|" : ""}${formsKeyOf(b, draws, scale)}`;
 	const short = inkShort();
 	const inkAt = (size: number): ValueInk =>
 		memo(inkMemo, `${faceFont().id}|${size}|${formsKey}`, () => {
-			const ink = valueInkOf(scale === null ? HUNDRED : printedForms(b, draws, scale), size);
+			const ink = valueInkOf(scale === null ? HUNDRED : printedForms(b, draws, scale, own), size);
 			return { ...ink, w: ink.w + short, lead: ink.lead + short, reach: ink.reach + short };
 		});
 	const widest = (size: number): number => Math.ceil(inkAt(size).w * 10) / 10;
@@ -989,6 +1028,22 @@ function tileWords(b: SceneBuilder, f: PaneFrame, draws: readonly SeriesDraw[], 
 			break;
 		}
 	}
+	let formsOf = (t: Tile): readonly string[] => (level < 0 ? rungsOf(t) : [rungAt(t, level)]);
+	let namedFrom = 0;
+	if (own && showValue) {
+		// A unit beside each number leaves a name less room. Where the shared
+		// form would call two readings the same ("Mem Available"), each tile
+		// takes its longest form that no other reading here could be called,
+		// beside the full value or, where that names more tiles, the small one.
+		const telling = (t: Tile): readonly string[] => rungsOf(t).filter((word) => named.every((other) => other === t || !rungsOf(other).includes(word)));
+		const told = (forms: (t: Tile) => readonly string[], from: number): number => named.filter((t) => telling(t).includes(choose(t, forms(t), FREE, from).name)).length;
+		const shared = told(formsOf, 0);
+		if (shared < named.length) {
+			const apart = (t: Tile): readonly string[] => [...telling(t), ...rungsOf(t)];
+			const [beside, small] = [told(apart, 0), told(apart, 1)];
+			if (Math.max(beside, small) > shared) [formsOf, namedFrom] = [apart, small > beside ? 1 : 0];
+		}
+	}
 
 	// A core column's later tiles keep their values on the side of each seam
 	// through it that its first tile's value took, and at its size or less.
@@ -1022,7 +1077,7 @@ function tileWords(b: SceneBuilder, f: PaneFrame, draws: readonly SeriesDraw[], 
 		// A core column's value waits to be asked for: highlighted, past a limit
 		// or inspected. Its slot is placed below either way.
 		const asked = cored === null || lit || inspecting || (levels[t.index] ?? null) !== null;
-		const text = showValue && asked ? tileText(b, d, v) : "";
+		const text = showValue && asked ? tileText(b, d, v, own) : "";
 		const fill = lit ? highlight : coreFill;
 		const side = sides.get(t.column) ?? FREE;
 		let choice: Choice;
@@ -1034,8 +1089,8 @@ function tileWords(b: SceneBuilder, f: PaneFrame, draws: readonly SeriesDraw[], 
 		} else {
 			// The name: the core's number as HWiNFO prints it on every tile of
 			// its column, else the reading's own name on each tile, shortened.
-			const rungs = !showName ? [] : cored !== null ? [String(cored)] : level < 0 ? rungsOf(t) : [rungAt(t, level)];
-			const from = sizeFrom.get(t.column) ?? (t.slots >= STACK_OF_FOUR ? 1 : 0);
+			const rungs = !showName ? [] : cored !== null ? [String(cored)] : formsOf(t);
+			const from = sizeFrom.get(t.column) ?? (t.slots >= STACK_OF_FOUR ? 1 : cored === null ? namedFrom : 0);
 			choice = choose(t, rungs, side, from);
 			if (choice.value === null && side !== FREE) choice = choose(t, rungs, FREE, from);
 		}

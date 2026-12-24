@@ -27,7 +27,7 @@ When a key cannot show a reading, it shows a two-line status message. A dial sho
 | **Start HWiNFO** / check sharing | Start HWiNFO / check sharing | No data from the selected source; in Auto, from neither Shared Memory nor Gadget. HWiNFO is closed, or it is not sharing its sensors. |
 | **Source busy** / retrying | Source busy / retrying | The sensor source was busy or changed during a read. The plugin retries automatically on the next poll. |
 | **Shared Memory** / is off | Shared Memory off / enable in HWiNFO | Mapping exists but HWiNFO marked it disabled. In Auto, also a reading saved on Shared Memory while the plugin reads Gadget. |
-| **Not updating** / check sharing | Not updating / check sharing | No new Shared Memory measurement evidence has been observed within the grace period. Check HWiNFO and Shared Memory Support; a busy connection can also prevent reads. |
+| **Not updating** / check sharing | Not updating / check sharing | HWiNFO has shared nothing new for about 15 seconds, or longer when it is set to update less often. Check HWiNFO and Shared Memory Support; a busy connection can also prevent reads. |
 | **Age unknown** / check Gadget | Age unknown / check Gadget | Gadget has no heartbeat. Steady readings look the same as ones a killed or crashed HWiNFO left. |
 | **Access denied** / open settings | Access denied / open settings | Windows denied access needed to read the sensor source; the error does not identify which access rule failed. Open settings and choose **Copy support report** for support. Review the Windows account, session and privilege settings of HWiNFO and Stream Deck. |
 | **Tick sensors** / in Gadget | Tick sensors / in Gadget | The Gadget registry is present but has no readable sensor rows. In HWiNFO, open Configure Sensors and the HWiNFO Gadget tab; check Enable reporting to Gadget and tick the readings you need. |
@@ -120,7 +120,11 @@ Open the key or dial settings and choose **Copy support report** for support. Re
 
 ## Keys show "Sensor missing"
 
-A sensor *is* selected, but it isn't in HWiNFO's current output. The saved identity (`sensor-id : instance : reading-id`) no longer resolves. Causes:
+A sensor *is* selected, but it isn't in HWiNFO's current output. The saved identity (`sensor-id : instance : reading-id`) no longer resolves.
+
+**Fix:** if the part was replaced, open the settings of one key or dial that shows it and press **Show this instead** beside a reading. [Replace a reading HWiNFO no longer lists](data-sources.md#replace-a-reading-hwinfo-no-longer-lists) says how far that reaches and how to take it back. For one key alone, use **Pick another for this key only**.
+
+Causes:
 
 1. **Hardware or driver change**: you added/removed a GPU, drive, or peripheral, or a driver update renamed the sensor.
 2. **You renamed the sensor or its reading in HWiNFO** (custom labels change the resolved identity on the Gadget source).
@@ -130,9 +134,7 @@ A sensor *is* selected, but it isn't in HWiNFO's current output. The saved ident
 6. **Two ticked Gadget readings share a source name and label** (1.7). Both are withheld while both are ticked: the key and the settings panel call the reading missing, and the panel's note under **Advanced → Connection** says that names are withheld. A key saved on the first of the two comes back once the second is unticked or relabelled; one saved on a 1.6.0 `~1` copy needs one reselection. See [below](#only-some-of-the-readings-i-ticked-in-gadget-show-up).
 7. **Shared Memory reports an ambiguous or ownerless identity** (1.7). Rows sharing the same `sensor-id : instance : reading-id`, or pointing to a missing sensor owner, are withheld. A saved unique identity recovers when the producer repairs it. An older selection carrying a duplicate suffix (`~n`) or an ownerless key (`?:...`) needs reselection once a valid unique reading is available. See [Data sources](data-sources.md#enabling-shared-memory).
 
-The settings panel tells this apart from HWiNFO being down: the box under its header names the reading HWiNFO no longer lists. A reading picked before 1.9 has no saved name, so the box names its kind, such as *a temperature saved here*. While HWiNFO itself is unavailable the panel never calls a reading missing. Either way the reading and every setting stay saved.
-
-**Fix:** if the part was replaced, open the settings of one key or dial that shows it and press **Show this instead** beside a reading. [Replace a reading HWiNFO no longer lists](data-sources.md#replace-a-reading-hwinfo-no-longer-lists) says how far that reaches and how to take it back. For one key alone, use **Pick another for this key only**.
+The settings panel tells this apart from HWiNFO being down: the box under its header names the reading HWiNFO no longer lists, or its kind when it has no saved name. While HWiNFO itself is unavailable the panel never calls a reading missing. Either way the reading and every setting stay saved.
 
 A reading that is only away for a while (an HWiNFO restart, a sleeping GPU or drive) shows again by itself. Until then a dial shows **Sensor missing / waiting** and ignores turns, so it stays on your saved pick.
 

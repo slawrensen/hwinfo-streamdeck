@@ -158,7 +158,7 @@ describe("the pages give a state and a press the words on screen", () => {
 	const dials = Object.values(EN.dial);
 
 	it("both tables of key faces hold every face, first line and second", () => {
-		has(page("status-screens.md"), faces.map(({ title, hint }) => `\n| **${title}** / *${hint}* |`), "status-screens.md");
+		has(page("status-screens.md"), faces.map(({ title, hint }) => `\n| **${title}** / *${hint}*`), "status-screens.md");
 		has(page("troubleshooting.md"), faces.map(({ title, hint }) => `\n| **${title}** / ${hint}`), "troubleshooting.md");
 	});
 

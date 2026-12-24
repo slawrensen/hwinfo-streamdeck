@@ -209,9 +209,9 @@ alias for the same measurement resets nothing.
 
 > **New in 1.9.**
 
-After a new graphics card, for example, the keys, dials and strips that showed
-the old one say **Sensor missing**. The settings of each name the reading and
-offer up to two others to show in its place.
+After a new graphics card, for example, the keys and dials that showed the old
+one say **Sensor missing**, and a strip says **not found**. Their settings name
+the reading, or its kind, and offer up to two others to show in its place.
 
 <a class="image-link" data-image-viewer href="{{ '/assets/img/replace-reading-1.9.png' | relative_url }}" aria-label="Enlarge image"><img src="{{ '/assets/img/replace-reading-1.9.png' | relative_url }}" width="800" height="628" loading="lazy" decoding="async" alt="The settings of a key whose GPU Temperature HWiNFO no longer lists. The header says Sensor missing. A card offers the GPU Temperature of the graphics card in this PC with its value and the button &quot;Show this instead&quot;, and under it the link &quot;Pick another for this key only&quot;."></a>
 
@@ -233,18 +233,22 @@ instead**.
   it again.
 - **Taking it back.** **Undo** stands beside the answer to the press while that
   panel is open. Later, press **Remove on every page** in the settings of a key
-  or dial that shows it, or **Remove** at its entry under **Advanced > Reading
-  links**.
+  or dial that shows it. Where two or more stand in, that button is **Reading
+  links** and opens the list under **Advanced > Reading links**, where
+  **Remove** asks for a second press.
 
 To change one key alone, use **Pick another for this key only** (or dial, or
 strip). What you set for the old reading by itself, such as its own limits or
 its unit, stays with the old reading then.
 
 The panel offers a reading of the same kind that has the old one's name or
-names the same part. For a reading picked before 1.9, which has no saved name,
-it goes by HWiNFO's reading number. It offers nothing while HWiNFO is not
-updating, on the Gadget source or for a calculated reading. If the new reading
-goes missing too, its keys say **Sensor missing** and the panel offers again.
+names the same part. Since 1.9 a reading you pick in the settings of a key or
+dial is saved with its name. A Shared Memory reading picked before that, or one
+only a strip draws, has none: the box names its kind, such as "a temperature
+saved here", and the offer goes by HWiNFO's reading number. The panel offers
+nothing while HWiNFO is not updating, on the Gadget source or for a calculated
+reading. If the new reading goes missing too, its keys say **Sensor missing**
+and the panel offers again.
 
 A [link](#link-readings-across-providers) is something else. It says that a
 Shared Memory entry and a Gadget entry are the same sensor, and it works both

@@ -9,9 +9,9 @@ in place of one HWiNFO no longer lists, one press each.** A dial's alert colors
 its number, and a strip's numbers carry their unit. The
 [changelog](changelog.md) lists every change.
 
-<a class="image-link" data-image-viewer href="{{ '/assets/img/filled-page-1.9.jpg' | relative_url }}" aria-label="Enlarge image" data-image-credit="Device image: Elgato."><img src="{{ '/assets/img/filled-page-1.9.jpg' | relative_url }}" width="WIDTH" height="HEIGHT" decoding="async" alt="ALT TEXT filled-page-1.9.jpg"></a>
+<a class="image-link" data-image-viewer href="{{ '/assets/img/filled-page-1.9.jpg' | relative_url }}" aria-label="Enlarge image" data-image-credit="Device image: Elgato."><img src="{{ '/assets/img/filled-page-1.9.jpg' | relative_url }}" width="1600" height="1432" decoding="async" alt="A Stream Deck + XL with eight filled keys in two rows of four: CPU temperature, usage and power and memory load, then GPU temperature, usage and power and the pump. The other keys are dark. The touch strip shows one graph with a lane each for the CPU&#x27;s temperature, usage and power."></a>
 
-*Eight keys set by one press of **Fill 8 empty keys on this page**. Device image: Elgato.*
+*The eight readings **Fill 8 empty keys on this page** sets, on a Stream Deck + XL. The strip is from **Build screens**. Device image: Elgato.*
 
 ## An empty key
 
@@ -22,7 +22,7 @@ The settings of a key with no reading start with up to eight of this PC's readin
 
 See [An empty key](sensor-reading.md#an-empty-key).
 
-<a class="image-link" data-image-viewer href="{{ '/assets/img/setup-card-1.9.png' | relative_url }}" aria-label="Enlarge image"><img src="{{ '/assets/img/setup-card-1.9.png' | relative_url }}" width="WIDTH" height="HEIGHT" loading="lazy" decoding="async" alt="ALT TEXT setup-card-1.9.png"></a>
+<a class="image-link" data-image-viewer href="{{ '/assets/img/setup-card-1.9.png' | relative_url }}" aria-label="Enlarge image"><img src="{{ '/assets/img/setup-card-1.9.png' | relative_url }}" width="800" height="750" loading="lazy" decoding="async" alt="The settings of an empty Sensor Reading key. Under the header, a card says &quot;Press a reading for this key&quot; and lists eight readings with their live values: CPU temperature, usage and power, RAM usage, GPU temperature, usage and power, and a pump. Below them are the button &quot;Fill 8 empty keys on this page&quot; and the link &quot;Search all readings&quot;."></a>
 
 *The settings of an empty key.*
 
@@ -32,7 +32,7 @@ After a new graphics card, the keys, dials and strips that showed the old one sa
 
 Your labels, colors, limits and detail lists stay, and no key, dial or strip is changed. If the old reading comes back, it shows itself again. See [Replace a reading HWiNFO no longer lists](data-sources.md#replace-a-reading-hwinfo-no-longer-lists).
 
-<a class="image-link" data-image-viewer href="{{ '/assets/img/replace-reading-1.9.png' | relative_url }}" aria-label="Enlarge image"><img src="{{ '/assets/img/replace-reading-1.9.png' | relative_url }}" width="WIDTH" height="HEIGHT" loading="lazy" decoding="async" alt="ALT TEXT replace-reading-1.9.png"></a>
+<a class="image-link" data-image-viewer href="{{ '/assets/img/replace-reading-1.9.png' | relative_url }}" aria-label="Enlarge image"><img src="{{ '/assets/img/replace-reading-1.9.png' | relative_url }}" width="800" height="628" loading="lazy" decoding="async" alt="The settings of a key whose GPU Temperature HWiNFO no longer lists. The header says Sensor missing. A card offers the GPU Temperature of the graphics card in this PC with its value and the button &quot;Show this instead&quot;, and under it the link &quot;Pick another for this key only&quot;."></a>
 
 *The settings of a key whose reading HWiNFO no longer lists.*
 
@@ -40,9 +40,9 @@ Your labels, colors, limits and detail lists stay, and no key, dial or strip is 
 
 In an alert the number on a one-reading dial turns amber or red with the bar. On **Ember**, on the **Clear** background, and where a color you chose for the numbers sits close to amber or red, the face or the row is filled like a key's. See [Thresholds & alerts](thresholds-alerts.md).
 
-<a class="image-link" data-image-viewer href="{{ '/assets/img/dial-alerts-1.9.png' | relative_url }}" aria-label="Enlarge image"><img src="{{ '/assets/img/dial-alerts-1.9.png' | relative_url }}" width="WIDTH" height="HEIGHT" loading="lazy" decoding="async" alt="ALT TEXT dial-alerts-1.9.png"></a>
+<a class="image-link" data-image-viewer href="{{ '/assets/img/dial-alerts-1.9.png' | relative_url }}" aria-label="Enlarge image"><img src="{{ '/assets/img/dial-alerts-1.9.png' | relative_url }}" width="1464" height="530" loading="lazy" decoding="async" alt="One CPU temperature dial at rest, past Warn at and past Critical at. On Void the number and the bar turn amber, then red. On Ember the whole face fills with amber, then red."></a>
 
-*Dials past a limit: the number takes the alert color, and on **Ember** the face is filled.*
+*One dial at rest, past **Warn at** and past **Critical at**. On **Ember** the face is filled.*
 
 ## Strip numbers with their unit
 

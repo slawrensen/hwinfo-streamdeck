@@ -83,7 +83,7 @@ One reading with a sparkline, bar or ring, or up to four readings on one key.
 
 One reading or several on each Stream Deck + and + XL touchscreen segment, in any of the seven themes.
 
-<img src=".github/readme/dials.png" width="100%" alt="Nine dial faces with sample values across all seven themes: Void with one CPU temperature reading, Ultraviolet with two power readings and trend lines, Forest with three fan rows, Midnight with three temperature rows, Ember with PSU power, Graphite with memory and CPU usage trends, Paper with a core clock, Graphite at a warn value with an amber bar, and Void at a critical value with a red bar">
+<img src=".github/readme/dials.png" width="100%" alt="Nine dial faces with sample values across all seven themes: Void with one CPU temperature reading, Ultraviolet with two power readings and trend lines, Forest with three fan rows, Midnight with three temperature rows, Ember with PSU power, Graphite with memory and CPU usage trends, Paper with a core clock, Graphite at a warn value with an amber number and bar, and Void at a critical value with a red number and bar">
 
 - **View**: one reading with a range bar, three compact rows, or two rows with big values and a trend line.
 - At warn and critical the number and the bar turn amber or red; in the two- and three-row views, which have no bar, the alerting row's number does. The rest of the face keeps its theme, except on Ember and on the Clear background, where the face or the row is filled.
@@ -102,7 +102,7 @@ One reading or several on each Stream Deck + and + XL touchscreen segment, in an
 
 Seven themes, set per key or once for the whole deck.
 
-<img src=".github/readme/themes.png" width="100%" alt="The seven themes (Void, Graphite, Ultraviolet, Midnight, Forest, Ember, Paper) in two rows of keys: with type accents on, each graph takes its sensor type's color; with type accents off, rings, bars and multi-reading keys take each theme's own color. Below, the alert states: an amber warn key, a red critical key, dials whose bar turns amber or red, and a three-row dial whose alerting row turns amber">
+<img src=".github/readme/themes.png" width="100%" alt="The seven themes (Void, Graphite, Ultraviolet, Midnight, Forest, Ember, Paper) in two rows of keys: with type accents on, each graph takes its sensor type's color; with type accents off, rings, bars and multi-reading keys take each theme's own color. Below, the alert states: an amber warn key, a red critical key, dials whose number and bar turn amber or red, and a three-row dial whose alerting number turns amber">
 
 - At the warn threshold the key turns amber; at critical, red. Alert colors are the same on every theme.
 - **Alert when the value drops to or below these numbers** flips the comparison for fan RPM or free space.

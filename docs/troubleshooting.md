@@ -37,7 +37,7 @@ When a key cannot show a reading, it shows a two-line status message. A dial sho
 | **Source error** / open settings | Source error / open settings | The sensor source could not be opened or validated. Open settings and choose **Copy support report** for support. |
 | **Bridge failed** / reinstall | Bridge failed / reinstall it | The native HWiNFO bridge (`bin/hwsm.node`) could not load; this does not identify the cause. Reinstall the plugin from its release package. If Windows or security software reports a block, keep that report and the package hash for support. A checksum identifies bytes; it does not establish safety. |
 
-<a class="image-link" data-image-viewer href="{{ '/assets/img/reading-status-1.7.png' | relative_url }}" aria-label="Enlarge image"><img src="{{ '/assets/img/reading-status-1.7.png' | relative_url }}" width="1360" height="704" loading="lazy" decoding="async" alt="Production-rendered key and dial faces for three source states: Source busy / retrying on both; Not updating / check sharing on both for Shared Memory; and Age unknown / check Gadget on both for Gadget."></a>
+<a class="image-link" data-image-viewer href="{{ '/assets/img/reading-status-1.7.png' | relative_url }}" aria-label="Enlarge image"><img src="{{ '/assets/img/reading-status-1.7.png' | relative_url }}" width="1360" height="665" loading="lazy" decoding="async" alt="Key and dial faces for three source states: Source busy / retrying on both; Not updating / check sharing on both for Shared Memory; and Age unknown / check Gadget on both for Gadget."></a>
 
 ---
 
@@ -147,8 +147,8 @@ The settings-panel sensor list is populated live from whatever source is active.
 5. **Search filter too narrow.** The list then says "No readings match" with your search. Clear the search box; the list groups readings by source (CPU, GPU, drives…).
 
 <figure class="settings-detail">
-  <a class="image-link" data-image-viewer href="{{ '/assets/img/sensor-picker-detail.png' | relative_url }}" aria-label="Enlarge the Reading picker"><img src="{{ '/assets/img/sensor-picker-detail.png' | relative_url }}" width="800" height="784" loading="lazy" decoding="async" alt="Reading search for gpu, with matching readings grouped by sensor and the reload button."></a>
-  <figcaption>Reading picker detail, captured with live HWiNFO in a test host. <a data-image-viewer data-image-caption="Full Sensor Reading settings panel, captured with live HWiNFO in a test host." href="{{ '/assets/img/sensor-picker.png' | relative_url }}">Full settings panel</a>.</figcaption>
+  <a class="image-link" data-image-viewer href="{{ '/assets/img/sensor-picker-detail.png' | relative_url }}" aria-label="Enlarge the Reading picker"><img src="{{ '/assets/img/sensor-picker-detail.png' | relative_url }}" width="800" height="784" loading="lazy" decoding="async" alt="Reading search for gpu: a Suggested group with GPU Temperature, GPU Core Load and GPU Power first, then matching readings grouped by sensor, and the reload button beside the search box."></a>
+  <figcaption>The reading search with <code>gpu</code> typed. <a data-image-viewer data-image-caption="The settings of a Sensor Reading key with gpu typed in the reading search." href="{{ '/assets/img/sensor-picker.png' | relative_url }}">Full settings panel</a>.</figcaption>
 </figure>
 
 ## Only some of the readings I ticked in Gadget show up

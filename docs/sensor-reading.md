@@ -20,7 +20,7 @@ Show one to four HWiNFO readings on a display key. Add a graph to the single-rea
 
 <a class="image-link" data-image-viewer href="{{ '/assets/img/settings-panel.png' | relative_url }}" aria-label="Enlarge image"><img src="{{ '/assets/img/settings-panel.png' | relative_url }}" width="800" height="4800" loading="lazy" decoding="async" alt="Sensor Reading settings: Theme, Reading, Display, Alerts, Press and Advanced."></a>
 
-*Settings-panel capture. Open the image to read individual controls.*
+*Every section of a key's settings. Open the image to read individual controls.*
 
 </details>
 
@@ -138,7 +138,7 @@ Useful pairs include CPU/GPU temperature, network download/upload, or one sensor
 
 <a class="image-link" data-image-viewer href="{{ '/assets/img/pi-key-dual.png' | relative_url }}" aria-label="Enlarge image"><img src="{{ '/assets/img/pi-key-dual.png' | relative_url }}" width="800" height="1928" loading="lazy" decoding="async" alt="The Sensor Reading key&#x27;s settings panel with Readings on this key on Two readings, stacked: the header with the two-row face, CPU (Tctl/Tdie) over GPU Temperature, and Live · Shared Memory; the theme strip on Default (shared: Void); Reading with Reading 2 on GPU Temperature, an empty Label 2 and Row 2 shows on The same stat as row 1; Display with Text color, Background, Value shown, Decimals, the °F box and the folded Unit and decimals per reading; Alerts folded on the first reading&#x27;s limits; Press with A press on Cycles current, min, max, avg; and Advanced folded."></a>
 
-<a class="image-link" data-image-viewer href="{{ '/assets/img/multi-readouts.png' | relative_url }}" aria-label="Enlarge image"><img src="{{ '/assets/img/multi-readouts.png' | relative_url }}" width="2820" height="358" loading="lazy" decoding="async" alt="Production-rendered examples of stacked, three-row and four-cell keys, alongside dial overview layouts."></a>
+<a class="image-link" data-image-viewer href="{{ '/assets/img/multi-readouts.png' | relative_url }}" aria-label="Enlarge image"><img src="{{ '/assets/img/multi-readouts.png' | relative_url }}" width="2820" height="358" loading="lazy" decoding="async" alt="Examples of stacked, three-row and four-cell keys, alongside dial overview layouts."></a>
 
 **Shared rules for all multi-reading key layouts:**
 

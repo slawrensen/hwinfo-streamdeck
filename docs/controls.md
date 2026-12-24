@@ -64,7 +64,7 @@ Off by default, and only on Elite and Custom: the **Touch zones** select appears
 
 Pause and pin survive page switches and profile changes for up to 30 minutes off screen (the plugin parks the state of the 64 most recently hidden dials; past either bound a returning dial starts fresh). They also reset when the Stream Deck app restarts.
 
-<a class="image-link" data-image-viewer href="{{ '/assets/img/dial-states.png' | relative_url }}" aria-label="Enlarge image"><img src="{{ '/assets/img/dial-states.png' | relative_url }}" width="1280" height="270" loading="lazy" decoding="async" alt="Three dial faces rendered by the plugin: CPU Temp with &quot;pinned&quot; in place of &quot;session&quot; on its stats line, Pump with &quot;cycle paused&quot; in its place, and GPU Hot Spot showing its session MAX of 106 °C at a critical level with the range bar fill in red, the case where an alert-aware auto cycle holds."></a>
+<a class="image-link" data-image-viewer href="{{ '/assets/img/dial-states.png' | relative_url }}" aria-label="Enlarge image"><img src="{{ '/assets/img/dial-states.png' | relative_url }}" width="1280" height="270" loading="lazy" decoding="async" alt="Three dial faces: CPU Temp with &quot;pinned&quot; in place of &quot;session&quot; on its stats line, Pump with &quot;cycle paused&quot; in its place, and GPU Hot Spot showing its session MAX of 106 °C at a critical level with the number and the range bar in red, the case where an alert-aware auto cycle holds."></a>
 
 ## Session stats are per reading
 

@@ -29,7 +29,7 @@ In Stream Deck, drag **HWiNFO Sensors → Sensor Reading** onto an empty display
 The settings of an empty key start with **Press a reading for this key**: up to eight of this PC's readings, such as the CPU's temperature, the GPU's usage and the pump, each with its value. Press one and the key shows it.
 
 <figure class="settings-detail">
-  <a class="image-link" data-image-viewer href="{{ '/assets/img/setup-card-1.9.png' | relative_url }}" aria-label="Enlarge the settings of an empty key"><img src="{{ '/assets/img/setup-card-1.9.png' | relative_url }}" width="WIDTH" height="HEIGHT" loading="lazy" decoding="async" alt="ALT TEXT setup-card-1.9.png"></a>
+  <a class="image-link" data-image-viewer href="{{ '/assets/img/setup-card-1.9.png' | relative_url }}" aria-label="Enlarge the settings of an empty key"><img src="{{ '/assets/img/setup-card-1.9.png' | relative_url }}" width="800" height="750" loading="lazy" decoding="async" alt="The settings of an empty Sensor Reading key. Under the header, a card says &quot;Press a reading for this key&quot; and lists eight readings with their live values: CPU temperature, usage and power, RAM usage, GPU temperature, usage and power, and a pump. Below them are the button &quot;Fill 8 empty keys on this page&quot; and the link &quot;Search all readings&quot;."></a>
   <figcaption>The settings of an empty key.</figcaption>
 </figure>
 

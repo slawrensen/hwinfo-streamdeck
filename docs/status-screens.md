@@ -8,7 +8,7 @@ The first line names the observed state; the second gives a next step, or names 
 
 ## Key screens
 
-<a class="image-link" data-image-viewer href="{{ '/assets/img/reading-status-1.7.png' | relative_url }}" aria-label="Enlarge image"><img src="{{ '/assets/img/reading-status-1.7.png' | relative_url }}" width="1360" height="704" loading="lazy" decoding="async" alt="Production-rendered key and dial status examples: Source busy and retrying; Not updating with check sharing; Age unknown with check Gadget."></a>
+<a class="image-link" data-image-viewer href="{{ '/assets/img/reading-status-1.7.png' | relative_url }}" aria-label="Enlarge image"><img src="{{ '/assets/img/reading-status-1.7.png' | relative_url }}" width="1360" height="665" loading="lazy" decoding="async" alt="Key and dial status examples: Source busy and retrying; Not updating with check sharing; Age unknown with check Gadget."></a>
 
 | Key shows | What it means | How to fix it |
 | --- | --- | --- |

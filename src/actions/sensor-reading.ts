@@ -537,11 +537,13 @@ export class SensorReadingAction extends SingletonAction<ReadingSettings> {
 		this.renderAll(poller.getStatus(), contextId);
 	}
 
-	/** The original press action, verbatim: cycle the stat and persist it. */
+	/** The original press action: cycle the stat and persist it. A press on a
+	 * status screen does nothing: the key would show another number than the
+	 * one saved once its value is back, and nothing on it said so. */
 	private async cycleStat(contextId: string): Promise<void> {
 		const state = this.instances.get(contextId);
 		const act = this.actionById(contextId);
-		if (state === undefined || act === undefined || state.settings.readingKey === undefined) {
+		if (state === undefined || act === undefined || !showsValue(state.settings, poller.getStatus())) {
 			return;
 		}
 		const current = isStatMode(state.settings.statMode) ? state.settings.statMode : "current";
@@ -794,6 +796,13 @@ export class SensorReadingAction extends SingletonAction<ReadingSettings> {
 		}
 		return compose(backFallbackSettings(detail), status, true, undefined, backFallbackView(detail, status));
 	}
+}
+
+/** Whether a key's face shows a value: current data that lists at least one
+ * of the readings its layout draws. Every other face is a status screen
+ * (composeFace). */
+function showsValue(settings: ReadingSettings, status: PollerStatus): boolean {
+	return status.state === "ok" && nonEmptyKey(settings.readingKey) !== undefined && referencedSlotKeys(settings).some((key) => key !== undefined && status.snapshot.byKey.has(key));
 }
 
 /** What the poller read, for a key's Alert after wait: the two rules a dial

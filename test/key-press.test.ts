@@ -258,6 +258,58 @@ describe("alerts on the key face, stepped by ticks", () => {
 	});
 });
 
+describe("a press on a key that shows a status instead of a value", () => {
+	const two: ReadingSettings = { readingKey: "a", secondaryReadingKey: "b", keyLayout: "dual" };
+	const four: ReadingSettings = { readingKey: "a", secondaryReadingKey: "b", quadReadingKey3: "c", keyLayout: "quad" };
+	const other = (): PollerStatus => publish(reading("x", 40));
+	const dead: [string, ReadingSettings, () => PollerStatus][] = [
+		["HWiNFO closed", { readingKey: "a" }, () => ({ state: "unavailable", reason: "not-running", message: "fixture" })],
+		["sharing switched off", { readingKey: "a" }, () => ({ state: "unavailable", reason: "disabled", message: "fixture" })],
+		["data that stopped updating", { readingKey: "a" }, () => ({ state: "stale", source: "shared-memory", staleForMs: 16_000, snapshot: (publish(reading("a", 40)) as Extract<PollerStatus, { state: "ok" }>).snapshot })],
+		["the reading gone from HWiNFO's list", { readingKey: "a" }, other],
+		["both of two readings gone", two, other],
+		["all of three readings gone", four, other],
+		["no reading chosen", { readingKey: "" }, other]
+	];
+	for (const press of [undefined, "tap-cycle-hold-details"]) {
+		for (const [name, settings, status] of dead) {
+			it(`${name}: ${press === undefined ? "the press" : "the tap"} writes nothing, and the key shows its saved statistic when the value is back`, async () => {
+				const stored = { ...settings, statMode: "max", ...(press === undefined ? {} : { pressBehavior: press }) } as ReadingSettings;
+				latest = status();
+				const f = fixture(stored);
+				f.appear();
+				const face = f.face();
+				await tap(f);
+				await tap(f);
+				assert.deepEqual(f.writes, []);
+				assert.equal(f.face(), face);
+				publish(...["a", "b", "c"].map((key) => ({ ...reading(key, 40), valueMin: 30, valueMax: 90, valueAvg: 50 })));
+				tick();
+				if (settings.readingKey !== "") assert.match(f.face(), />90/, "still MAX, as saved");
+				await tap(f);
+				assert.deepEqual(f.writes.map((w) => (w as ReadingSettings).statMode), settings.readingKey === "" ? [] : ["avg"], "one step from what the person had");
+			});
+		}
+	}
+
+	it("a key that shows any value cycles as before: one of two readings gone, a reading with no number, values held through a failed read", async () => {
+		const pressed = async (settings: ReadingSettings): Promise<unknown[]> => {
+			const f = fixture(settings);
+			f.appear();
+			await tap(f);
+			return f.writes;
+		};
+		publish(reading("b", 40));
+		assert.deepEqual(await pressed(two), [{ ...two, statMode: "min" }], "the second row follows the press");
+		publish({ ...reading("a", Number.NaN), valueMin: 30, valueMax: 90 });
+		assert.deepEqual(await pressed({ readingKey: "a" }), [{ readingKey: "a", statMode: "min" }], "its session low is still there to see");
+		publish(reading("a", 40));
+		const hold = mock.method(poller, "isHolding", () => true);
+		restores.push(() => hold.mock.restore());
+		assert.deepEqual(await pressed({ readingKey: "a" }), [{ readingKey: "a", statMode: "min" }]);
+	});
+});
+
 describe("a key a 1.8 candidate stored with a launch press or a remote PC's reading", () => {
 	const SITE = { kind: "url", url: "https://example.com/status", stamp: "c3RhbXA" };
 	for (const press of ["launch", "tap-cycle-hold-launch", "tap-launch-hold-details"]) {

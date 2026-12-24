@@ -19,6 +19,8 @@ process.env.HWINFO_UPGRADE_PROBE_MS = "15000";
 import assert from "node:assert/strict";
 import { after, afterEach, beforeEach, describe, it, mock } from "node:test";
 
+import { KeyAlerts, type KeyAlertStatus } from "../src/alerts/key-alerts";
+import { AlertStore } from "../src/alerts/store";
 import { tickSignature } from "../src/detail/tick-signature";
 import { ENTRY, ENTRY_CLASSIC_SIZE, HEADER, HEADER_SIZE, MAGIC_ACTIVE, SENSOR, SENSOR_CLASSIC_SIZE } from "../src/hwinfo/layout";
 import { SnapshotParser } from "../src/hwinfo/reader";
@@ -745,5 +747,232 @@ describe("a single-source mode never opens the other provider", () => {
 		const r = opens("auto");
 		assert.equal(r.status.state, "unavailable");
 		assert.ok(r.sharedMemory >= 1 && r.gadget >= 1, JSON.stringify(r));
+	});
+});
+
+// HWiNFO's own polling period is a setting, and its header says what it is
+// (offset 44). A producer that stamps every scan on its published schedule
+// is live between its scans, however far apart they are: the window that
+// calls Shared Memory "Not updating" is the larger of 15 s and 2.5 of those
+// scan periods. Every number below comes from that sentence and from the
+// 5 s reopen check that already runs past 15 s, never from the code.
+//
+// The bytes are a real header 48 bytes long read by the real parser, so a
+// period the reader refuses (0, a negative written as u32, more than an
+// hour) reaches the poller exactly as HWiNFO would deliver it. The run
+// ticks once a second, as the default Read every does.
+describe("a producer slower than the 15 s window is live between its own scans", () => {
+	const KEY = "f0001234:0:1000001";
+	const SENSORS_AT = HEADER.pollingPeriod + 4;
+	const ENTRY_AT = SENSORS_AT + SENSOR_CLASSIC_SIZE;
+
+	/** `header`: the u32 at offset 44. Scans stamp the wall clock and move the value. */
+	function producer(header: number, value: number): { stamp(wallMs: number, next: number): void; open(): Provider } {
+		const bytes = Buffer.alloc(ENTRY_AT + ENTRY_CLASSIC_SIZE);
+		bytes.writeUInt32LE(MAGIC_ACTIVE, HEADER.magic);
+		bytes.writeUInt32LE(1, HEADER.version);
+		bytes.writeUInt32LE(2, HEADER.revision);
+		bytes.writeUInt32LE(SENSORS_AT, HEADER.sensorSectionOffset);
+		bytes.writeUInt32LE(SENSOR_CLASSIC_SIZE, HEADER.sensorElementSize);
+		bytes.writeUInt32LE(1, HEADER.sensorElementCount);
+		bytes.writeUInt32LE(ENTRY_AT, HEADER.entrySectionOffset);
+		bytes.writeUInt32LE(ENTRY_CLASSIC_SIZE, HEADER.entryElementSize);
+		bytes.writeUInt32LE(1, HEADER.entryElementCount);
+		bytes.writeUInt32LE(header >>> 0, HEADER.pollingPeriod);
+		bytes.writeUInt32LE(0xf0001234, SENSORS_AT + SENSOR.id);
+		bytes.write("GPU", SENSORS_AT + SENSOR.labelOrig, "latin1");
+		bytes.writeUInt32LE(SensorType.Temperature, ENTRY_AT + ENTRY.type);
+		bytes.writeUInt32LE(0x1000001, ENTRY_AT + ENTRY.id);
+		bytes.write("Temperature", ENTRY_AT + ENTRY.labelOrig, "latin1");
+		bytes.write("°C", ENTRY_AT + ENTRY.unit, "latin1");
+		const stamp = (wallMs: number, next: number): void => {
+			bytes.writeBigInt64LE(BigInt(Math.floor(wallMs / 1000)), HEADER.pollTime);
+			for (const offset of [ENTRY.value, ENTRY.valueMin, ENTRY.valueMax, ENTRY.valueAvg]) bytes.writeDoubleLE(next, ENTRY_AT + offset);
+		};
+		stamp(wall, value);
+		return { stamp, open() {
+			// A session parses with its own parser, as a fresh open does.
+			const parser = new SnapshotParser();
+			return provider("shared-memory", () => parser.parse(bytes));
+		} };
+	}
+
+	type Options = {
+		/** The u32 in the header; the scan period itself unless a case lies. */
+		header?: number;
+		/** The reading's value at every scan; else it moves by one a scan. */
+		value?: number;
+		/** HWiNFO stamps nothing after this second, and its mapping stays. */
+		stopAt?: number;
+		/** HWiNFO is gone from this second: every open fails, and a session
+		 * already open keeps serving its last bytes, as a held mapping does. */
+		exitAt?: number;
+		/** Opens in these seconds find HWiNFO's mutex taken. */
+		busyOpens?: readonly [from: number, to: number];
+		/** The last key leaves at this second and the first returns at once. */
+		pageReturnAt?: number;
+		alert?: Record<string, string>;
+	};
+	type Run = { states: string; screens: string[]; opens: number; ring: number; levels: string };
+
+	/** One letter a second: o ok, s stale, u unavailable. */
+	function run(periodMs: number, seconds: number, opts: Options = {}): Run {
+		const subject = isolated();
+		subject.setSourceMode("shared-memory");
+		now = 1_000_000;
+		const startWall = wall;
+		const source = producer(opts.header ?? periodMs, opts.value ?? 50);
+		let opens = 0;
+		let second = 0;
+		smOpen = () => {
+			opens++;
+			if (opts.exitAt !== undefined && second >= opts.exitAt) throw new HwinfoError("not-running", "canned: HWiNFO exited");
+			if (opts.busyOpens !== undefined && second >= opts.busyOpens[0] && second <= opts.busyOpens[1]) throw new HwinfoError("busy", "canned: mutex taken at open");
+			return source.open();
+		};
+		subject.subscribeSeries(KEY);
+		const alerts = new KeyAlerts(new AlertStore());
+		const status = (): KeyAlertStatus => subject.getStatus() as KeyAlertStatus;
+		let states = "";
+		let levels = "";
+		const screens = new Set<string>();
+		subject.retain();
+		try {
+			if (opts.alert !== undefined) alerts.appear("k", { readingKey: KEY, ...opts.alert }, status(), now);
+			for (second = 1; second <= seconds; second++) {
+				now += 1000;
+				wall += 1000;
+				const scanning = second <= (opts.stopAt ?? Infinity) && second < (opts.exitAt ?? Infinity);
+				if (scanning && (second * 1000) % periodMs === 0) source.stamp(wall, opts.value ?? 50 + (second * 1000) / periodMs);
+				if (second === opts.pageReturnAt) {
+					subject.release();
+					subject.retain();
+				} else {
+					subject.tick();
+				}
+				alerts.tick(status(), now);
+				states += subject.getStatus().state[0];
+				levels += alerts.view("k").face.level[0];
+				screens.add(statusScreen(subject.getStatus())?.lines.join(" / ") ?? "(values)");
+			}
+			assert.equal(startWall + seconds * 1000, wall);
+			return { states, screens: [...screens], opens, ring: subject.getSeries(KEY)?.length ?? -1, levels };
+		} finally {
+			subject.release();
+		}
+	}
+	/** The first second a state shows, or 0. */
+	const firstAt = (states: string, state: "s" | "u"): number => states.indexOf(state) + 1;
+
+	for (const [periodMs, scans] of [[20_000, 6], [30_000, 6], [60_000, 6]] as const) {
+		it(`${periodMs / 1000} s scans: values on every tick, and one graph sample per scan`, () => {
+			const out = run(periodMs, (scans - 1) * (periodMs / 1000));
+			assert.equal(out.states.replaceAll("o", ""), "", `not live in ${out.states.replaceAll("o", "").length} of ${out.states.length} seconds`);
+			assert.deepEqual(out.screens, ["(values)"]);
+			assert.equal(out.ring, scans, "the stamp at the start and one per scan after it; a reopen check adds none");
+		});
+	}
+
+	it("60 s scans: a reading held past Critical turns critical once its Alert after of 30 s has passed", () => {
+		const slow = run(60_000, 300, { value: 95, alert: { critValue: "90", alertDwellMs: "30000" } });
+		const usual = run(2_000, 60, { value: 95, alert: { critValue: "90", alertDwellMs: "30000" } });
+		assert.equal(usual.levels.indexOf("c") + 1, 30, "control: at HWiNFO's usual 2 s the wait ends 30 s in");
+		assert.equal(slow.levels.indexOf("c") + 1, 30, "the same reading waits the same 30 s whatever the scan period");
+		assert.equal(slow.levels.slice(29).replaceAll("c", ""), "", "and stays critical between scans");
+	});
+
+	it("60 s scans: a page return between two scans shows values, not Not updating", () => {
+		const out = run(60_000, 100, { pageReturnAt: 100 });
+		assert.equal(out.states.at(-1), "o", "the stamp is 40 s old and the next scan is 20 s away");
+	});
+
+	it("the usual 2 s scan keeps every timing: Not updating 15 s after the last stamp", () => {
+		const out = run(2_000, 60, { stopAt: 20 });
+		assert.equal(firstAt(out.states, "s"), 36, "the last stamp came at 20 s");
+		assert.deepEqual(out.screens, ["(values)", "Not updating / check sharing"]);
+		assert.equal(out.ring, 0, "and the graph is cleared with it, as before");
+	});
+
+	it("a scan period up to 6 s is inside the 15 s window, which stays the limit", () => {
+		assert.equal(firstAt(run(6_000, 60, { stopAt: 18 }).states, "s"), 34, "2.5 scans of 6 s are 15 s");
+		assert.equal(firstAt(run(5_000, 60, { stopAt: 20 }).states, "s"), 36);
+	});
+
+	it("a 10 s scan is given 25 s: one late scan is not a stop", () => {
+		assert.equal(firstAt(run(10_000, 80, { stopAt: 20 }).states, "s"), 46, "2.5 scans of 10 s after the stamp at 20 s");
+	});
+
+	it("60 s scans, HWiNFO stops stamping and its mapping stays: Not updating 150 s after the last stamp", () => {
+		const out = run(60_000, 260, { stopAt: 60 });
+		assert.equal(firstAt(out.states, "s"), 211, "2.5 scans of 60 s after the stamp at 60 s");
+		assert.equal(out.states.slice(0, 210).replaceAll("o", ""), "");
+	});
+
+	for (const [exitAt, noticedAt, why] of [
+		[62, 76, "the first check comes 15 s after the stamp at 60 s"],
+		[70, 76, "the first check comes 15 s after the stamp at 60 s"],
+		[100, 101, "the checks run every 5 s from 76 s"]
+	] as const) {
+		it(`60 s scans, HWiNFO exits at ${exitAt} s: Start HWiNFO at ${noticedAt} s, as soon as the usual scan would say`, () => {
+			const out = run(60_000, 130, { exitAt });
+			assert.equal(firstAt(out.states, "u"), noticedAt, why);
+			assert.equal(out.states.slice(0, noticedAt - 1).replaceAll("o", ""), "", "values until then, never Not updating");
+			assert.deepEqual(out.screens, ["(values)", "Start HWiNFO / not detected"]);
+		});
+	}
+
+	it("control: at the usual 2 s scan an exit is noticed on the same rule (15 s after the last stamp)", () => {
+		const out = run(2_000, 60, { exitAt: 21 });
+		assert.equal(firstAt(out.states, "u"), 36);
+	});
+
+	it("60 s scans: a mutex found taken by a reopen check is waited out, not shown as Source busy", () => {
+		const out = run(60_000, 120, { busyOpens: [16, 18] });
+		assert.equal(out.states.replaceAll("o", ""), "", out.states);
+		assert.deepEqual(out.screens, ["(values)"]);
+	});
+
+	it("and a mutex that stays taken surfaces when the window closes, 150 s after the last stamp", () => {
+		const out = run(60_000, 200, { busyOpens: [16, 200] });
+		assert.equal(firstAt(out.states, "u"), 151);
+		assert.deepEqual(out.screens, ["(values)", "Source busy / retrying"]);
+	});
+
+	describe("a period the header cannot mean does not stretch the window", () => {
+		// One stamp at the start, then nothing: a HWiNFO that hangs with its
+		// mapping open. The reader refuses 0, 99 ms and a negative; it accepts
+		// an hour, and the poller counts no period longer than its own slowest
+		// Read every (60 s), so the window never passes 150 s.
+		for (const [header, name, staleAt] of [
+			[0, "0", 16],
+			[99, "99 ms", 16],
+			[0xffffffff, "-1", 16],
+			[3_600_000, "one hour", 151],
+			[120_000, "two minutes", 151],
+			[60_000, "one minute", 151]
+		] as const) {
+			it(`${name} in the header: Not updating at ${staleAt} s`, () => {
+				const out = run(3_600_000, 170, { header, stopAt: 0 });
+				assert.equal(firstAt(out.states, "s"), staleAt);
+			});
+		}
+	});
+
+	it("Gadget publishes no period and keeps 15 s: Age unknown 15 s after the last change seen", () => {
+		const subject = isolated();
+		subject.setSourceMode("gadget");
+		now = 1_000_000;
+		let revision = 1;
+		subject.openProvider = () => provider("gadget", () => snap("g:GPU:Temperature", 50 + revision, 1_700_000_000 + revision, { freshnessRevision: revision }));
+		subject.tick();
+		let states = "";
+		for (let second = 1; second <= 40; second++) {
+			now += 1000;
+			if (second <= 20) revision++;
+			subject.tick();
+			states += subject.getStatus().state[0];
+		}
+		assert.equal(firstAt(states, "s"), 36, "the last change came at 20 s");
+		expectGadgetCues(subject.getStatus());
 	});
 });

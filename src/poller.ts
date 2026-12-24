@@ -12,6 +12,9 @@
  *   ok ──(pollTime frozen > 15 s)──▶ stale ──(backend gone)──▶ unavailable
  *    ▲                                 │ (probe re-open every 5 s)
  *    └────────(pollTime advances)──────┘
+ * A HWiNFO whose own scan period is longer than 6 s goes stale after 2.5 of
+ * those periods instead (staleAfterMs). The re-open probe still starts at
+ * 15 s, while the status is ok, so its exit is noticed no later.
  * `unavailable` re-attempts a full open every tick (cheap: one failing
  * OpenFileMappingW / RegOpenKeyExW), so recovery is automatic. The one
  * exception is a present-but-empty Gadget key: it opens, and the bounded VSB
@@ -75,6 +78,24 @@ const MAX_INTERVAL_MS = 60_000;
 // stale/unavailable transitions in seconds instead of minutes.
 /** pollTime frozen for longer than this ⇒ HWiNFO stopped sharing. */
 const STALE_AFTER_MS = Number(process.env.HWINFO_STALE_AFTER_MS ?? "") || 15_000;
+/**
+ * A HWiNFO set to scan less often than that window allows is still on
+ * schedule between two scans, so it gets this many of its own scan periods
+ * instead (its header says what the period is): one scan that comes late is
+ * not a stop. At the usual 2 s, and up to 6 s, this is no more than
+ * STALE_AFTER_MS and nothing changes.
+ */
+const STALE_AFTER_SCANS = 2.5;
+/**
+ * The longest scan period that stretches the window. The reader believes a
+ * header up to an hour, which would let a HWiNFO that hung read as live for
+ * two and a half hours. The limit is the slowest Read every this plugin
+ * accepts, 60 s: after 2.5 minutes without a stamp the deck says so,
+ * whatever the header claims. Scans further apart than that read "Not
+ * updating" toward the end of each cycle, as anything slower than 15 s did
+ * before.
+ */
+const MAX_STALE_PERIOD_MS = MAX_INTERVAL_MS;
 /** While stale, probe a fresh open at most this often. */
 const REOPEN_PROBE_MS = Number(process.env.HWINFO_REOPEN_PROBE_MS ?? "") || 5_000;
 /** While on the gadget fallback in auto mode, probe shared memory this often. */
@@ -523,6 +544,17 @@ class HwinfoPoller extends EventEmitter {
 		}
 	}
 
+	/**
+	 * How long the held observation may go without new evidence before it
+	 * reads as not updating. The period is the one its own header gave, so
+	 * Gadget (which has none) and an older header keep STALE_AFTER_MS, and
+	 * so does anything that is not a positive number of milliseconds.
+	 */
+	private staleAfterMs(): number {
+		const period = this.lastRaw?.snapshot.producerPeriodMs;
+		return period !== undefined && period > 0 ? Math.max(STALE_AFTER_MS, STALE_AFTER_SCANS * Math.min(period, MAX_STALE_PERIOD_MS)) : STALE_AFTER_MS;
+	}
+
 	private clearBusyRetry(): void {
 		if (this.busyTimer !== null) clearTimeout(this.busyTimer);
 		this.busyTimer = null;
@@ -650,7 +682,10 @@ class HwinfoPoller extends EventEmitter {
 			// With no accepted observation yet there is nothing to be stale:
 			// the source stays open and the read is simply retried next tick.
 			const staleForMs = monotonicNow() - this.lastAdvanceAt;
-			const stale = this.lastAdvanceAt !== 0 && staleForMs > STALE_AFTER_MS;
+			// Past the usual window. For a slow producer that is not stale
+			// yet, but it is when the re-open probe starts (below).
+			const overdue = this.lastAdvanceAt !== 0 && staleForMs > STALE_AFTER_MS;
+			const stale = overdue && staleForMs > this.staleAfterMs();
 			snapshot = raw === null ? null : this.derive({ snapshot: raw, source: this.provider.source });
 			if (snapshot !== null) {
 				// Feed every tracked ring, on-screen or not, but only on a
@@ -699,6 +734,13 @@ class HwinfoPoller extends EventEmitter {
 				historyTick = this.status.state === "ok"
 					? { kind: "ok", at: tickAt, snapshot, source: this.status.source, evidence: historyEvidence, stampAdvanced: historyStampAdvanced, evidenceAgeMs: historyEvidenceAgeMs }
 					: { kind: "stale", at: tickAt };
+				// Between two scans of a slow producer only a fresh open can
+				// tell that HWiNFO exited: our own handle keeps its section
+				// alive. Same probe, same moment and same pace as while
+				// stale, so an exit shows as soon as it does at a 2 s scan.
+				// Only a Shared Memory header gives a period, so a Gadget
+				// read is never overdue here without being stale above.
+				if (overdue) this.probeReopen();
 			}
 			// Otherwise (skipped read, still fresh): keep the previous status.
 		} catch (err) {
@@ -719,7 +761,12 @@ class HwinfoPoller extends EventEmitter {
 				// none yet (a cold Gadget key held at Age unknown) is bounded
 				// by its last accepted read instead, never by process uptime.
 				const heldSince = this.lastAdvanceAt !== 0 ? this.lastAdvanceAt : this.lastAcceptedAt;
-				if (transient && this.status.state !== "unavailable" && monotonicNow() - heldSince <= STALE_AFTER_MS) {
+				// A busy mutex proves HWiNFO is there, so that hold lasts as
+				// long as the observation stays fresh: the probe above meets
+				// one now and then between a slow producer's scans. A source
+				// that is gone or unreadable still surfaces at the usual 15 s.
+				const holdMs = err.reason === "busy" ? this.staleAfterMs() : STALE_AFTER_MS;
+				if (transient && this.status.state !== "unavailable" && monotonicNow() - heldSince <= holdMs) {
 					if (this.holdingSince === 0) {
 						this.holdingSince = monotonicNow();
 						this.logger.info(`Holding last values while the data source reopens [${err.reason}]: ${err.message}`);

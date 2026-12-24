@@ -114,6 +114,8 @@ type Rig = {
 	readonly settings: Map<string, Record<string, unknown>>;
 	readonly claims: [string, boolean][];
 	readonly panel: JsonValue[];
+	/** What the runtime logged: [level, line]. */
+	readonly logged: [string, string][];
 	readonly interest: Map<string, readonly HistoryInterest[]>;
 	readonly history: HistoryStore;
 	readonly dials: Map<string, FakeDial>;
@@ -134,6 +136,7 @@ function rig(options: { devices?: Record<string, DeviceCapabilities>; ids?: stri
 	const settings = new Map<string, Record<string, unknown>>();
 	const claims: [string, boolean][] = [];
 	const panel: JsonValue[] = [];
+	const logged: [string, string][] = [];
 	const interest = new Map<string, readonly HistoryInterest[]>();
 	const history = new HistoryStore({ now: () => clock.t });
 	const dials = new Map<string, FakeDial>();
@@ -158,7 +161,8 @@ function rig(options: { devices?: Record<string, DeviceCapabilities>; ids?: stri
 			}
 		},
 		panelContext: () => r.panelContext,
-		sendToPanel: (payload) => panel.push(payload)
+		sendToPanel: (payload) => panel.push(payload),
+		log: (line, level) => logged.push([level ?? "warn", line])
 	};
 	const ctl = new StripController(host, { clock, capabilities: { get: (id) => devices[id] ?? deriveCapabilities({}) }, mintId: () => ids.shift() ?? "ffffffffffffffffffffffffffffffff" });
 	Object.assign(r, {
@@ -167,6 +171,7 @@ function rig(options: { devices?: Record<string, DeviceCapabilities>; ids?: stri
 		settings,
 		claims,
 		panel,
+		logged,
 		interest,
 		history,
 		dials,
@@ -1567,6 +1572,55 @@ describe("strip runtime: a dial that appears with another copy of a strip alread
 			assert.equal(t2.ctl.claims("a0"), true);
 			assert.equal(t2.allWrites(), 0, "a restart writes nothing");
 		}
+	});
+});
+
+describe("strip runtime: the log says once in which order the app reports two pages", () => {
+	const NEW_FIRST = ["info", "Page order: a Sensor Dial appeared at a column another one still held, so the app reported the new page first"];
+	const OLD_FIRST = ["info", "Page order: a Sensor Dial appeared at a column another one had just left, so the app reported the old page first"];
+	const leave = (t: Rig, page: readonly FakeDial[]): void => page.forEach((d) => t.ctl.disappear(d.id, d.coordinates.column));
+	/** A page of four independent dials, on screen for a minute. */
+	function onScreen(device = "devA"): { t: Rig; page: FakeDial[] } {
+		const t = rig();
+		const page = plusRow(t, device);
+		t.clock.advance(60_000);
+		return { t, page };
+	}
+
+	it("the new page's dials before the old page's are gone", () => {
+		const { t, page } = onScreen();
+		const next = plusRow(t, "devA", "b");
+		leave(t, page);
+		assert.deepEqual(t.logged, [NEW_FIRST], "one line for four dials");
+		// The other way round later: its own line, and each only once a run.
+		t.clock.advance(60_000);
+		leave(t, next);
+		t.clock.advance(249);
+		const back = plusRow(t, "devA", "a");
+		assert.deepEqual(t.logged, [NEW_FIRST, OLD_FIRST]);
+		plusRow(t, "devA", "c");
+		leave(t, back);
+		assert.deepEqual(t.logged, [NEW_FIRST, OLD_FIRST]);
+		assert.equal(t.allWrites(), 0);
+	});
+
+	it("nothing when no page took another's place", () => {
+		const { t, page } = onScreen();
+		// A start, a dial shown again, two dials that swap places, and a deck
+		// that comes back.
+		page.forEach((d) => t.ctl.appear(d, t.settings.get(d.id)));
+		t.appear(new FakeDial("a0", "devA", 1), individual(0));
+		t.appear(new FakeDial("a1", "devA", 0), individual(1));
+		t.ctl.deviceGone("devA");
+		page.forEach((d) => t.ctl.appear(d, t.settings.get(d.id)));
+		// The same dials leave and return; another page comes later; another deck has its own columns.
+		leave(t, page);
+		page.forEach((d) => t.ctl.appear(d, t.settings.get(d.id)));
+		plusRow(t, "devB", "b");
+		leave(t, page);
+		t.clock.advance(250);
+		plusRow(t, "devA", "c");
+		assert.deepEqual(t.logged, []);
 	});
 });
 

@@ -91,7 +91,8 @@ export interface StripHost {
 	/** The context whose Sensor Dial panel is open, if any. */
 	panelContext(): string | undefined;
 	sendToPanel(payload: JsonValue): void;
-	log?(message: string): void;
+	/** A line for the plugin's log, a warning unless it says otherwise. */
+	log?(message: string, level?: "info"): void;
 }
 
 export type StripControllerOptions = {
@@ -197,6 +198,9 @@ type PaneHeld = { readonly sig: string; readonly setup: string; readonly at: num
 
 /** Faces longer than this are never carried to the panel (bounded messages). */
 const MAX_PANEL_CHARS = 64 * 1024;
+/** A dial that appears this soon after another left its column took its
+ * place (one page after another), for the page order log lines. */
+const PLACE_TAKEN_MS = 250;
 /** Hidden groups whose view is kept at most. */
 const KEPT_CAP = 64;
 /** Labels remembered for readings that go missing; bounded. */
@@ -211,6 +215,9 @@ const MEMO_SEP = "\u001f";
 /** Gesture hints for a member that draws an explanation instead of a slice. */
 const IDLE_TRIGGERS = { rotate: "No action", push: "No action", touch: "No action", longTouch: "No action" };
 const WINDOWS: readonly HistoryWindowId[] = HISTORY_WINDOWS;
+
+/** One encoder column of one deck. */
+const placeKey = (deviceId: string, column: number): string => `${deviceId}|${column}`;
 
 function consumed(state: GestureState): GestureState {
 	return state.downAt === null ? state : { downAt: state.downAt, rotatedWhileDown: true };
@@ -235,6 +242,10 @@ export class StripController implements StripPiPort {
 	/** Per context, a copy held apart on appear: the timer that settles it,
 	 * what settling does, and the deck the dial is on. */
 	private readonly holds = new Map<string, { readonly timer: unknown; readonly settle: () => void; readonly deviceId: string }>();
+	/** Per deck and column, the dial that left it last and when; and the page
+	 * orders logged so far (notePageOrder). */
+	private readonly leftAt = new Map<string, { readonly context: string; readonly at: number }>();
+	private readonly ordersSeen = new Set<"new" | "old">();
 	private frameNow: number | null = null;
 	private frameSignature = "";
 	private lastPanelBody = "";
@@ -270,6 +281,7 @@ export class StripController implements StripPiPort {
 	appear(handle: StripDialHandle, settings: unknown): void {
 		const context = handle.id;
 		const column = handle.coordinates?.column ?? -1;
+		this.notePageOrder(context, handle.device.id, column);
 		this.handles.set(context, handle);
 		// A replayed appear can come with the app's touchscreen cache cold:
 		// the next frame resends every slice (the epoch also moves), and the
@@ -291,6 +303,25 @@ export class StripController implements StripPiPort {
 			this.holds.set(context, { timer: this.clock.setTimeout(settle, STRIP_SETTLE_MS), settle, deviceId: handle.device.id });
 		}
 		this.apply(changes, "membership");
+	}
+
+	/**
+	 * On a page switch the app may report the new page's dials before the old
+	 * page's are gone, or after; nothing documents which, and the registry
+	 * carries rules for both. Each order is logged the first time a run shows
+	 * it (a dial stack that turns shows one too), naming no deck and no
+	 * reading. A dial already on screen has only moved or been shown again.
+	 */
+	private notePageOrder(context: string, deviceId: string, column: number): void {
+		if (column < 0 || this.registry.member(context) !== undefined) return;
+		const say = (order: "new" | "old", found: string): void => {
+			if (this.ordersSeen.has(order)) return;
+			this.ordersSeen.add(order);
+			this.host.log?.(`Page order: a Sensor Dial appeared at a column another one ${found}, so the app reported the ${order} page first`, "info");
+		};
+		const left = this.leftAt.get(placeKey(deviceId, column));
+		if ([...this.handles.values()].some((h) => h.device.id === deviceId && this.registry.member(h.id)?.column === column)) say("new", "still held");
+		else if (left !== undefined && left.context !== context && this.clock.now() - left.at < PLACE_TAKEN_MS) say("old", "had just left");
 	}
 
 	/**
@@ -359,7 +390,10 @@ export class StripController implements StripPiPort {
 			return;
 		}
 		const change = this.registry.disappear(context, column ?? member.column);
-		if (this.registry.member(context) === undefined) this.forgetContext(context);
+		if (this.registry.member(context) === undefined) {
+			this.leftAt.set(placeKey(member.deviceId, member.column), { context, at: this.clock.now() });
+			this.forgetContext(context);
+		}
 		this.apply([change], "membership");
 	}
 

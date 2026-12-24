@@ -13,7 +13,7 @@ import {
 	DEFAULT_COMMAND_SNOOZE_MS,
 	alertFlags,
 	alertObservation,
-	legacyScopeApplies,
+	
 	parseAlertConfig,
 	parseAlertDwellMs,
 	parseAlertRules,
@@ -267,7 +267,7 @@ describe("ruleFor precedence", () => {
 			const config = parseAlertConfig({ warnValue: "80", alertUnit });
 			assert.equal(ruleFor(config, "dial", reading("1:0:a", unit, 85), 0) !== null, applies, `${JSON.stringify(alertUnit)} vs ${unit}`);
 			// The scope is the shipped comparison, junk included.
-			assert.equal(legacyScopeApplies(alertUnit, unit), thresholdsApplyTo(alertUnit as string | undefined, unit));
+			assert.equal(applies, thresholdsApplyTo(alertUnit as string | undefined, unit));
 		}
 	});
 

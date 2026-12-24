@@ -992,6 +992,30 @@ describe("the panel preview's reading alert (dial)", () => {
 		assert.equal(away({ fahrenheit: true, alertDisplayUnit: "°C", alertDisplayUnitFor: { warn: "80" } })?.unit, "°C", "a °C stamp on a °F dial stays °C");
 	});
 
+	it("says the dial's limits apply once HWiNFO reports the other of °C and °F, in the readings' unit", () => {
+		const unstamped = { readingKey: T1, warnValue: "80", alertUnit: "°C" };
+		const typedInC = { ...unstamped, alertDisplayUnit: "°C", alertDisplayUnitFor: { warn: "80" } };
+		const alertOf = (settings: object, s: PollerStatus) => buildPreview(s, settings as never, false, { kind: "dial" }).effective;
+		const switched = alertOf(typedInC, okInF({ [T1]: 81 }));
+		assert.deepEqual(switched?.alert, { level: "warn", warn: 80, crit: null, below: false, unit: "°C", applies: true, scopeUnit: "°F" });
+		assert.deepEqual([switched?.readingAlert?.source, switched?.readingAlert?.legacyApplies, switched?.readingAlert?.level, switched?.readingAlert?.flags], ["legacy", true, "warn", []]);
+		// Without the typed unit on record they stand down, and the panel says so.
+		const off = alertOf(unstamped, okInF({ [T1]: 81 }));
+		assert.deepEqual([off?.alert.applies, off?.alert.level, off?.alert.scopeUnit, off?.readingAlert?.legacyApplies], [false, "normal", "°C", false]);
+		// Another reading on the dial is still outside them.
+		assert.equal(alertOf({ ...typedInC, readingKey: FAN }, okInF({ [FAN]: 900 }))?.alert.applies, false);
+	});
+
+	it("says the dial's limits do not apply while they stand down for their typed unit, so Separate limits copies none of them", () => {
+		// Typed in °C, then Bar from edited on the fan: alertUnit follows the
+		// bar's edit, and the limits are still 80 °C.
+		const settings = { readingKey: FAN, warnValue: "80", alertUnit: "RPM", alertDisplayUnit: "°C", alertDisplayUnitFor: { warn: "80" } };
+		const effective = buildPreview(status, settings, false, { kind: "dial" }).effective;
+		assert.deepEqual([effective?.alert.applies, effective?.alert.level], [false, "normal"], "900 RPM is not past 80 °C");
+		assert.deepEqual([effective?.readingAlert?.legacyApplies, effective?.readingAlert?.level], [false, "normal"]);
+		assert.deepEqual(effective?.readingAlert?.flags.map((f) => f.code), ["unit-mismatch"]);
+	});
+
 	it("is a dial payload only: a key's preview carries none", () => {
 		assert.equal(buildPreview(status, { readingKey: T1, warnValue: "80" }, true, { kind: "key" }).effective?.readingAlert, undefined);
 	});

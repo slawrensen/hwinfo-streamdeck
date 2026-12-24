@@ -306,22 +306,24 @@ function walkKeys(reading: Pick<Reading, "key" | "linkedKeys">): string[] {
 	return [...new Set([reading.key, ...(reading.linkedKeys ?? [])])];
 }
 
-/** The dial's legacy unit scope, compared exactly as the 1.7.1 dial does:
- * absent applies everywhere, any value other than a matching unit (junk
- * included) applies nowhere. */
-export function legacyScopeApplies(scope: unknown, readingUnit: string): boolean {
-	return (scope === undefined || typeof scope === "string") && thresholdsApplyTo(scope, readingUnit);
-}
-
 /** Whether the legacy pair covers a reading, numbers aside: a key's first
- * reading only, a dial's readings under thresholdsApplyTo(alertUnit).
- * alertUnit is HWiNFO's own unit, so HWiNFO switched between °C and °F takes
+ * reading only, a dial's readings in alertUnit, compared exactly as the
+ * 1.7.1 dial does (absent covers every unit, a value that is not a string
+ * covers none). alertUnit is HWiNFO's own unit, so HWiNFO switched between °C and °F takes
  * every temperature out of it: a pair whose typed unit is on record follows
  * them, converted (ruleUnitFor). One without keeps 1.7.1's scope, because
  * its numbers would be read in a unit nobody typed them in. */
 function legacyCovers(legacy: LegacyAlertPair, kind: "key" | "dial", reading: Pick<Reading, "unit">, slot: number): boolean {
 	if (kind === "key") return slot === 0;
-	return legacyScopeApplies(legacy.scope, reading.unit) || (legacy.displayUnit !== undefined && typeof legacy.scope === "string" && unitsCompare(legacy.scope, reading.unit));
+	const scope = legacy.scope;
+	if (scope !== undefined && typeof scope !== "string") return false;
+	return thresholdsApplyTo(scope, reading.unit) || (scope !== undefined && legacy.displayUnit !== undefined && unitsCompare(scope, reading.unit));
+}
+
+/** Whether the legacy pair judges a key's first reading, or a dial's
+ * reading: it covers it, and is not off for the unit it was typed in. */
+export function legacyApplies(legacy: LegacyAlertPair, kind: "key" | "dial", reading: Pick<Reading, "unit" | "value">, fahrenheit: boolean): boolean {
+	return legacyCovers(legacy, kind, reading, 0) && (legacy.displayUnit === undefined || unitsCompare(legacy.displayUnit, convertUnit(reading.value, reading.unit, fahrenheit).unit));
 }
 
 /** The `alertRules` entry for a reading and the key it is filed under. */

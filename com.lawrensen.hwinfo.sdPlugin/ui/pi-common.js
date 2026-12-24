@@ -4856,8 +4856,6 @@
 		const trendWindowEl = document.getElementById("trend-window-item");
 		const sensorValueColorsEl = document.getElementById("sensor-value-colors");
 		const barRangeEl = document.getElementById("bar-range");
-		const warnEl = document.getElementById("f-warn");
-		const critEl = document.getElementById("f-crit");
 		const applyView = (value) => {
 			overviewRowsEl.hidden = value !== "overview" && value !== "tworow";
 			if (sensorValueColorsEl !== null) sensorValueColorsEl.hidden = overviewRowsEl.hidden;
@@ -4865,12 +4863,6 @@
 			// Only the two-row view draws row trends.
 			if (trendWindowEl !== null) trendWindowEl.hidden = value !== "tworow";
 			if (barRangeEl !== null) barRangeEl.hidden = value === "tworow" || value === "overview";
-			// The multi-row views draw no bar: alerts tint the row VALUE
-			// there (the dial renderer's alert indicator), so the threshold
-			// placeholders must promise the mechanism the view really has.
-			const single = value !== "tworow" && value !== "overview";
-			setPlaceholder(warnEl, single ? "Off (bar turns amber)" : "Off (row value turns amber)");
-			setPlaceholder(critEl, single ? "Off (bar turns red)" : "Off (row value turns red)");
 		};
 		followSetting("dialView", applyView);
 	}

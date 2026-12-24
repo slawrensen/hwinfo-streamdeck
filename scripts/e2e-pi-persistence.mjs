@@ -2557,9 +2557,9 @@ try {
 
 	// ---- run 8: the dial panel tells the runtime truth -------------------
 	// Custom preset + two touch zones is the dead-tap configuration
-	// (gestures.ts maps the whole strip to left/right), and the overview
-	// view draws no bar for the alert placeholders to promise. The panel
-	// must say both; a zero-write open stays law on this PI too.
+	// (gestures.ts maps the whole strip to left/right), and an alert colors
+	// the reading's number on every view. The panel must say both; a
+	// zero-write open stays law on this PI too.
 	await fetch(`http://127.0.0.1:${HTTP_PORT}/seed/dial`);
 	await cdp("Page.navigate", { url: `http://127.0.0.1:${HTTP_PORT}/ui/sensor-dial.html` });
 	await settlePanel();
@@ -2574,7 +2574,7 @@ try {
 	);
 	check("dial: touch zones are visible under the custom preset", dialTruth.zonesShown === true, JSON.stringify(dialTruth.zonesShown));
 	check("dial: the zones help names the dead tap", typeof dialTruth.zonesHelp === "string" && /tap/i.test(dialTruth.zonesHelp), String(dialTruth.zonesHelp));
-	check("dial: overview alert placeholders promise the row value, not a bar", dialTruth.warnPlaceholder === "Off (row value turns amber)", String(dialTruth.warnPlaceholder));
+	check("dial: an empty limit field says the number turns amber", dialTruth.warnPlaceholder === "Off (number turns amber)", String(dialTruth.warnPlaceholder));
 	// The order is set on the list's toolbar (Earlier, Later), one Tab stop
 	// after the search, no longer by arrows on every chip.
 	check("dial: the rotation help states how the order is set", String(dialTruth.rotationHelp).includes("Earlier and Later set their order"), String(dialTruth.rotationHelp));

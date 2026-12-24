@@ -235,7 +235,7 @@ export type StripEditResultPayload = {
 	/** The group's revision after the request (unchanged when refused). */
 	rev: number;
 	groupId: string | null;
-	/** The group's config in its stored form, or null. */
+	/** The group's config as the panel gets it (panelConfigOf), or null. */
 	config: JsonValue;
 	/** Columns whose dial left the screen before it could be written. */
 	unwritten?: number[];
@@ -295,8 +295,8 @@ export type StripStatePayload = {
 	 * there. "none" is empty or another plugin's action (it cannot tell). */
 	slots: { column: number; state: "joined" | "dormant" | "independent" | "other" | "outside" | "none"; self: boolean; groupId: string | null }[];
 	/** The config a new strip's draft patch applies to (a strip seeded from
-	 * this dial), in its stored form; null off a strip deck and on a running
-	 * strip, whose draft applies to group.config. */
+	 * this dial), as the panel gets it (panelConfigOf); null off a strip deck
+	 * and on a running strip, whose draft applies to group.config. */
 	base: JsonValue;
 	/** The panel draft the plugin remembers for this strip (or a new strip
 	 * on this deck) across member panels; memory only, never a setting. */

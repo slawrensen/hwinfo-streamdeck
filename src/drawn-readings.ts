@@ -40,8 +40,16 @@ export function drawnOnScreen(kind: "key" | "dial", list: () => Iterable<readonl
 	onScreen[kind] = list;
 }
 
+const countOf = (kind: "key" | "dial", drawsOne: (key: string) => boolean): number => [...(onScreen[kind]?.() ?? [])].filter((drawn) => drawn.some((d) => drawsOne(d.key))).length;
+
 /** How many keys and dials on screen draw `key`. */
 export function drawnUses(key: string): { keys: number; dials: number } {
-	const count = (list?: () => Iterable<readonly DrawnKey[]>): number => [...(list?.() ?? [])].filter((drawn) => drawn.some((d) => d.key === key)).length;
-	return { keys: count(onScreen.key), dials: count(onScreen.dial) };
+	const same = (drawn: string): boolean => drawn === key;
+	return { keys: countOf("key", same), dials: countOf("dial", same) };
+}
+
+/** How many keys and dials on screen draw a reading `listed` lacks. */
+export function drawnLacking(listed: Pick<ReadonlyMap<string, unknown>, "has">): number {
+	const lacks = (drawn: string): boolean => !listed.has(drawn);
+	return countOf("key", lacks) + countOf("dial", lacks);
 }

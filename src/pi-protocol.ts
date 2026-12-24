@@ -16,7 +16,7 @@ import { detailProfileFor, type ManagedDetailProfile, type SlotCell } from "./de
 import { previewDetailPage, type DetailPreviewDraft } from "./detail/placement";
 import { deviceCapabilities } from "./devices";
 import { buildSupportReport } from "./diagnostics";
-import { drawnReadingKeys, drawnUses, type DrawnKey } from "./drawn-readings";
+import { drawnLacking, drawnReadingKeys, drawnUses, type DrawnKey } from "./drawn-readings";
 import { handleEditorRequest } from "./editors/editor-runtime";
 import { latestGlobalSettings } from "./global-settings";
 import { globalFieldSignature } from "./global-writer";
@@ -144,11 +144,16 @@ type PreviewPayload = {
 	 * most 8), with where it sits (DrawnKey). Absent when none; the flag
 	 * above still speaks for the first reading alone. */
 	missingKeys?: DrawnKey[];
+	/** How many there are, once that is more than missingKeys carries. */
+	missingCount?: number;
 	/** With missingKeys: how many keys and dials on screen draw the first. */
 	uses?: { keys: number; dials: number };
 	/** The readings of this action that another reading shows in place of
-	 * now (at most 8). Absent when none. */
+	 * now. Absent when none. */
 	standIn?: { from: string; to: string }[];
+	/** With missingKeys or standIn: how many keys and dials on screen draw a
+	 * reading the snapshot does not list, this one included. */
+	lacking?: number;
 	/** With missingKeys or standIn: the basis an editStandIn press sends
 	 * (the signature of the stored readingStandIns). */
 	standInBasis?: string;
@@ -516,7 +521,7 @@ export function buildSensorTree(status: PollerStatus): SensorTreePayload {
 	return payload;
 }
 
-/** Previews carry at most this many missing readings and pairs. */
+/** Previews name at most this many missing readings. */
 const MAX_GUIDE_KEYS = 8;
 /** The basis of the stored readingStandIns, worked out once per stored value. */
 let standInBasis: { of: unknown; signature: string } | undefined;
@@ -539,9 +544,11 @@ function guideFacts(payload: PreviewPayload, snapshot: SensorSnapshot, drawn: re
 	if (missing.length === 0 && standIn.length === 0) return;
 	if (missing.length > 0) {
 		payload.missingKeys = missing.slice(0, MAX_GUIDE_KEYS);
+		if (missing.length > MAX_GUIDE_KEYS) payload.missingCount = missing.length;
 		payload.uses = drawnUses((missing[0] as DrawnKey).key);
 	}
-	if (standIn.length > 0) payload.standIn = standIn.slice(0, MAX_GUIDE_KEYS);
+	if (standIn.length > 0) payload.standIn = standIn;
+	payload.lacking = drawnLacking(snapshot.byKey);
 	if (standInBasis === undefined || standInBasis.of !== stored) standInBasis = { of: stored, signature: globalFieldSignature(stored) };
 	payload.standInBasis = standInBasis.signature;
 }

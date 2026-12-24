@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, it, mock } from "node:test";
 
 import streamDeck from "@elgato/streamdeck";
 
+import { applyStandIns } from "../src/hwinfo/stand-ins";
 import { SensorType, type Reading, type SensorSnapshot } from "../src/hwinfo/types";
 import { PageFill, type PageKey } from "../src/page-fill";
 import { poller, type PollerStatus } from "../src/poller";
@@ -270,6 +271,30 @@ describe("through the action", () => {
 			p.tell(1, { event: "fillKeys", opId: `f-${name}`, scope: "key", readings: [CPU] });
 			assert.equal(tried.face, key.images.at(-1)?.replace("data:image/svg+xml,", ""));
 			assert.doesNotMatch(String(tried.face), / data-art=/, "painted, not a marker");
+		});
+	}
+
+	const OLD = "e0001000:0:1000000"; // the card that left: HWiNFO lists none of it
+	const IN_PLACE: readonly (readonly [string, Doc, Doc])[] = [
+		...LOOKS.map(([name, settings, globals]) => [name, { ...settings, readingKey: OLD }, globals] as const),
+		["the missing reading's own limits and format", { readingKey: OLD, alertRules: { [OLD]: { warn: "35", unit: "°C" } }, readingFormats: { [OLD]: { decimals: "2" } } }, {}],
+		["a second reading that is missing", { readingKey: CPU, secondaryReadingKey: OLD, keyLayout: "dual" }, { keyBackground: "nebula" }]
+	];
+	for (const [name, settings, globals] of IN_PLACE) {
+		it(`the face tried in place of a missing reading is the one the deck gets after the press: ${name}`, () => {
+			applyGlobalThemeSettings(globals);
+			const p = page({ ...settings });
+			const key = p.keys[0] as (typeof p.keys)[number];
+			assert.match(key.images.at(-1) ?? "", /Sensor missing/);
+			const before = key.images.length;
+			const tried = p.tell(0, { event: "tryReading", opId: "t", key: GPU, from: OLD })[0] as Doc;
+			assert.deepEqual([key.images.length, key.saved], [before, []], "trying sends the deck nothing and saves nothing");
+			// The press: the pair is in force, the key's own settings are as they were.
+			status = { ...LIVE, snapshot: applyStandIns(snapshot, [{ from: OLD, to: GPU as string, unit: "°C", sensorType: SensorType.Temperature }]) } as PollerStatus;
+			p.action.onWillAppear({ action: key, payload: { settings: { ...settings }, isInMultiAction: false } } as never);
+			assert.equal(key.images.length, before + 1);
+			assert.doesNotMatch(key.images.at(-1) ?? "", /Sensor missing/);
+			assert.equal(tried.face, key.images.at(-1)?.replace("data:image/svg+xml,", ""));
 		});
 	}
 

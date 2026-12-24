@@ -241,6 +241,8 @@ describe("readings this action draws that HWiNFO does not list", () => {
 		const many = Array.from({ length: 12 }, (_unused, i) => `e0001000:0:10000${(16 + i).toString(16)}`);
 		const p = buildPreview(ok, { readingKey: "cpu:0:0", rotationKeys: many }, false, { kind: "dial" });
 		assert.deepEqual(p.missingKeys?.map((m) => m.key), many.slice(0, 8));
+		assert.equal(p.missingCount, 12, "and how many there are, once that is more");
+		assert.equal(buildPreview(ok, { readingKey: "cpu:0:0", rotationKeys: many.slice(0, 8) }, false, { kind: "dial" }).missingCount, undefined);
 	});
 
 	it("counts the keys and dials on screen that draw the first of them", () => {
@@ -248,11 +250,22 @@ describe("readings this action draws that HWiNFO does not list", () => {
 		drawnOnScreen("dial", () => [drawnReadingKeys("dial", { readingKey: "cpu:0:0", rotationKeys: [GONE[0]] }), drawnReadingKeys("dial", { readingKey: GONE[0] }, ["cpu:0:0"])]);
 		try {
 			const dual = { readingKey: GONE[0], secondaryReadingKey: GONE[1], keyLayout: "dual" };
-			assert.deepEqual(buildPreview(ok, dual, true, { kind: "key" }).uses, { keys: 2, dials: 1 });
+			const p = buildPreview(ok, dual, true, { kind: "key" });
+			assert.deepEqual(p.uses, { keys: 2, dials: 1 });
+			assert.equal(p.lacking, 4, "three keys and a dial draw a reading that is not listed, whichever it is");
 		} finally {
 			drawnOnScreen("key", () => []);
 			drawnOnScreen("dial", () => []);
 		}
+	});
+
+	it("names every pair in force for this action, however many", () => {
+		const many = Array.from({ length: 12 }, (_unused, i) => `e0001000:0:10000${(16 + i).toString(16)}`);
+		const listed = new Map([...snapshot.byKey, [NEW, reading(NEW, 44, "°C", "GPU Temperature")]]);
+		const shown: PollerStatus = { state: "ok", source: "shared-memory", snapshot: applyStandIns({ ...snapshot, byKey: listed }, many.map((from) => ({ from, to: NEW, unit: "°C", sensorType: 1 }))) };
+		const p = buildPreview(shown, { readingKey: "cpu:0:0", rotationKeys: many }, false, { kind: "dial" });
+		assert.deepEqual(p.standIn?.map((pair) => pair.from), many, "the row a press just made is always among them");
+		assert.equal(p.lacking, 0);
 	});
 
 	it("names the pairs in force for this action, and the tree names every pair apart from a row's keys", () => {

@@ -33,7 +33,7 @@ import { boundedFace, buildThemesPayload, forgetPanelFace, handlePiRequest, push
 import { poller, type PollerStatus } from "../poller";
 import { savedLabelOf } from "../saved-as";
 import { sortedJson } from "../sorted-json";
-import { runKeysOf } from "../hwinfo/stand-ins";
+import { runKeysOf, withStandIn } from "../hwinfo/stand-ins";
 import type { Reading, SensorSnapshot } from "../hwinfo/types";
 import { convertUnit, isStatMode, nextStatMode, parseThreshold, readingStatBadge, sharedStatBadge, statValue, type AlertLevel, type DecimalsSetting, type StatMode } from "../ui/format";
 import { computeGauge, drawnZones, ZONE_BG_BLEND } from "../ui/gauge";
@@ -668,16 +668,19 @@ export class SensorReadingAction extends SingletonAction<ReadingSettings> {
 		handlePiRequest(payload);
 	}
 
-	/** The face a key would show with `key` as its reading, for the panel's
-	 * header: the one a pick of it would draw, sent nowhere else. */
-	private tryReading(contextId: string, { key, opId }: JsonObject): void {
+	/** The face a key would show with `key` as its reading, or with `key`
+	 * shown in place of the missing reading `from`, for the panel's header:
+	 * the one the press would draw, sent nowhere else. */
+	private tryReading(contextId: string, { key, from, opId }: JsonObject): void {
 		const act = this.actionById(contextId);
 		const state = this.instances.get(contextId);
 		const status = poller.getStatus();
 		const face =
 			act === undefined || state === undefined || status.state !== "ok" || typeof key !== "string" || !status.snapshot.byKey.has(key)
 				? ""
-				: this.faceOf(act, { ...state, settings: { ...state.settings, readingKey: key } }, status, undefined);
+				: typeof from === "string"
+					? this.faceOf(act, state, { ...status, snapshot: withStandIn(status.snapshot, from, key) }, undefined)
+					: this.faceOf(act, { ...state, settings: { ...state.settings, readingKey: key } }, status, undefined);
 		void streamDeck.ui.sendToPropertyInspector({ event: "triedReading", context: contextId, opId: opId ?? null, key: key ?? null, face: boundedFace(face) });
 	}
 

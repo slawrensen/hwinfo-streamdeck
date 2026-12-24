@@ -12,12 +12,14 @@ import { readdirSync, readFileSync } from "node:fs";
 import { afterEach, describe, it, mock } from "node:test";
 
 import { SensorDialAction, type DialSettings, type InstanceState } from "../src/actions/sensor-dial";
+import { dispatchDialCommand, type ControlCommandId } from "../src/commands";
 import type { Reading, SensorSnapshot } from "../src/hwinfo/types";
 import { poller, type PollerStatus } from "../src/poller";
 
 type Hints = { rotate?: string; push?: string; touch?: string; longTouch?: string };
 
-type TraceEvent = {
+/** What a person does to one dial, and what the app says about it. */
+type DialEvent = {
 	context: string;
 	event: "dialDown" | "dialUp" | "dialRotate" | "touchTap" | "willAppear" | "willDisappear" | "deviceDisconnect" | "deviceReconnect";
 	mono: number;
@@ -26,6 +28,10 @@ type TraceEvent = {
 	hold?: boolean;
 	tapX?: number;
 };
+
+/** What moves dials with no hand on them, which the recorder does not write:
+ * a new set of readings (50 each but for `values`), and a Control key. */
+type HandsOffEvent = { event: "tick"; mono: number; values?: Record<string, number> } | { event: "control"; mono: number; command: ControlCommandId; target: string };
 
 /** What a dial has done by the end of its trace. A trace names the fields it
  * holds; one this file does not know fails it. */
@@ -37,6 +43,8 @@ type Outcome = {
 	statMode?: string;
 	paused?: boolean;
 	pinned?: boolean;
+	/** The session min and max it holds for the readings named. */
+	sessions?: Record<string, { min: number; max: number }>;
 	/** The gesture hints it last sent for the app to show; null asks the app
 	 * for the manifest's own words. */
 	hints?: Hints | null;
@@ -46,15 +54,16 @@ type TraceFixture = {
 	name: string;
 	description?: string;
 	contexts: Record<string, { settings: DialSettings; device: string }>;
-	events: TraceEvent[];
+	events: (DialEvent | HandsOffEvent)[];
 	expect: Record<string, Outcome>;
 };
 
 /** Two sensors with two readings each, and one with a single reading. */
-function standardSnapshot(): SensorSnapshot {
-	const reading = (key: string, sensorIndex: number): Reading => ({ key, type: 1, sensorIndex, id: 0, label: key, unit: "°C", value: 50, valueMin: 40, valueMax: 60, valueAvg: 50 });
+function readingsAt(pollTime: number, values: Record<string, number> = {}): PollerStatus {
+	const reading = (key: string, sensorIndex: number): Reading => ({ key, type: 1, sensorIndex, id: 0, label: key, unit: "°C", value: values[key] ?? 50, valueMin: 40, valueMax: 60, valueAvg: 50 });
 	const readings = [reading("a:0:1", 0), reading("a:0:2", 0), reading("b:0:1", 1), reading("b:0:2", 1), reading("c:0:1", 2)];
-	return { pollTime: 0, version: 1, revision: 1, sensors: [], readings, byKey: new Map(readings.map((r) => [r.key, r])) };
+	const snapshot: SensorSnapshot = { pollTime, version: 1, revision: 1, sensors: [], readings, byKey: new Map(readings.map((r) => [r.key, r])) };
+	return { state: "ok", snapshot, source: "shared-memory" };
 }
 
 /** The action's own members the rig reads: its dials on and off screen, and
@@ -69,9 +78,10 @@ type Seam = {
  * trace holds it to. */
 async function replay(fixture: TraceFixture): Promise<Record<string, Outcome>> {
 	let mono = 0;
-	const status: PollerStatus = { state: "ok", snapshot: standardSnapshot(), source: "shared-memory" };
+	let status = readingsAt(0);
+	const tickListeners: ((status: PollerStatus) => void)[] = [];
 	mock.method(performance, "now", () => mono);
-	mock.method(poller, "onTick", () => {});
+	mock.method(poller, "onTick", (listener: (status: PollerStatus) => void) => tickListeners.push(listener));
 	mock.method(poller, "retain", () => {});
 	mock.method(poller, "release", () => {});
 	mock.method(poller, "getStatus", () => status);
@@ -151,9 +161,19 @@ async function replay(fixture: TraceFixture): Promise<Record<string, Outcome>> {
 			case "touchTap":
 				await action.onTouchTap(sent(e.context, { hold: e.hold === true, tapPos: [e.tapX ?? 100, 50] }));
 				break;
+			case "tick":
+				status = readingsAt(mono, e.values);
+				for (const listener of tickListeners) listener(status);
+				break;
+			case "control":
+				dispatchDialCommand({ command: e.command, target: e.target, scope: "current" });
+				break;
 			default:
 				assert.fail(`no such event: ${JSON.stringify(e)}`);
 		}
+		// Events reach the plugin one at a time: what this one started (a
+		// settings write, the face after it) settles before the next.
+		await new Promise((resolve) => setImmediate(resolve));
 	}
 	for (const { overlayTimer } of seam.instances.values()) if (overlayTimer !== null) clearTimeout(overlayTimer);
 
@@ -167,6 +187,12 @@ async function replay(fixture: TraceFixture): Promise<Record<string, Outcome>> {
 			statMode: state.statMode,
 			paused: state.cyclePaused,
 			pinned: state.pinned,
+			sessions: Object.fromEntries(
+				Object.keys(expected.sessions ?? {}).map((key) => {
+					const session = state.stats.get(key);
+					return [key, { min: session?.min ?? NaN, max: session?.max ?? NaN }];
+				})
+			),
 			hints: dial.hints
 		};
 		return Object.fromEntries(Object.keys(expected).map((field) => [field, all[field as keyof Outcome]]));

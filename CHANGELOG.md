@@ -115,6 +115,9 @@ Checked so far:
   says. The missing reading there was made up; no graphics card was changed.
 - The update from 1.8.0 in the same app: every saved key and dial kept its
   settings, 2,995 of them.
+- Next to 1.8.0 under a mock Stream Deck app, CPU and memory are the same
+  within the noise of the runs, and so are the pictures the plugin sends
+  (PERF.md, 2026-12-24).
 - Stream Deck 8.0 and HWiNFO 8.70 are untested.
 - `hwsm.node` is the 1.8.0 file, byte for byte.
 

@@ -110,9 +110,10 @@ Changing the plugin's **Read every** interval (Advanced, Connection) *does* clea
 
 [PERF.md](https://github.com/slawrensen/hwinfo-streamdeck/blob/main/PERF.md) records the build, hardware, harness and conditions for measurements. These are recorded results from live pages at a one-second poll, not a guarantee for another build or machine:
 
-- **CPU:** 0.21% of one core over a 106.7-hour field run of 1.7.1 on my + XL.
-- **Memory:** 45 to 53 MB RSS over the 24-hour 1.7.0 soak, and 64.4 to 64.9 MB private bytes in the 1.7.1 runs, flat across the soaks. PERF.md carries the measured slopes.
-- These are 1.7.x figures. 1.8 keeps timed history for time windows and strip graphs, capped at 2 MiB plus a separate 768 KiB for Group and Ambient strip graphs. A bench comparison of the 1.8 candidate's plugin process with 1.7.1 under a mock Stream Deck app (PERF.md, "memory follow-up", 2026-10-25) measured 0.25% of one core against 0.21% on a deck with live HWiNFO readings, and 64.3 MB private bytes against 67.0 MB with a full 15-minute time window. A 48-hour soak of the 1.8 plugin on my decks logged no warnings or errors and held 184 to 185 handles, at 0.22% of one core and 64.7 to 68.0 MB private bytes in hourly means (PERF.md, 2026-11-11). Under the same mock app, a strip showing a Group or Ambient graph held about 99 MB private bytes before a fix in 1.8 and about 71 MB after it, at 0.48% of one core against 0.30% (PERF.md, 2026-10-27).
+- **CPU:** 0.22% of one core over a 48-hour run of 1.8 on my + XL and a 15-key Stream Deck (PERF.md, 2026-11-11).
+- **Memory:** 64.7 to 68.0 MB private bytes in that run, in hourly means.
+- **1.9:** the same as 1.8.0, measured side by side under a mock Stream Deck app: 0.24% of one core with 36 keys and six dials (PERF.md, 2026-12-24).
+- **Graphs over time:** the history behind time windows and strip graphs is capped at 2 MiB, plus 768 KiB for Group and Ambient strip graphs. Under the same mock app, a deck with a full 15-minute time window held 64.3 MB private bytes against 67.0 MB on 1.7.1 (PERF.md, 2026-10-25), and a strip with a Group or Ambient graph about 71 MB at 0.48% of one core (PERF.md, 2026-10-27).
 
 Source choice and the number of ticked Gadget readings affect scan cost. Visible keys add rendering work. With no Sensor Reading key or Sensor Dial visible, source polling stops and no source reads happen; the process still maintains its Stream Deck connection.
 

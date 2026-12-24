@@ -129,6 +129,10 @@ self.hwShell = (() => {
 			// it is (pi-model.js createGlobalsGuard().explicit).
 			const chosen = globalsGuard.explicit(doc);
 			if (isDoc(chosen)) state.globals = chosen;
+			// An edit of a list still waiting for its answer was made before this
+			// choice: whenever the answer comes, it must not put that edit back.
+			for (const finish of [...applies.values()]) finish(null);
+			lateApplies.clear();
 			emit("globals", { origin: "local" });
 			state.globalWrites += 1;
 			return setGlobals(chosen);

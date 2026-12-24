@@ -25,6 +25,7 @@ import { compose } from "../../src/actions/sensor-reading.ts";
 import { immediateKeyView, keyAlertPanelOf, NORMAL_VIEW } from "../../src/alerts/key-alerts.ts";
 import { composeDialSvg } from "../../src/actions/sensor-dial.ts";
 import { CalcEditor } from "../../src/editors/calc-editor.ts";
+import { drawnOnScreen, drawnReadingKeys } from "../../src/drawn-readings.ts";
 import { EditorService } from "../../src/editors/editor-service.ts";
 import { LinkEditor } from "../../src/editors/link-editor.ts";
 import { StandInEditor } from "../../src/editors/stand-in-editor.ts";
@@ -32,7 +33,7 @@ import { GlobalSettingsWriter } from "../../src/global-writer.ts";
 import { mintCalculatedId, parseCalculatedReadings, withCalculatedReadings } from "../../src/hwinfo/calculated.ts";
 import { ReadingCatalog } from "../../src/hwinfo/link-pairing.ts";
 import { applyReadingLinks, parseReadingLinks } from "../../src/hwinfo/reading-links.ts";
-import { applyStandIns, parseStandIns } from "../../src/hwinfo/stand-ins.ts";
+import { applyStandIns, parseStandIns, withStandIn } from "../../src/hwinfo/stand-ins.ts";
 import { HwinfoError } from "../../src/hwinfo/types.ts";
 import { PageFill } from "../../src/page-fill.ts";
 import { PanelFoldMemory, panelKindOf } from "../../src/panel-folds.ts";
@@ -119,9 +120,14 @@ export async function startPiSim({ httpPort, wsPort, tickMs = 0, extraRoutes = {
 		 * panel's own key sits at column 0, row 0. Set per fixture through
 		 * setFixture's overrides.keysBeside. */
 		keysBeside: {},
+		/** The settings of the deck's other Sensor Dials, for the count of
+		 * keys and dials on screen (a strip fixture has dials of its own).
+		 * Set per fixture through setFixture's overrides.dialsBeside. */
+		dialsBeside: [],
 		/** Settings the plugin wrote (a fill, its undo), in order. */
 		pluginWrites: [],
-		/** While true the plugin answers no fill, as one that restarts. */
+		/** While true the plugin answers no press of the guide, as one that
+		 * restarts. */
 		muteFill: false,
 		/** A fixture with `strip` gets the plugin's real strip runtime over a
 		 * simulated deck of Sensor Dials (pi-strip-sim.mjs); else null. */
@@ -150,17 +156,24 @@ export async function startPiSim({ httpPort, wsPort, tickMs = 0, extraRoutes = {
 	// older fixture renders as before.
 	const linked = (snapshot) => applyStandIns(applyReadingLinks(snapshot, parseReadingLinks(sim.globals.readingLinks), 0), parseStandIns(sim.globals.readingStandIns));
 	const derived = (snapshot) => withCalculatedReadings(linked(snapshot), parseCalculatedReadings(sim.globals.calculatedReadings));
+	sim.derived = derived;
 	const status = () => statusFor(sim.data, derived(sim.snapshot));
 	// The plugin side's serialized global-settings writer: the Reading links
 	// and Calculated readings editors commit through it. A commit writes the
 	// sim's shared document as the plugin would; the host does not pass it on
-	// to the open panel (the model the editors were built for).
+	// to the open panel (the model the editors were built for). The plugin
+	// draws what it changed before it answers, so the preview goes first.
 	const pluginWriter = new GlobalSettingsWriter({
 		read: async () => structuredClone(sim.globals),
 		write: async (doc) => {
 			sim.globals = structuredClone(doc);
+			sim.pushPreview();
 		}
 	});
+	// What the two action classes say they draw on screen.
+	const isPage = (kind) => PAGES[sim.page]?.kind === kind;
+	drawnOnScreen("key", () => (isPage("key") ? [sim.settings] : []).concat(Object.values(sim.keysBeside).map((key) => key.settings)).map((settings) => drawnReadingKeys("key", settings)));
+	drawnOnScreen("dial", () => (sim.strip === null ? (isPage("dial") ? [sim.settings] : []).concat(sim.dialsBeside).map((settings) => drawnReadingKeys("dial", settings)) : [...sim.strip.settings].map(([id, settings]) => drawnReadingKeys("dial", settings, sim.strip.ctl.readingKeysOf(id)))));
 	// The Reading links and Calculated readings editors, answered by the
 	// production modules over the fixture. The other provider cannot be
 	// read here.
@@ -232,7 +245,7 @@ export async function startPiSim({ httpPort, wsPort, tickMs = 0, extraRoutes = {
 		const kind = PAGES[sim.page]?.kind;
 		if (kind !== "key" && kind !== "dial") return;
 		const strip = kind === "dial" ? sim.strip?.previewOf() : undefined;
-		toPi(buildPreview(status(), sim.settings, kind === "key", { context: sim.context, face: face(), kind, holding: sim.data === "holding", standIns: sim.globals.readingStandIns, ...(kind === "key" ? keyExtras() : {}), ...(strip === undefined ? {} : { strip }) }));
+		toPi(buildPreview(status(), sim.settings, kind === "key", { context: sim.context, face: face(), kind, holding: sim.data === "holding", standIns: sim.globals.readingStandIns, ...(kind === "key" ? keyExtras() : {}), stripKeys: sim.strip?.ctl.readingKeysOf(sim.context), ...(strip === undefined ? {} : { strip }) }));
 	};
 	/** What the key action adds to its preview: the alert path (compared
 	 * once, as a key shows it at "Alert after: Immediately"), from the
@@ -254,12 +267,14 @@ export async function startPiSim({ httpPort, wsPort, tickMs = 0, extraRoutes = {
 		},
 		now: () => performance.now()
 	});
-	/** Answers the empty key's card: a fill, an undo, a reading tried. */
+	/** Answers the guide's cards: a fill, an undo, a reading tried. */
 	const answerCard = (payload) => {
 		if (sim.muteFill) return payload?.event === "fillKeys" || payload?.event === "undoFill";
 		if (payload?.event === "tryReading") {
 			const st = status();
-			toPi({ event: "triedReading", context: sim.context, opId: payload.opId, key: payload.key, face: st.state === "ok" ? compose({ ...sim.settings, readingKey: payload.key }, st) : "" });
+			const { opId, key, from } = payload;
+			const tried = () => (from === undefined ? compose({ ...sim.settings, readingKey: key }, st) : compose(sim.settings, { ...st, snapshot: withStandIn(st.snapshot, from, key) }));
+			toPi({ event: "triedReading", context: sim.context, opId, key, face: st.state === "ok" ? tried() : "" });
 			return true;
 		}
 		const answer = pageFill.answer(sim.context, payload ?? {}, status());
@@ -307,6 +322,7 @@ export async function startPiSim({ httpPort, wsPort, tickMs = 0, extraRoutes = {
 		sim.detailPlacement = overrides.detailPlacement ?? null;
 		sim.ownLooks = overrides.ownLooks ?? null;
 		sim.keysBeside = structuredClone(overrides.keysBeside ?? {});
+		sim.dialsBeside = structuredClone(overrides.dialsBeside ?? []);
 		sim.muteFill = false;
 		if (overrides.keepUndo !== true) pageFill.deviceGone("dev1");
 		sim.pluginWrites.length = 0;
@@ -385,6 +401,7 @@ export async function startPiSim({ httpPort, wsPort, tickMs = 0, extraRoutes = {
 						else if (event === "getSupportReport") toPi({ event: "supportReport", requestId: msg.payload.requestId, report: "(simulated support report)" });
 						else if (event === "getPreview") sim.pushPreview();
 						else if (event === "getOwnLooks") toPi({ event: "ownLooks", ...(sim.ownLooks ?? NO_OWN_LOOKS) });
+						else if (sim.muteFill && event === "editStandIn") return;
 						else if (editors.handle(msg.payload ?? {})) return;
 						else if (typeof event === "string" && event.startsWith("strip")) sim.strip?.request(msg.payload);
 						else if (event === "getPanelFolds" || event === "setPanelFolds") {

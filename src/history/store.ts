@@ -192,6 +192,9 @@ export interface Segment {
 	readonly brief?: true;
 }
 
+/** What a saved key stands for: a measurement in one unit and type. */
+export type Standing = Pick<Segment, "identity" | "unit" | "type">;
+
 type Tiers = [BucketRing | null, BucketRing | null, BucketRing | null];
 
 interface Series {
@@ -204,6 +207,11 @@ interface Series {
 	readonly consumers: Map<string, ReadonlySet<TierIndex>>;
 	open: Segment | null;
 	readonly closed: Segment[];
+	/** With no run open: what the last snapshot that published the saved
+	 * key said it stands for. The newest recorded run can be another
+	 * reading's (the key was re-paired, or its unit was rewritten, and no
+	 * sample has arrived since); a view draws by this, not by that run. */
+	stands?: Standing;
 	nextOrdinal: number;
 	lastValue: number;
 	/** The newest sample's evidence age (NaN before the first sample). */
@@ -309,15 +317,29 @@ export class HistoryStore implements HistoryReader {
 	 * saved key now stands for another measurement (or none). No samples. */
 	realign(snapshot: SensorSnapshot, source: SnapshotSource): void {
 		for (const series of this.series.values()) {
-			if (series.open === null) continue;
 			const reading = snapshot.byKey.get(series.savedKey);
-			if (reading === undefined || !Number.isFinite(reading.value)) {
-				this.close(series, "missing");
-				continue;
+			if (series.open !== null) {
+				const why = reading === undefined || !Number.isFinite(reading.value) ? "missing" : identityBreak(series.open, reading, source);
+				if (why !== undefined) this.close(series, why);
 			}
-			const why = identityBreak(series.open, reading, source);
-			if (why !== undefined) this.close(series, why);
+			this.noteStanding(series, reading);
 		}
+	}
+
+	/** Keeps Series.stands. A face names the reading the snapshot gives for
+	 * its saved key at once, so its history must follow at once too: the
+	 * frames before the next sample would otherwise draw the last recorded
+	 * run, its low and its high under another reading's name. A reading
+	 * with no number yet still says what the key stands for; a key the
+	 * snapshot does not publish keeps what it last stood for. */
+	private noteStanding(series: Series, reading: Reading | undefined): void {
+		if (series.open !== null || reading === undefined) return;
+		const identity = measurementIdentityOf(reading);
+		const was = series.stands;
+		if (was !== undefined && was.identity === identity && was.unit === reading.unit && was.type === reading.type) return;
+		series.stands = { identity, unit: reading.unit, type: reading.type };
+		series.revision++;
+		this.rev++;
 	}
 
 	ingest(tick: HistoryTick): void {
@@ -344,12 +366,14 @@ export class HistoryStore implements HistoryReader {
 			const reading = tick.snapshot.byKey.get(series.savedKey);
 			if (reading === undefined || !Number.isFinite(reading.value)) {
 				this.close(series, "missing");
+				this.noteStanding(series, reading);
 				continue;
 			}
 			if (series.open !== null) {
 				const why = identityBreak(series.open, reading, tick.source);
 				if (why !== undefined) this.close(series, why);
 			}
+			this.noteStanding(series, reading);
 			if (!tick.evidence) continue;
 			// The 1.7.1 dedupe: a same-value repeat under an unchanged stamp
 			// is the same observation read twice.
@@ -425,7 +449,7 @@ export class HistoryStore implements HistoryReader {
 		// repaints every tick while the data holds still).
 		const cached = ring.lastView;
 		if (cached !== null && cached.revision === series.revision && cached.width === width && Object.is(cached.now, now) && sameKeys(cached.linkedKeys, linkedKeys)) return cached.view;
-		const view = buildView({ ring, windowMs: spec.windowMs, open: series.open, closed: series.closed, revision: series.revision }, width, now, linkedKeys);
+		const view = buildView({ ring, windowMs: spec.windowMs, open: series.open, closed: series.closed, stands: series.stands, revision: series.revision }, width, now, linkedKeys);
 		ring.lastView = { revision: series.revision, width, now, linkedKeys: linkedKeys === undefined ? undefined : [...linkedKeys], view };
 		return view;
 	}

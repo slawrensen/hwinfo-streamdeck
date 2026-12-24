@@ -8,14 +8,14 @@
 // and rings dedupe on producer evidence, and a ring or session ends only
 // for a saved key that now stands for a different measurement.
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it, mock } from "node:test";
 
 import { HwinfoError, SensorType, type Reading, type SensorSnapshot } from "../src/hwinfo/types";
 import { poller, type PollerStatus } from "../src/poller";
 import { SessionStatsStore } from "../src/stats";
 
 type Provider = { source: "shared-memory" | "gadget"; read(): SensorSnapshot | null; close(): void };
-type Subject = Pick<typeof poller, "setReadingLinks" | "getStatus" | "onTick" | "subscribeSeries" | "getSeries"> & {
+type Subject = Pick<typeof poller, "setReadingLinks" | "getStatus" | "onTick" | "subscribeSeries" | "getSeries" | "history" | "setSourceMode"> & {
 	openProvider(): Provider;
 	tick(): void;
 	lastAdvanceAt: number;
@@ -215,5 +215,102 @@ describe("a pairing edit is not evidence", () => {
 		pollTime = 102;
 		s.tick();
 		assert.deepEqual([...(s.getSeries(G) ?? [])], [70], "the ring ended its old segment and holds only the new measurement");
+	});
+});
+
+// A Trend window is kept under the SAVED key. When a pairing edit makes that
+// key stand for another reading, the frames drawn before the next read name
+// the new reading, so they may not draw the old one's line, low or high.
+// "Test Temp" reads 40 then 41 and "Other Temp" reads 70 at every read, so
+// nothing that names Other Temp may show a 40 or a 41.
+describe("the first frames after a pairing edit draw only the reading the saved key now stands for", () => {
+	// A hand-moved monotonic clock, so each read has its own second.
+	let mono = 0;
+	let clock: ReturnType<typeof mock.method> | null = null;
+	beforeEach(() => {
+		mono = 500_000;
+		clock = mock.method(performance, "now", () => mono);
+	});
+	afterEach(() => {
+		clock?.mock.restore();
+		clock = null;
+	});
+
+	/** What a face draws for `key` right now: the reading it names, and that
+	 * key's 1 minute history as the faces ask for it (with the reading's
+	 * confirmed aliases). */
+	function face(s: Subject, key: string): { names: string | undefined; value: number | undefined; line: number[]; low: number | undefined; high: number | undefined; hidden: string[] } {
+		const status = s.getStatus();
+		const reading = status.state === "unavailable" ? undefined : status.snapshot.byKey.get(key);
+		const history = s.history.view(key, "1m", 60, mono + 500, reading?.linkedKeys);
+		return { names: reading?.label, value: reading?.value, line: [...(history?.cols.last ?? [])], low: history?.extent?.min, high: history?.extent?.max, hidden: (history?.hidden ?? []).map((h) => h.reason) };
+	}
+
+	/** The saved key has read Test Temp at 40, then 41, two seconds apart. */
+	function paired(savedKey: string, links: unknown[]): { s: Subject; read(value: number): void; reads(): number } {
+		const s = isolated();
+		s.setReadingLinks(links);
+		let pollTime = 100;
+		let value = 40;
+		let reads = 0;
+		s.openProvider = () => ({ source: "shared-memory", read: () => (reads++, snap(pollTime, value)), close() {} });
+		s.history.setInterest("face", [{ savedKey, window: "1m" }]);
+		const read = (next: number): void => {
+			mono += 2000;
+			value = next;
+			pollTime++;
+			s.tick();
+		};
+		s.tick();
+		read(41);
+		return { s, read, reads: () => reads };
+	}
+
+	it("re-paired in one commit: Other Temp at 70 with no line, low or high of Test Temp", () => {
+		const { s, read, reads } = paired(G, [A]);
+		assert.deepEqual(face(s, G), { names: "Test Temp", value: 41, line: [40, 41], low: 40, high: 41, hidden: [] });
+		const before = reads();
+		s.setReadingLinks([REPAIRED]);
+		assert.equal(reads(), before, "the commit read nothing");
+		assert.deepEqual(face(s, G), { names: "Other Temp", value: 70, line: [], low: undefined, high: undefined, hidden: ["binding"] });
+		read(41);
+		assert.deepEqual(face(s, G), { names: "Other Temp", value: 70, line: [70], low: 70, high: 70, hidden: ["binding"] }, "and the next read starts its own line");
+	});
+
+	it("unlinked, two reads, then linked to Other Temp (what the links panel does): the same", () => {
+		const { s, read, reads } = paired(G, [A]);
+		s.setReadingLinks([]);
+		assert.equal(face(s, G).names, undefined, "unpaired, the key names no reading");
+		read(41);
+		read(41);
+		const before = reads();
+		s.setReadingLinks([REPAIRED]);
+		assert.equal(reads(), before, "the commit read nothing");
+		assert.deepEqual(face(s, G), { names: "Other Temp", value: 70, line: [], low: undefined, high: undefined, hidden: ["binding"] });
+	});
+
+	it("counterexample: a pair added for the same measurement keeps its line, low and high", () => {
+		const { s, reads } = paired(SM, []);
+		const before = reads();
+		s.setReadingLinks([A]);
+		assert.equal(reads(), before);
+		assert.deepEqual(face(s, SM), { names: "Test Temp", value: 41, line: [40, 41], low: 40, high: 41, hidden: [] });
+		assert.deepEqual(face(s, G), { names: "Test Temp", value: 41, line: [], low: undefined, high: undefined, hidden: [] }, "the alias has no history of its own: nothing was kept under it");
+	});
+
+	it("a confirmed pair's source switch keeps its line: Shared Memory to a cold Gadget, then a pairing edit elsewhere", () => {
+		const { s } = paired(SM, [A]);
+		// Auto fell back to Gadget, where the pair's other end carries the
+		// measurement. Its first read is cold (no change seen yet).
+		const g: Reading = { key: G, type: SensorType.Temperature, sensorIndex: 0, id: 0, label: "Test Temp", unit: "°C", value: 41, valueMin: 41, valueMax: 41, valueAvg: 41 };
+		const cold: SensorSnapshot = { pollTime: 0, freshnessRevision: 0, version: 1, revision: 1, sensors: [{ index: 0, id: 0, instance: 0, name: "Test Source" }], readings: [g], byKey: new Map([[G, g]]) };
+		s.openProvider = () => ({ source: "gadget", read: () => cold, close() {} });
+		s.setSourceMode("gadget");
+		s.tick();
+		assert.equal(s.getStatus().state, "stale", "precondition: a cold Gadget read");
+		assert.deepEqual(face(s, SM), { names: "Test Temp", value: 41, line: [40, 41], low: 40, high: 41, hidden: [] });
+		// Another pair is confirmed: every held reading is republished.
+		s.setReadingLinks([A, C]);
+		assert.deepEqual(face(s, SM), { names: "Test Temp", value: 41, line: [40, 41], low: 40, high: 41, hidden: [] }, "the saved key still stands for the same measurement, through its pair");
 	});
 });

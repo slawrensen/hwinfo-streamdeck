@@ -199,15 +199,23 @@ describe("gaps end a segment at its last sample", () => {
 		assert.deepEqual(view?.segments.map((s) => [s.source, s.endReason ?? null]), [["shared-memory", "source"], ["gadget", null]]);
 	});
 
-	it("an identity change on a tick without evidence closes the run and adds nothing", () => {
+	it("an identity change on a tick without evidence closes the run, adds nothing and stops drawing it", () => {
 		const f = fixture();
 		f.sample(10_000, 40);
 		const before = f.store.view(KEY, "1m", 60, 12_000);
 		f.sample(11_000, 41, { unit: "°F" }, { evidence: false });
 		const after = f.store.view(KEY, "1m", 60, 12_000);
 		assert.equal(before?.segments[0]?.open, true);
-		assert.equal(after?.segments[0]?.endReason, "unit");
-		assert.equal(after?.cols.n, 1);
+		// Through 1.8 this view still drew the °C run, scale and all, until
+		// the first °F sample arrived: a °C line and its low and high under
+		// a reading the face already prints in °F. The reading is in °F
+		// from this tick, so the °C run is left out from this tick, as it
+		// always was from the next sample on.
+		assert.deepEqual(after?.hidden.map((h) => h.reason), ["unit"]);
+		assert.equal(after?.segments.length, 0);
+		assert.equal(after?.cols.n, 0, "no sample was added, and the °C one is not this reading's");
+		assert.equal(after?.extent, null);
+		assert.equal(after?.unit, "°F");
 	});
 
 	it("only the last closed segments are remembered; older entries stop drawing", () => {
@@ -326,17 +334,166 @@ describe("tick gaps, sleep, wake and page flips", () => {
 		assert.deepEqual(g.store.view(KEY, "1m", 60, 27_000)?.segments.map((s) => s.endReason ?? null), ["sleep", null], "a sleep right after a change still ends the run (16 s exceeds 3 x 5 s)");
 	});
 
-	it("realign after a pairing change ends a re-bound run and adds no sample", () => {
+	it("realign after a pairing change ends a re-bound run, adds no sample and stops drawing it", () => {
 		const f = fixture();
 		f.sample(10_000, 50);
 		const revision = f.store.revision;
 		f.store.realign(snap(reading(KEY, 50, { aliasOf: "g:CPU:Temp" })), "shared-memory");
 		const view = f.store.view(KEY, "1m", 60, 11_000);
-		assert.equal(view?.cols.n, 1);
-		assert.equal(f.store.revision, revision + 1, "the close is the only change");
-		assert.equal(view?.hidden[0]?.reason ?? view?.segments[0]?.endReason, "binding");
+		// Through 1.8 the ended run stayed in this view (one column, the
+		// run's own scale) until the next sample: the old measurement's line
+		// under the new one's name. It is another measurement's from the
+		// commit on, so it is left out from the commit on.
+		assert.equal(view?.cols.n, 0, "no sample was added, and the old one is not this reading's");
+		assert.deepEqual(view?.hidden.map((h) => h.reason), ["binding"]);
+		assert.equal(view?.segments.length, 0);
+		assert.ok(f.store.revision > revision, "consumers are told to repaint");
+		const told = f.store.revision;
 		f.store.realign(snap(), "shared-memory");
-		assert.equal(f.store.revision, revision + 1, "nothing open, nothing to end");
+		assert.equal(f.store.revision, told, "nothing open, nothing to end");
+		f.store.realign(snap(reading(KEY, 51, { aliasOf: "g:CPU:Temp" })), "shared-memory");
+		assert.equal(f.store.revision, told, "the same meaning again changes nothing");
+	});
+});
+
+describe("with no run open, a view draws the reading the saved key stands for now", () => {
+	// Independent expectation: a face names the reading the snapshot gives
+	// for its saved key. What the store recorded under that key for another
+	// measurement, another unit or another type is not that reading's past,
+	// from the first frame after the change, not only from the next sample.
+	const OTHER = { aliasOf: "other:0:9", label: "Other Temp" };
+	const drawn = (view: HistoryView | undefined): number[] => [...(view?.cols.last ?? [])];
+
+	it("re-paired in one commit: the old measurement's samples, low and high are gone before any new sample", () => {
+		const f = fixture();
+		f.sample(10_000, 40);
+		f.sample(12_000, 41);
+		f.store.realign(snap(reading(KEY, 70, OTHER)), "shared-memory");
+		const first = f.store.view(KEY, "1m", 60, 12_500);
+		assert.deepEqual(drawn(first), [], "40 and 41 were never Other Temp's");
+		assert.equal(first?.extent, null, "so no low or high is printed for it");
+		assert.deepEqual(first?.hidden.map((h) => h.reason), ["binding"]);
+		assert.equal(first?.lastSampleAgeMs, null, "nothing of Other Temp is recorded yet");
+		f.sample(14_000, 70, OTHER);
+		const next = f.store.view(KEY, "1m", 60, 14_500);
+		assert.deepEqual(drawn(next), [70]);
+		assert.deepEqual(next?.hidden.map((h) => h.reason), ["binding"], "the same boundary the first frame showed");
+	});
+
+	it("unlinked, then linked to another reading (the links panel's two commits): the same", () => {
+		const f = fixture();
+		f.sample(10_000, 40);
+		f.sample(12_000, 41);
+		// Commit one: the pair is removed and the key resolves to nothing.
+		f.store.realign(snap(), "shared-memory");
+		const unlinked = f.store.view(KEY, "1m", 60, 12_500);
+		assert.deepEqual(drawn(unlinked), [40, 41], "a key that stands for nothing keeps what it last stood for");
+		assert.equal(unlinked?.segments[0]?.endReason, "missing");
+		// Two reads later it is still unpaired.
+		for (const at of [14_000, 16_000]) {
+			f.clock.now = at;
+			f.store.ingest(ok(at, snap()));
+		}
+		assert.deepEqual(drawn(f.store.view(KEY, "1m", 60, 16_500)), [40, 41]);
+		// Commit two: the key is paired with another reading. No read.
+		f.store.realign(snap(reading(KEY, 70, OTHER)), "shared-memory");
+		const first = f.store.view(KEY, "1m", 60, 17_000);
+		assert.deepEqual(drawn(first), [], "40 and 41 were never Other Temp's");
+		assert.equal(first?.extent, null);
+		assert.deepEqual(first?.hidden.map((h) => h.reason), ["binding"]);
+	});
+
+	it("re-paired to a reading that has no number yet: the old line is not drawn under its name either", () => {
+		const f = fixture();
+		f.sample(10_000, 40);
+		f.store.realign(snap(reading(KEY, Number.NaN, OTHER)), "shared-memory");
+		assert.deepEqual(drawn(f.store.view(KEY, "1m", 60, 11_000)), []);
+	});
+
+	it("a unit rewrite seen on a read where the reading has no number: the old unit's line goes at that read", () => {
+		const f = fixture();
+		f.sample(10_000, 40);
+		f.sample(11_000, Number.NaN, { unit: "°F" });
+		const view = f.store.view(KEY, "1m", 60, 11_500);
+		assert.deepEqual(drawn(view), [], "the face prints °F with no value; 40 was a °C sample");
+		assert.deepEqual(view?.hidden.map((h) => h.reason), ["unit"]);
+		assert.equal(view?.unit, "°F");
+	});
+
+	it("a type change with no new sample hides the old run as a type boundary", () => {
+		const f = fixture();
+		f.sample(10_000, 40);
+		f.tick(11_000, "stale");
+		f.sample(12_000, 40, { type: SensorType.Other }, { evidence: false });
+		const view = f.store.view(KEY, "1m", 60, 12_500);
+		assert.deepEqual(drawn(view), []);
+		assert.deepEqual(view?.hidden.map((h) => h.reason), ["type"]);
+		assert.equal(view?.type, SensorType.Other);
+	});
+
+	it("paired back to a reading it stood for before: that reading's own earlier run shows at once, the other's does not", () => {
+		const f = fixture();
+		f.sample(10_000, 40);
+		f.sample(12_000, 41);
+		f.sample(14_000, 70, OTHER);
+		f.sample(16_000, 71, OTHER);
+		f.store.realign(snap(reading(KEY, 42)), "shared-memory");
+		const first = f.store.view(KEY, "1m", 60, 16_500);
+		assert.deepEqual(drawn(first), [40, 41], "its own past, as the frame after the next sample draws it");
+		assert.deepEqual(first?.extent, { min: 40, max: 41 });
+		assert.deepEqual(first?.hidden.map((h) => h.reason), ["binding"]);
+		assert.equal(first?.lastSampleAgeMs, 4_500, "its own newest sample came at 12 s");
+		f.sample(18_000, 42);
+		assert.deepEqual(drawn(f.store.view(KEY, "1m", 60, 18_500)), [40, 41, 42]);
+	});
+
+	it("a confirmed pair's source switch keeps its line before the other source's first sample", () => {
+		const f = fixture();
+		f.sample(10_000, 40);
+		f.sample(12_000, 41);
+		// Auto fell back to Gadget, whose first read is cold: nothing new is
+		// known, the run ends. Then a pairing edit elsewhere republishes: the
+		// saved Shared Memory key resolves as the confirmed alias of a
+		// Gadget key, and nothing of it is recorded from Gadget yet.
+		f.tick(13_000, "stale");
+		const linkedKeys = ["g:CPU:Temp", KEY];
+		f.store.realign(snap(reading(KEY, 41, { aliasOf: "g:CPU:Temp", linkedKeys })), "gadget");
+		const linked = f.store.view(KEY, "1m", 60, 13_500, linkedKeys);
+		assert.deepEqual(drawn(linked), [40, 41], "the same measurement from the other source: its line stays");
+		assert.deepEqual(linked?.hidden, []);
+		assert.deepEqual(linked?.extent, { min: 40, max: 41 });
+		// And once Gadget has a sample, both runs draw on one scale, as before.
+		f.clock.now = 15_000;
+		f.store.ingest({ ...ok(15_000, snap(reading(KEY, 43, { aliasOf: "g:CPU:Temp", linkedKeys }))), source: "gadget" } as HistoryTick);
+		assert.deepEqual(drawn(f.store.view(KEY, "1m", 60, 15_500, linkedKeys)), [40, 41, 43]);
+	});
+
+	for (const kind of ["stale", "unavailable", "skipped"] as const) {
+		it(`counterexample: the same reading read again after a ${kind} tick keeps its ended run on the face`, () => {
+			const f = fixture();
+			f.sample(10_000, 40);
+			f.sample(12_000, 41);
+			f.tick(13_000, kind);
+			const revision = f.store.revision;
+			// Read again, nothing new from the producer yet.
+			for (const at of [14_000, 15_000]) f.sample(at, 41, {}, { evidence: false });
+			const view = f.store.view(KEY, "1m", 60, 15_500);
+			assert.deepEqual(drawn(view), [40, 41], "a frozen HWiNFO holds the line's last shape");
+			assert.deepEqual(view?.hidden, []);
+			assert.equal(f.store.revision, revision, "and nothing repaints for it");
+		});
+	}
+
+	it("counterexample: a key that gains an alias for the same measurement keeps its open run and its line", () => {
+		const f = fixture();
+		f.sample(10_000, 40);
+		f.sample(12_000, 41);
+		const revision = f.store.revision;
+		f.store.realign(snap(reading(KEY, 41, { linkedKeys: [KEY, "g:CPU:Temp"] })), "shared-memory");
+		assert.equal(f.store.revision, revision);
+		const view = f.store.view(KEY, "1m", 60, 12_500);
+		assert.deepEqual(drawn(view), [40, 41]);
+		assert.equal(view?.segments[0]?.open, true);
 	});
 });
 

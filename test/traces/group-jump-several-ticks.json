@@ -1,0 +1,31 @@
+{
+	"name": "one fast pressed turn jumps as many groups, or sensors, as it has ticks",
+	"contexts": {
+		"ctxGroups": {
+			"settings": {
+				"readingKey": "a:0:1",
+				"controlPreset": "elite",
+				"rotationGroups": [
+					{ "name": "CPU", "keys": ["a:0:1", "a:0:2"] },
+					{ "name": "GPU", "keys": ["b:0:1", "b:0:2"] },
+					{ "name": "Pump", "keys": ["c:0:1"] }
+				],
+				"rotationKeys": ["a:0:1", "a:0:2", "b:0:1", "b:0:2", "c:0:1"]
+			},
+			"device": "devA"
+		},
+		"ctxSensors": { "settings": { "readingKey": "a:0:1", "controlPreset": "elite" }, "device": "devA" }
+	},
+	"events": [
+		{ "context": "ctxGroups", "event": "dialDown", "mono": 1000 },
+		{ "context": "ctxGroups", "event": "dialRotate", "mono": 1100, "ticks": 2, "pressed": true },
+		{ "context": "ctxGroups", "event": "dialUp", "mono": 1200 },
+		{ "context": "ctxSensors", "event": "dialDown", "mono": 2000 },
+		{ "context": "ctxSensors", "event": "dialRotate", "mono": 2100, "ticks": 2, "pressed": true },
+		{ "context": "ctxSensors", "event": "dialUp", "mono": 2200 }
+	],
+	"expect": {
+		"ctxGroups": { "commands": ["stepGroup:2"], "selection": "c:0:1" },
+		"ctxSensors": { "commands": ["stepGroup:2"], "selection": "c:0:1" }
+	}
+}

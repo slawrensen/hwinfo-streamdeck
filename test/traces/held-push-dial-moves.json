@@ -1,0 +1,27 @@
+{
+	"name": "a push held while the dial moves on by itself does nothing on release; one held while the dial stays still acts",
+	"description": "ctxCycle: Auto cycle moves the dial to b during a long push, which must not reset b's session. ctxNext: a Control key's Next moves it during a short push, which must not pause, and the next push pauses as ever. ctxStays: the same tick and the same Next reach a dial whose sensor has one reading, so it stays and its long push resets that reading.",
+	"contexts": {
+		"ctxCycle": { "settings": { "readingKey": "a:0:1", "controlPreset": "elite", "rotationKeys": ["a:0:1", "b:0:1"], "autoCycleMs": "5000" }, "device": "devA" },
+		"ctxNext": { "settings": { "readingKey": "a:0:1", "controlPreset": "elite", "rotationKeys": ["a:0:1", "b:0:1"], "linkId": "desk" }, "device": "devA" },
+		"ctxStays": { "settings": { "readingKey": "c:0:1", "controlPreset": "elite", "linkId": "desk" }, "device": "devA" }
+	},
+	"events": [
+		{ "event": "tick", "mono": 100, "values": { "a:0:1": 30, "b:0:1": 30, "c:0:1": 30 } },
+		{ "context": "ctxCycle", "event": "dialDown", "mono": 5000 },
+		{ "context": "ctxNext", "event": "dialDown", "mono": 5000 },
+		{ "context": "ctxStays", "event": "dialDown", "mono": 5000 },
+		{ "event": "tick", "mono": 5100 },
+		{ "event": "control", "mono": 5200, "command": "next", "target": "desk" },
+		{ "context": "ctxNext", "event": "dialUp", "mono": 5300 },
+		{ "context": "ctxCycle", "event": "dialUp", "mono": 5600 },
+		{ "context": "ctxStays", "event": "dialUp", "mono": 5600 },
+		{ "context": "ctxNext", "event": "dialDown", "mono": 6000 },
+		{ "context": "ctxNext", "event": "dialUp", "mono": 6100 }
+	],
+	"expect": {
+		"ctxCycle": { "commands": [], "selection": "b:0:1", "sessions": { "a:0:1": { "min": 30, "max": 50 }, "b:0:1": { "min": 30, "max": 50 } } },
+		"ctxNext": { "commands": ["pauseResume"], "selection": "b:0:1", "paused": true },
+		"ctxStays": { "commands": ["resetStats"], "selection": "c:0:1", "sessions": { "c:0:1": { "min": 50, "max": 50 } } }
+	}
+}

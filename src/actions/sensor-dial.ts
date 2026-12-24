@@ -978,6 +978,11 @@ export class SensorDialAction extends SingletonAction<DialSettings> {
 		// keeps the label as a deliberate constant title for the slot.
 		const keepLabel = state.settings.labelMode === "fixed";
 		state.settings = { ...state.settings, readingKey: nextKey, label: keepLabel ? state.settings.label : undefined };
+		// The dial can move on under a held push (Auto cycle, a Control key's
+		// Next). That push was for the reading it left, so its release must
+		// not reset or pause the one it moved to: the press is spent, as
+		// settingsArrived does for a reading changed in the panel.
+		if (state.gesture.downAt !== null) state.gesture = { downAt: state.gesture.downAt, rotatedWhileDown: true };
 		state.statMode = "current";
 		state.nextCycleAt = null; // any move defers the next automatic step by a full interval
 		trace({ event: "selection", context: action.id, selectionBefore: before === undefined ? undefined : hashSelection(before), selectionAfter: hashSelection(nextKey) });

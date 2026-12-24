@@ -29,10 +29,31 @@ describe("panel controls write the exact window values", () => {
 		});
 	}
 
-	it("the panel shows the select only where the plugin draws a trend", () => {
+	it("the panel shows the select only where the plugin draws a trend", async () => {
 		const js = ui("pi-common.js");
-		assert.match(js, /trendWindowEl\.hidden = mode !== "sparkline"/);
-		assert.match(js, /trendWindowEl\.hidden = value !== "tworow"/);
+		const block = js.slice(js.indexOf('const displayModeEl = document.getElementById("display-mode");'), js.indexOf("// Background (the dial's dialBackground"));
+		assert.match(block, /"overview-rows"/, "the Display and Dial view blocks of pi-common.js, found by their neighbors");
+		/** Those blocks, run over a saved document on a page with nothing but
+		 * the action's own element and the Trend window row. */
+		const shown = async (id: "display-mode" | "overview-rows", saved: Record<string, unknown>): Promise<boolean> => {
+			const row = { hidden: true };
+			const page: Record<string, object> = { [id]: { addEventListener: () => {} }, "trend-window-item": row };
+			const panel = {
+				document: { getElementById: (name: string) => page[name] ?? null },
+				useSettings: (name: string) => [() => Promise.resolve(saved[name])],
+				followSetting: (name: string, apply: (value: unknown) => void) => apply(saved[name]),
+				hw: { on: () => {} },
+				setPlaceholder: () => {}
+			};
+			new Function(...Object.keys(panel), block)(...Object.values(panel));
+			await new Promise((resolve) => setImmediate(resolve));
+			return !row.hidden;
+		};
+		assert.equal(await shown("display-mode", { displayMode: "sparkline" }), true);
+		assert.equal(await shown("display-mode", { sparkline: true }), true, "the checkbox older profiles saved");
+		for (const displayMode of [undefined, "none", "bar", "ring"]) assert.equal(await shown("display-mode", { displayMode }), false, `key: ${displayMode}`);
+		assert.equal(await shown("overview-rows", { dialView: "tworow" }), true);
+		for (const dialView of [undefined, "single", "overview"]) assert.equal(await shown("overview-rows", { dialView }), false, `dial: ${dialView}`);
 	});
 
 	it("folded summaries name the window the face draws", () => {

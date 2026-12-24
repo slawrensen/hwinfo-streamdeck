@@ -651,13 +651,7 @@ type Screens = Omit<StripModel, "workingOf" | "diffOps"> & {
 };
 const s = m as unknown as Screens;
 
-// The plugin side of Screens lands in its own lane: where it already
-// exports its bounds or accepts the structural operations, the panel is
-// held to it; until then those checks are skipped and say why.
-const pluginSettings = stripSettings as unknown as Record<string, unknown>;
 const screensBase = (): ReturnType<typeof newStripConfig> => newStripConfig("whole", 4, stripSeedOf({ readingKey: GPU_TEMP }));
-const pluginTakesScreens = applyStripEdit({ id: "p", rev: 1, config: screensBase() }, 1, [{ op: "addScreen", at: 1, from: "group" }], { deviceEncoders: 4 }).ok;
-const NO_PLUGIN_SCREENS = pluginTakesScreens ? false : "the plugin side takes no screen operations yet (the runtime lane)";
 
 /** A stored config with three screens: CPU temps (Trend), a filter Group
  * and a folder Group, each with its own id and only the first named. */
@@ -728,13 +722,13 @@ describe("Meters' Look in the panel", () => {
 });
 
 describe("Screens: the list, the screen on the strip and the cycle", () => {
-	it("keeps the design's bounds, and the plugin's own where it exports them", () => {
+	it("keeps the design's bounds, which are the plugin's own", () => {
 		assert.equal(s.MAX_SCREENS, 8);
 		assert.deepEqual(s.SCREEN_CYCLES, [10, 30, 60, 300]);
 		assert.equal(s.SCREEN_NAME_MAX, MAX_NAME_LENGTH, "a name is capped like a series name");
 		assert.equal(s.SCREEN_LABEL_MAX, 24);
-		if (typeof pluginSettings.MAX_SCREENS === "number") assert.equal(s.MAX_SCREENS, pluginSettings.MAX_SCREENS);
-		if (Array.isArray(pluginSettings.SCREEN_CYCLES)) assert.deepEqual(s.SCREEN_CYCLES, [...(pluginSettings.SCREEN_CYCLES as number[])]);
+		assert.equal(s.MAX_SCREENS, stripSettings.MAX_SCREENS);
+		assert.deepEqual(s.SCREEN_CYCLES, [...stripSettings.SCREEN_CYCLES]);
 		for (const [raw, cycle] of [[10, 10], [30, 30], [60, 60], [300, 300], [0, 0], [15, 0], ["30", 0], [null, 0], [undefined, 0], [-30, 0]] as const) assert.equal(s.screenCycleOf(raw), cycle, String(raw));
 	});
 
@@ -902,7 +896,7 @@ describe("Screens: Add, Remove, Earlier and Later, Rename", () => {
 		assert.deepEqual(s.renameScreenOp(1, null), { op: "set", path: "screens.0.name", value: "" });
 	});
 
-	it("the operations are the ones the plugin accepts, and land where the panel aimed them", { skip: NO_PLUGIN_SCREENS }, () => {
+	it("the operations are the ones the plugin accepts, and land where the panel aimed them", () => {
 		let config = screensBase();
 		let rev = 1;
 		const apply = (patch: Op[]): void => {

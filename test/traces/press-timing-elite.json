@@ -11,7 +11,11 @@
 		{ "context": "ctxLong", "event": "dialUp", "mono": 2500 }
 	],
 	"expect": {
-		"ctxShort": { "commands": ["pauseResume"], "paused": true },
+		"ctxShort": {
+			"commands": ["pauseResume"],
+			"paused": true,
+			"hints": { "rotate": "Cycle readings · pressed: sensor", "push": "Pause/resume · hold: reset stats", "touch": "Cycle stat mode", "longTouch": "Back to current" }
+		},
 		"ctxLong": { "commands": ["resetStats"], "paused": false }
 	}
 }

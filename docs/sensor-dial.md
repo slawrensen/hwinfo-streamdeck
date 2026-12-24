@@ -160,7 +160,7 @@ measurement to avoid that.
 
 <a class="image-link" data-image-viewer href="{{ '/assets/img/pi-dial-reading-colors-1.7.png' | relative_url }}" aria-label="Enlarge image"><img src="{{ '/assets/img/pi-dial-reading-colors-1.7.png' | relative_url }}" width="800" height="1450" loading="lazy" decoding="async" alt="The Display section of the dial&#x27;s settings panel: Text color on Theme text, Background on Theme (shared), View on Overview (three rows), Row labels on Always full labels, Color numbers by sensor type unticked, and Reading colors on Signal (four hues), with a color well and an Auto button for each reading: CPU Temp blue, GPU Temp pink, Pump green, GPU Power gold and GPU Load blue."></a>
 
-*The **Display** section with **Reading colors** on **Signal**, at panel build 1.9.0.0-5.*
+*The **Display** section with **Reading colors** on **Signal**, at panel build 1.9.0.0-6.*
 
 <a class="image-link" data-image-viewer href="{{ '/assets/img/dial-reading-colors-1.7.png' | relative_url }}" aria-label="Enlarge image"><img src="{{ '/assets/img/dial-reading-colors-1.7.png' | relative_url }}" width="1340" height="838" loading="lazy" decoding="async" alt="Three-row and two-row dial examples comparing automatic text with individual reading colors. CPU temperature is blue, GPU temperature pink, pump speed green, GPU power gold and GPU load blue."></a>
 
@@ -274,7 +274,7 @@ When HWiNFO isn't delivering data, the touchscreen shows a short two-line messag
 | **Start HWiNFO** / check sharing | HWiNFO is closed, or it isn't sharing with the selected data source (in Auto, with neither). Start it, turn on Shared Memory Support or Gadget reporting, or check **Data source**. |
 | **Source busy** / retrying | The sensor source was busy or changed during a read. The plugin retries automatically on the next poll. |
 | **Shared Memory off** / enable in HWiNFO | HWiNFO reports sharing disabled. Re-enable it. Auto can switch to Gadget when Gadget reporting is on; a reading saved on Shared Memory keeps saying this there until you add an [explicit link](data-sources.md#link-readings-across-providers). |
-| **Not updating** / check sharing | No new Shared Memory measurement evidence has been observed within the grace period. Check HWiNFO and Shared Memory Support; a busy connection can also prevent reads. |
+| **Not updating** / check sharing | HWiNFO has shared nothing new for about 15 seconds, or longer when it is set to update less often. Check HWiNFO and Shared Memory Support; a busy connection can also prevent reads. |
 | **Age unknown** / check Gadget | Gadget has no producer timestamp. Before the first observed value change, or after 15 seconds without another, the plugin cannot tell whether the source is steady or stopped. Check HWiNFO and Gadget reporting. |
 | **Tick sensors** / in Gadget | The Gadget registry is present but has no readable sensor rows. In HWiNFO, open Configure Sensors and the HWiNFO Gadget tab; check Enable reporting to Gadget and tick the readings you need. |
 | **Access denied** / open settings | Windows denied access needed to read the sensor source; the error does not identify which access rule failed. Open settings and choose **Copy support report** for support. Review the Windows account, session and privilege settings of HWiNFO and Stream Deck. |

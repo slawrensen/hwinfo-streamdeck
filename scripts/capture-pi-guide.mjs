@@ -63,7 +63,8 @@ try {
 	browser = await launch({ width: 400, height: 1200, scale: 2 });
 	await browser.goto(`${BASE}/ui/sensor-reading.html`);
 
-	const card = `[...${shown("#guide .hw-guide-title")}, ...${shown("#guide .hw-guide-name")}, ...${shown("#guide .hw-guide-foot button")}].map((el) => el.textContent)`;
+	// One list, so the words come in the order the card has them.
+	const card = `${shown("#guide .hw-guide-title, #guide .hw-guide-name, #guide .hw-guide-card > button")}.map((el) => el.textContent)`;
 	await until("the card with a value on each row", `${shown("#guide .hw-guide-row")}.length === ${EMPTY_KEYS} && ${shown("#guide .hw-guide-row .hw-guide-value")}.every((el) => /\\d/.test(el.textContent)) && ${shown("#guide .hw-guide-fill")}.length === 1`);
 	await capture("setup-card-1.9.png", "The settings of an empty Sensor Reading key on a page of eight empty keys: its header and the card with eight readings.", card);
 

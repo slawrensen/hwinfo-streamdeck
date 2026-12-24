@@ -42,10 +42,10 @@ Shared Memory stores HWiNFO's `sensor-id : instance : reading-id`; Gadget uses i
 
 > **New in 1.9.**
 
-Until a key has a reading, its settings start with **Press a reading for this key**: up to eight of this PC's readings by plain name, with HWiNFO's own name and the value beside it. One press sets the key. Readings that other keys of the page show already are left out. With two or more GPUs, a list beside the title picks the one the GPU rows read.
+Until a Sensor Reading key has a reading, its settings list up to eight of this PC's readings under **Press a reading for this key**: each by plain name, with HWiNFO's own name and the value beside it. One press sets the key. Readings that other keys of the page show already are left out. With two or more GPUs, a list beside the title picks the one the GPU rows read.
 
-- **Fill 8 empty keys on this page** sets one reading on each, left to right and top to bottom. The button shows with two or more empty keys and says how many it fills. It leaves alone every key with a reading, a label or a limit, one set to a layout of several readings, a key in a Multi Action and the keys of a detail page.
-- **Undo** stays for ten minutes in the settings of each key that was filled. It empties the keys that still hold the reading they were given; one you changed since stays.
+- **Fill 8 empty keys on this page** sets one reading on each, left to right and top to bottom. It adds no keys: first drag **Sensor Reading** onto each key you want filled. The button stands above the list with two or more empty keys and says how many it fills. It leaves alone every key with a reading, a label or a limit, one set to a layout of several readings, a key in a Multi Action and the keys of a detail page.
+- **Undo** stays for up to ten minutes, while the plugin runs, in the settings of each key that was filled. It empties the keys that still hold the reading they were given; one you changed since stays.
 - **Search all readings** goes to the **Reading** box.
 
 ### Label on the key

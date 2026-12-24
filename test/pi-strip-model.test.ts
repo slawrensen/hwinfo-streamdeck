@@ -19,7 +19,7 @@ import { GROUP_HISTORY_BUDGET_BYTES } from "../src/history/store";
 import { ENTRY_BYTES, TIERS } from "../src/history/window";
 import { buildSensorTree } from "../src/pi-protocol";
 import { applyStripEdit, MAX_EDIT_OPS } from "../src/strip/edits";
-import { resolveGroup } from "../src/strip/group";
+import { groupRuleOf, resolveGroup } from "../src/strip/group";
 import { autoScreenName } from "../src/strip/screens";
 import { tileShapeOf } from "../src/strip/tiles";
 import * as stripSettings from "../src/strip/settings";
@@ -497,6 +497,7 @@ describe("the Strip section's Group controls", () => {
 		GROUP_KEYS_MAX: number;
 		NEW_GROUP(): Record<string, unknown>;
 		groupRuleOf(raw: unknown): Record<string, unknown> | null;
+		ruleOf(pane: unknown): Record<string, unknown>;
 		groupFilterOf(raw: unknown): string | undefined;
 		groupCheck(rule: unknown, count: unknown, fahrenheit: boolean): { note: string | null; tone: string };
 	};
@@ -508,6 +509,17 @@ describe("the Strip section's Group controls", () => {
 		assert.deepEqual(g.GROUP_VIEWS, [...settings.GROUP_VIEWS]);
 		assert.equal(g.GROUP_DRAW_MAX, settings.GROUP_DRAW_MAX);
 		assert.equal(g.GROUP_KEYS_MAX, settings.GROUP_KEYS_MAX);
+	});
+
+	it("a pane with no rule of its own has the plugin's default rule, whatever its readings", () => {
+		for (const style of ["group", "ambient"]) {
+			for (const series of [[], [{ key: "f7006600:0:1000001" }]]) {
+				const raw = { style, series };
+				assert.deepEqual(g.ruleOf(m.paneOf(raw)), groupRuleOf(stripPaneOf(raw)), JSON.stringify(raw));
+			}
+		}
+		const own = { from: "unit", unit: "RPM", keys: [], view: "auto" };
+		assert.deepEqual(g.ruleOf(m.paneOf({ style: "ambient", series: [], group: own })), own);
 	});
 
 	it("the View select offers every view the plugin draws, in its order, on both panes", () => {

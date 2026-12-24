@@ -342,12 +342,12 @@ self.hwStripModel = (() => {
 	 * first reading, drawn by count. */
 	const NEW_GROUP = () => ({ from: "folder", keys: [], view: "auto" });
 	/** The rule a pane switched to Ambient starts with: every reading in
-	 * one unit, the pane's first reading's unit, else °C. */
+	 * one unit, the pane's first reading's (`unit`), else °C. */
 	const NEW_AMBIENT = (unit) => ({ from: "unit", unit: typeof unit === "string" && unit !== "" && unit !== "Yes/No" && unit.length <= UNIT_MAX ? unit : "°C", keys: [], view: "auto" });
 	const isRuleStyle = (style) => RULE_STYLES.includes(style);
 	/** The rule a rule pane draws: its own, else the plugin's default
 	 * (groupRuleOf in src/strip/group.ts). */
-	const ruleOf = (p) => p.group ?? (p.style === "ambient" ? { from: "unit", unit: "°C", keys: [] } : { from: "folder", keys: [] });
+	const ruleOf = (p) => p.group ?? (p.style === "ambient" ? NEW_AMBIENT() : NEW_GROUP());
 	/** Whether a Unit rule takes a reading in `unit`: its own unit, or the
 	 * other of °C and °F (unitRuleTakes in src/strip/group.ts). A rule with
 	 * no unit is for °C. */
@@ -1864,6 +1864,7 @@ self.hwStripModel = (() => {
 		AMBIENT_DRAW_MAX,
 		NEW_GROUP,
 		NEW_AMBIENT,
+		ruleOf,
 		isRuleStyle,
 		groupRuleOf,
 		groupFilterOf,

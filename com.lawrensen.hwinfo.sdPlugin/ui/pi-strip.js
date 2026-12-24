@@ -185,12 +185,9 @@
 		limits: () => T("pi.strip.styleEventsLimits", "Events · Yes/No or readings with limits"),
 		units: () => T("pi.strip.styleCompareUnits", "Compare · readings in one unit")
 	};
-	/** A rule pane's rule as shown (a new one when the pane has none: an
-	 * Ambient pane takes every reading in its first reading's unit). */
-	const ruleOf = (p) => {
-		if (p.group === null || p.group === undefined) p.group = p.style === "ambient" ? model.NEW_AMBIENT(readingOf(p.series[0]?.key ?? "").unit) : model.NEW_GROUP();
-		return p.group;
-	};
+	/** A rule pane's rule as shown: what the strip draws when the pane has
+	 * none (model.ruleOf). */
+	const ruleOf = (p) => (p.group ??= model.ruleOf(p));
 	/** The units of this PC's readings with their counts, from the panel's
 	 * sensor list, in first-seen order (a Unit rule's choices). */
 	const unitChoices = () => {
@@ -2902,6 +2899,8 @@
 			change((w) => {
 				const from = at(w).style;
 				at(w).style = pane.style.value;
+				// Switched to Ambient here, a graph starts on its first reading's unit.
+				if (pane.style.value === "ambient") at(w).group ??= model.NEW_AMBIENT(readingOf(at(w).series[0]?.key ?? "").unit);
 				if (model.isRuleStyle(pane.style.value)) ruleOf(at(w));
 				// Events starts on 15 minutes, where throttling shows its pattern.
 				if (pane.style.value === "events" && from !== "events") model.startEvents(w, at(w), screenList().length);

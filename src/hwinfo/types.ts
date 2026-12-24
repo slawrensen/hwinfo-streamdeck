@@ -34,6 +34,13 @@ export interface Reading {
 	 * absent on the provider's own entry. Personalization stays keyed by the
 	 * saved key; sessions and history follow this identity. */
 	readonly aliasOf?: string;
+	/** Set only on the entry of a key HWiNFO no longer lists while another
+	 * reading shows in its place (stand-ins.ts): the keys of the reading
+	 * shown, its saved key first. The entry is that reading under the
+	 * missing key, so what was saved under the missing key still applies;
+	 * history and sessions follow aliasOf, start a new run and draw only
+	 * runs recorded under these keys. */
+	readonly standIn?: readonly string[];
 	/**
 	 * Stable identity of this reading across HWiNFO restarts. Shared Memory:
 	 * `sensorId:sensorInstance:readingId` (sensor id and reading id in hex,

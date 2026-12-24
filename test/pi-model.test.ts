@@ -824,6 +824,7 @@ describe("what can show in place of a missing reading", () => {
 	it("with no saved name, the same reading number on the most alike sensor, and nothing from a sensor that is nothing like it", () => {
 		assert.deepEqual(card("GPU Temperature", "°C", false), ["GPU Temperature"]);
 		assert.deepEqual(model.standInsFor([CATALOGS.amd[3], CATALOGS.amd[2]], "e0002000:0:1000000", undefined), [], "a processor or a board in place of a card");
+		assert.deepEqual(model.standInsFor(CATALOGS.amd, "f0000502:0:1000000", undefined).map((row) => row.label), ["CPU (Tctl/Tdie)"], "not the memory's or the board's of that number too");
 	});
 
 	it("a kind HWiNFO does not name goes by the saved unit, and never without one", () => {
@@ -844,6 +845,8 @@ describe("what can show in place of a missing reading", () => {
 
 	it("never for a Gadget or calculated reading, and never another source's reading in place of a Shared Memory one", () => {
 		for (const key of ["g:Board:Fan", "g2:WyJCb2FyZCIsIkZhbiJd", "calc:AAAAAAAAAAAAAAAAAAAAAA"]) assert.deepEqual(model.standInsFor(CATALOGS.amd, key, { [key]: { label: "GPU Temperature", unit: "°C" } }), [], key);
+		const untyped = { name: "Board", readings: [{ key: "f0000ff0:0:1", label: "Fan", unit: "RPM", type: 0 }] };
+		assert.deepEqual(model.standInsFor([untyped], "g:Board:Fan", { "g:Board:Fan": { label: "Fan", unit: "RPM" } }), []);
 		const calc = { name: "Calculated readings", readings: [{ key: "calc:AAAAAAAAAAAAAAAAAAAAAA", label: "GPU Temperature", unit: "°C", type: 1 }] };
 		assert.deepEqual(model.standInsFor([calc], "e0002000:0:1000000", { "e0002000:0:1000000": { label: "GPU Temperature", unit: "°C" } }), []);
 	});
@@ -1027,6 +1030,8 @@ describe("what the panel says a key or dial needs next", () => {
 		const settings = { readingKey: GONE, ...NAMED };
 		assert.equal(says({ state: "stale", snapshot: listing(reading, NEW), source: "shared-memory", staleForMs: 42_000 }, settings).offer, undefined);
 		assert.equal(says(changed, settings, { holding: true }).offer, undefined);
+		const stopped = buildPreview({ state: "stale", snapshot: listing(reading, NEW), source: "shared-memory", staleForMs: 42_000 }, settings, true, { kind: "key" });
+		assert.equal(model.statusOf({ kind: "key", settings, preview: stopped, tree: buildSensorTree(changed) }).offer, undefined, "the list in hand is from before it stopped");
 		assert.equal(says(live("gadget", listing(reading, NEW)), settings).offer, undefined);
 		assert.equal(says(changed, { readingKey: "calc:AAAAAAAAAAAAAAAAAAAAAA" }).offer, undefined);
 		assert.equal(model.statusOf({ kind: "key", settings, preview: buildPreview(changed, settings, true, { kind: "key" }), tree: null }).offer, undefined);

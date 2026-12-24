@@ -1719,7 +1719,7 @@ function composeDialFace(state: DialRenderState, status: PollerStatus, historyOf
 	const snoozeBand = dialSnoozeBandOf([shownAlert], config, palette);
 	const healthy = textOf(palette);
 	const numberOn = dialTextPalette(background, palette).bg;
-	const filled = dialAlertSurface(alertLook, level, healthy.value, numberOn, background, palette, config);
+	const filled = dialAlertSurface(alertLook, level, background, palette, config, false, () => healthy.value);
 	const face = filled ?? palette;
 	const text = filled !== null ? themeTextColors(filled) : level !== "normal" ? { ...healthy, value: alertValueColor(config, level, numberOn) } : healthy;
 

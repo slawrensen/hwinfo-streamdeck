@@ -8,10 +8,8 @@
  * (claude/release-1.8.0 at 616964b, whose dial alert code is v1.7.1's),
  * where nothing stepped an alert store.
  *
- * The one deliberate exception is Ember's single view while a warning shows
- * (owner decision, Option B): its accent sits within CIEDE2000 10 of the
- * warning fill, so the bar's track is lit in the zone shade. The test proves
- * that face is the 1.7.1 face plus exactly that one track rectangle.
+ * An alerting face differs in the ways 1.9 chose; the header of
+ * test/dial-alerts-legacy.test.ts lists them and proves each one.
  *
  * The driver imports nothing from src/alerts, so it runs unchanged against
  * the base sources; the caller passes in how the alert view is made each

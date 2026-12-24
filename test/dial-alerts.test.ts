@@ -1,8 +1,8 @@
 /**
  * Per-reading alerts on the Sensor Dial: the dial's side of the alert
  * store's tick contract (src/alerts/dial.ts), the critical hunt, the face,
- * the overview rows, Ember Option B, the snooze gesture and the HWiNFO
- * Control key's snooze commands, and the panel preview's reading payload.
+ * the overview rows, the snooze gesture and the HWiNFO Control key's snooze
+ * commands, and the panel preview's reading payload.
  *
  * Action-level tests construct the real SensorDialAction (its tick listener
  * sits on the poller, its command handler on the Control bus) and replace
@@ -25,6 +25,8 @@ import { SensorType, type Reading, type SensorSnapshot } from "../src/hwinfo/typ
 import { buildPreview } from "../src/pi-protocol";
 import { poller, type PollerStatus } from "../src/poller";
 import { SessionStatsStore } from "../src/stats";
+import { ciede2000 } from "../src/ui/color-difference";
+import { ALERT_COLOR_DISTANCE } from "../src/ui/dial-alert";
 import { DIAL_BACKGROUNDS } from "../src/ui/dial-background";
 import { dialSnoozeBandSvg } from "../src/ui/dial-renderer";
 import { overviewRowColors } from "../src/ui/dial-overview";
@@ -531,6 +533,45 @@ describe("what an alert does to a dial face", () => {
 				if (!field) assert.notEqual(after[0]?.[1], before[0]?.[1], `${where}: the alerting number changes color`);
 				assert.deepEqual(after.slice(1), before.slice(1), `${where}: the other readings do not`);
 			}
+		}
+	});
+
+	/** Two rows, the first one alerting, in every number color that has come
+	 * close to an alert's: the sensor type's own color, then colors a person
+	 * can pick, for the reading or for all text, that sit near an alert
+	 * color on one of the two surfaces a two-row row has. */
+	const TWO_ROWS = ["#FF3333", "#FF0000", "#FF9999", "#CC9900", "#990000"]
+		.flatMap((color): [string, DialSettings][] => [[`reading ${color}`, { readingColors: { [T1]: color } }], [`custom ${color}`, { textMode: "custom", textColor: color }]])
+		.concat([["type color", { sensorValueColors: true }]])
+		.flatMap(([name, colors]) => Object.keys(CONFIG.themes).flatMap((theme) => DIAL_BACKGROUNDS.map((dialBackground) => ({
+			where: `${name} ${theme} ${dialBackground}`,
+			settings: { ...LIMITS, dialView: "tworow", rotationKeys: [T1, T2], theme, dialBackground, ...colors } as DialSettings
+		}))));
+	const TEMPS = { [T1]: 90, [T2]: 54.9 };
+	const firstRowFilled = (svg: string): boolean => /<rect x="0" y="4" width="200" height="40" fill="#(?:E8940D|CB2114)"\/>/.test(svg);
+
+	it("a two-row row shows its alert the same way whichever row is selected, and never in a color close to its healthy one", () => {
+		for (const { where, settings } of TWO_ROWS) for (const level of [WARN, CRIT]) {
+			const [selected, unselected] = [T1, T2].map((readingKey) => {
+				const calm = face({ ...settings, readingKey }, TEMPS, shown(NORMAL));
+				const alerting = face({ ...settings, readingKey }, TEMPS, shown(level));
+				const filled = firstRowFilled(alerting);
+				if (!filled) assert.ok(ciede2000(numbers(calm)[0]?.[1] as string, numbers(alerting)[0]?.[1] as string) > ALERT_COLOR_DISTANCE, `${where} ${level.level}, ${readingKey} selected: the number stands out from its healthy color`);
+				return filled;
+			});
+			assert.equal(selected, unselected, `${where} ${level.level}: turning to the other row changes nothing`);
+		}
+		// Not a wider net than needed: on a theme's own background a sensor
+		// type's color has room beside both alert colors.
+		for (const theme of Object.keys(CONFIG.themes).filter((name) => name !== "ember")) assert.equal(firstRowFilled(face({ ...LIMITS, dialView: "tworow", rotationKeys: [T1, T2], theme, sensorValueColors: true }, TEMPS)), false, theme);
+	});
+
+	it("the panel's Live value fills where the dial fills, on every look and with every number color", () => {
+		for (const { where, settings } of TWO_ROWS) for (const dialView of ["single", "tworow", "overview"] as const) for (const level of [WARN, CRIT]) {
+			const s = { ...settings, dialView };
+			const filled = numbers(face(s, TEMPS, shown(level)))[0]?.[1] === CONFIG.alerts[level.level as "warn" | "crit"].value;
+			const panel = buildPreview(ok(TEMPS), s, false, { kind: "dial", alerts: shown(level) }).display;
+			assert.equal(panel?.bg === CONFIG.alerts[level.level as "warn" | "crit"].bg, filled, `${dialView} ${where} ${level.level}`);
 		}
 	});
 

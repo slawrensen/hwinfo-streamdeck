@@ -8,7 +8,7 @@ import { DIAL_ALERT_LOOK, dialAlertSurface, type DialAlertLook } from "./dial-al
 import { sensorValueColor } from "./sensor-value-color";
 import { dialBackgroundFor } from "./shared-looks";
 import { resolveTextColors, themeTextColors, type TextSettings } from "./text-colors";
-import { alertValueColor, type Palette, type ThemesConfig } from "./themes";
+import { alertValueColor, resolvePalette, type Palette, type ThemesConfig } from "./themes";
 
 /** Settings are untyped JSON: anything but an array of usable strings
  * degrades to no set. Runtime and preview must resolve the same row identity. */
@@ -60,13 +60,14 @@ export function overviewRowColors(options: {
 }): { background: string; text: ReturnType<typeof resolveTextColors>; value: string; surface: Palette | null } {
 	const { settings, reading, shownValue, selected, rowCount, palette, config, themeId, typeAccents, textSettings } = options;
 	const background = rowCount === 2 && selected ? palette.track : palette.bg;
-	const text = resolveTextColors({ ...palette, bg: background }, textSettings, "normal");
-	const level = options.level ?? instantAlert(parseAlertConfig(settings), "dial", reading, 0, settings.fahrenheit === true).level;
-	const healthy = rowCount === 1 ? text.value : sensorValueColor({
+	const own = { ...palette, bg: background };
+	const text = resolveTextColors(own, textSettings, "normal");
+	const healthyOn = (surface: Palette, normalColor = resolveTextColors(surface, textSettings, "normal").value): string => rowCount === 1 ? normalColor : sensorValueColor({
 		enabled: settings.sensorValueColors, readingColors: settings.readingColors, reading, value: shownValue,
-		config, themeId, typeAccents, textSettings, normalColor: text.value, background
+		config, themeId, typeAccents, textSettings, normalColor, background: surface.bg
 	});
-	if (level === "normal") return { background, text, value: healthy, surface: null };
-	const surface = dialAlertSurface(options.alertLook ?? DIAL_ALERT_LOOK, level, healthy, background, dialBackgroundFor(settings.dialBackground), palette, config);
+	const level = options.level ?? instantAlert(parseAlertConfig(settings), "dial", reading, 0, settings.fahrenheit === true).level;
+	if (level === "normal") return { background, text, value: healthyOn(own, text.value), surface: null };
+	const surface = dialAlertSurface(options.alertLook ?? DIAL_ALERT_LOOK, level, dialBackgroundFor(settings.dialBackground), resolvePalette(config, themeId, null, "normal"), config, rowCount === 2, healthyOn);
 	return surface === null ? { background, text, value: alertValueColor(config, level, background), surface } : { background: surface.bg, text: themeTextColors(surface), value: surface.value, surface };
 }

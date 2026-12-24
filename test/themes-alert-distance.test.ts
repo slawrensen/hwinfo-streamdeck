@@ -13,7 +13,7 @@ import { describe, it } from "node:test";
 
 import { ciede2000 } from "../src/ui/color-difference";
 import { ALERT_COLOR_DISTANCE, DIAL_ALERT_LOOK, dialAlertSurface } from "../src/ui/dial-alert";
-import { DIAL_BACKGROUNDS, dialTextPalette, lookOn, type DialBackground } from "../src/ui/dial-background";
+import { DIAL_BACKGROUNDS, type DialBackground } from "../src/ui/dial-background";
 import { resolveTextColors } from "../src/ui/text-colors";
 import { alertValueColor, loadThemes, type Palette } from "../src/ui/themes";
 import { contrast } from "./wcag";
@@ -86,10 +86,8 @@ describe("normal bar color against the alert fills, as shipped", () => {
  * face with, or null when the number carries it. */
 function surfaceOf(theme: string, level: "warn" | "crit" | "normal", options: { look?: DialBackground; mode?: "theme" | "dim"; color?: string } = {}): Palette | null {
 	const palette = config.themes[theme]!;
-	const look = lookOn(options.look, palette);
-	const on = dialTextPalette(look, palette);
-	const number = options.color ?? resolveTextColors(on, { mode: options.mode ?? "theme", color: undefined, dimSecondary: false }, "normal").value;
-	return dialAlertSurface(DIAL_ALERT_LOOK, level, number, on.bg, look, palette, config);
+	return dialAlertSurface(DIAL_ALERT_LOOK, level, options.look ?? "theme", palette, config, false, (surface) =>
+		options.color ?? resolveTextColors(surface, { mode: options.mode ?? "theme", color: undefined, dimSecondary: false }, "normal").value);
 }
 
 /** Theme numbers: [number, ΔE00 to the warning number, to the critical one],
@@ -147,7 +145,7 @@ describe("when the number alone shows a dial's alert, and when the alert fills t
 		}
 		assert.ok(inside !== undefined && outside !== undefined);
 		assert.ok(contrast("#808080", palette.bg) >= 4.5, "the gray draws unlifted");
-		assert.equal(dialAlertSurface("number", "warn", inside, palette.bg, "theme", palette, gray), gray.alerts.warn);
-		assert.equal(dialAlertSurface("number", "warn", outside, palette.bg, "theme", palette, gray), null);
+		assert.equal(dialAlertSurface("number", "warn", "theme", palette, gray, false, () => inside), gray.alerts.warn);
+		assert.equal(dialAlertSurface("number", "warn", "theme", palette, gray, false, () => outside), null);
 	});
 });

@@ -1014,9 +1014,16 @@ function tileWords(b: SceneBuilder, f: PaneFrame, draws: readonly SeriesDraw[], 
 	// the longest that every tile with room for one beside the full value
 	// holds; where no tile has room for one there, beside the small value
 	// (-1 where none has room at either size: each takes its own).
+	// Each tile's forms once a frame: telling names apart asks for every
+	// other tile's.
+	const ladders = new Map<number, readonly string[]>();
 	const rungsOf = (t: Tile): readonly string[] => {
-		const d = draws[t.index] as SeriesDraw;
-		return nameRungs(readingNameOf(d.input), peers);
+		let rungs = ladders.get(t.index);
+		if (rungs === undefined) {
+			rungs = nameRungs(readingNameOf((draws[t.index] as SeriesDraw).input), peers);
+			ladders.set(t.index, rungs);
+		}
+		return rungs;
 	};
 	const rungAt = (t: Tile, k: number): string => {
 		const rungs = rungsOf(t);

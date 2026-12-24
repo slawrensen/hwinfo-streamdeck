@@ -1303,6 +1303,29 @@ describe("Tiles and Now: a byte amount or a transfer rate prints its unit beside
 		tellsApart(scene, four, "four on a +");
 		assert.ok(wordsOf(scene, 700).every((w) => w.size === 11), "every value at the one small size");
 	});
+
+	it("each reading's name is worked out as often with 32 readings as with 8: keeping names apart never compounds into a slow frame", () => {
+		// The strip draws in the plugin's one thread, up to ten frames a second
+		// while a dial turns, so a count stands for the time.
+		const readsEach = (n: number): number => {
+			const { input } = tilesFixture({ labels: Array.from({ length: n }, (_, i) => `Drive ${i + 1} Total Host Writes`), unit: "MB", samples: tilesSamples(n, (i) => 14_880 / (i + 1)) });
+			let reads = 0;
+			const panes = input.panes.map((pane) => ({
+				...pane,
+				series: pane.series.map((s) => ({
+					...s,
+					get name(): string {
+						reads++;
+						return s.name;
+					}
+				}))
+			}));
+			buildStripScene({ ...input, panes });
+			return reads / n;
+		};
+		const [few, many] = [readsEach(8), readsEach(32)];
+		assert.ok(few > 0 && many <= 2 * few, `${few} reads a reading with 8, ${many} with 32`);
+	});
 });
 
 // ---- gestures --------------------------------------------------------------------

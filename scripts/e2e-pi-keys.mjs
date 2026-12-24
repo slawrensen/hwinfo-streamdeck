@@ -780,11 +780,16 @@ try {
 		await sleep(200);
 		l = await lost();
 		check("a press the plugin refuses says why, changes nothing and keeps focus on the press", /^The list changed in another panel/.test(l.done ?? "") && !l.undo && stored().length === 1 && l.focus === "Show this instead", JSON.stringify(l));
+		await b.click(PRESS);
+		await sleep(200);
+		check("and the next press, with the list as it is now, goes through beside the other pair", stored().length === 2 && same(stored()[1], TEMP_PAIR) && (await lost()).focus === "Undo", JSON.stringify(stored()));
+		await openLost(one);
+		sim.globals = { readingStandIns: [pair("e0002000:0:1000009", "e0001000:0:1000000", "°C", 1)] };
 		sim.pushPreview();
 		await frames();
 		await b.click(PRESS);
 		await sleep(200);
-		check("and the next press, with the list as it is now, goes through beside the other pair", stored().length === 2 && same(stored()[1], TEMP_PAIR) && (await lost()).focus === "Undo", JSON.stringify(stored()));
+		check("a list changed elsewhere, told by a preview, is what the next press is made on", stored().length === 2 && (await lost()).focus === "Undo", JSON.stringify(stored()));
 		await openLost(one);
 		sim.muteFill = true;
 		await b.click(PRESS);

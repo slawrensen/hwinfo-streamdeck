@@ -2750,9 +2750,10 @@ try {
 	})()`);
 	check("linked: rotation checklist opened", linkedRotationOpen.result?.value === "ok", String(linkedRotationOpen.result?.value));
 	await sleep(600);
+	// Each reading's own row; a typed search repeats some under Suggested.
 	const linkedTicks = `({
-		selected: [...document.querySelectorAll("#picker-list .hw-row")].map((r) => [r.dataset.key, r.classList.contains("selected")]),
-		ticked: [...document.querySelectorAll("#pickerr-list .hw-row")].map((r) => [r.dataset.key, r.querySelector(".hw-tick")?.checked])
+		selected: [...document.querySelectorAll("#picker-list .hw-row")].filter((r) => r.dataset.at === r.dataset.key).map((r) => [r.dataset.key, r.classList.contains("selected")]),
+		ticked: [...document.querySelectorAll("#pickerr-list .hw-row")].filter((r) => r.dataset.at === r.dataset.key).map((r) => [r.dataset.key, r.querySelector(".hw-tick")?.checked])
 	})`;
 	const linkedTicksWant = { selected: LINKED_G.map((key, i) => [key, i === 0]), ticked: LINKED_G.map((key) => [key, true]) };
 	await waitDom("linked: the live rows tick as members through their aliases and the selection highlights its live row", `JSON.stringify(${linkedTicks}) === ${JSON.stringify(JSON.stringify(linkedTicksWant))}`, 2000, `JSON.stringify(${linkedTicks})`);

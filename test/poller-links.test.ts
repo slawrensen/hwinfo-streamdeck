@@ -313,4 +313,63 @@ describe("the first frames after a pairing edit draw only the reading the saved 
 		s.setReadingLinks([A, C]);
 		assert.deepEqual(face(s, SM), { names: "Test Temp", value: 41, line: [40, 41], low: 40, high: 41, hidden: [] }, "the saved key still stands for the same measurement, through its pair");
 	});
+
+	// A pair changed while nothing is published republishes nothing, so the
+	// first read after it is the first to say what the key now stands for.
+	// When that read is judged not updating (Gadget has seen no change yet)
+	// it still names Other Temp, and a strip draws its line in that state.
+	describe("the pair is changed while HWiNFO is closed, and the first read after is Gadget's with no change seen yet", () => {
+		/** A Gadget key holding Test Temp and Other Temp at 70. */
+		function gadgetRows(testTemp: number, cold: boolean, scan: number): SensorSnapshot {
+			const row = (key: string, label: string, value: number): Reading => ({ key, type: SensorType.Temperature, sensorIndex: 0, id: 0, label, unit: "°C", value, valueMin: value, valueMax: value, valueAvg: value });
+			const rows = [row(G, "Test Temp", testTemp), row(G2, "Other Temp", 70)];
+			return { pollTime: cold ? 0 : 1_700_000_000 + scan, freshnessRevision: cold ? 0 : scan, version: 1, revision: 1, sensors: [{ index: 0, id: 0, instance: 0, name: "Test Source" }], readings: rows, byKey: new Map(rows.map((r) => [r.key, r])) };
+		}
+
+		/** HWiNFO stays closed until the held values give way. */
+		function closedUntilUnavailable(s: Subject): void {
+			s.openProvider = () => {
+				throw new HwinfoError("not-running", "canned: HWiNFO is closed");
+			};
+			(s as unknown as { dropProvider(): void }).dropProvider();
+			for (let second = 0; second < 17; second++) {
+				mono += 1000;
+				s.tick();
+			}
+			assert.equal(s.getStatus().state, "unavailable", "precondition: nothing is published");
+		}
+
+		it("a Shared Memory key read from Gadget through its pair: Other Temp at 70 with no line, low or high of Test Temp", () => {
+			const s = isolated();
+			s.setSourceMode("gadget");
+			s.setReadingLinks([A]);
+			s.history.setInterest("face", [{ savedKey: SM, window: "1m" }]);
+			let scan = 0;
+			s.openProvider = () => ({ source: "gadget", close() {}, read: () => (scan++, gadgetRows(scan === 1 ? 40 : 41, false, scan)) });
+			s.tick();
+			mono += 2000;
+			s.tick();
+			assert.deepEqual(face(s, SM), { names: "Test Temp", value: 41, line: [40, 41], low: 40, high: 41, hidden: [] });
+			closedUntilUnavailable(s);
+			s.setReadingLinks([B]);
+			s.openProvider = () => ({ source: "gadget", close() {}, read: () => gadgetRows(41, true, 0) });
+			mono += 1000;
+			s.tick();
+			assert.equal(s.getStatus().state, "stale", "precondition: a cold Gadget read");
+			assert.deepEqual(face(s, SM), { names: "Other Temp", value: 70, line: [], low: undefined, high: undefined, hidden: ["binding"] });
+		});
+
+		it("a Gadget key that read Test Temp from Shared Memory through a pair since corrected, and the deck moves to Gadget: the same", () => {
+			const { s } = paired(G2, [B]);
+			assert.deepEqual(face(s, G2), { names: "Test Temp", value: 41, line: [40, 41], low: 40, high: 41, hidden: [] });
+			closedUntilUnavailable(s);
+			s.setReadingLinks([C]);
+			s.openProvider = () => ({ source: "gadget", close() {}, read: () => gadgetRows(41, true, 0) });
+			s.setSourceMode("gadget");
+			mono += 1000;
+			s.tick();
+			assert.equal(s.getStatus().state, "stale", "precondition: a cold Gadget read");
+			assert.deepEqual(face(s, G2), { names: "Other Temp", value: 70, line: [], low: undefined, high: undefined, hidden: ["binding"] });
+		});
+	});
 });

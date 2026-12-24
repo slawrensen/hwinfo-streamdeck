@@ -96,10 +96,13 @@ const TIER_INDICES: readonly TierIndex[] = [0, 1, 2];
  * was when read (a Shared Memory stamp seen only after it aged; 0 when a
  * value change between reads proved it live); `restMs` is how much further
  * apart than the scheduled interval this source's reads are (the poller
- * rests a long Gadget list between scans), 0 or absent when they are not. */
+ * rests a long Gadget list between scans), 0 or absent when they are not.
+ * A stale tick carries the snapshot it published when it read one: no
+ * sample is taken from it, only what each saved key stands for. */
 export type HistoryTick =
 	| { kind: "ok"; at: number; snapshot: SensorSnapshot; source: SnapshotSource; evidence: boolean; stampAdvanced: boolean; evidenceAgeMs: number; restMs?: number }
-	| { kind: "stale" | "unavailable" | "skipped"; at: number };
+	| { kind: "stale"; at: number; snapshot?: SensorSnapshot }
+	| { kind: "unavailable" | "skipped"; at: number };
 
 /**
  * A fixed-capacity ring of buckets for one tier. Entry layout, per slot:
@@ -374,6 +377,14 @@ export class HistoryStore implements HistoryReader {
 			// poller's rings ask the same of briefGapLimitMs); stale or
 			// unavailable here replaces "skipped".
 			this.closeAll(tick.kind);
+			// A read judged stale still names every reading on the faces (a
+			// Gadget key before any change is seen, a stamp that was old at
+			// first sight). A pair changed while nothing was published
+			// republished nothing, so this read is the first to say what the
+			// key now stands for, and a strip draws its line while stale.
+			if (tick.kind === "stale" && tick.snapshot !== undefined) {
+				for (const series of this.series.values()) this.noteStanding(series, tick.snapshot.byKey.get(series.savedKey));
+			}
 			return;
 		}
 		for (const series of this.series.values()) {

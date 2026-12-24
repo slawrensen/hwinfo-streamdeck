@@ -817,7 +817,8 @@ class HwinfoPoller extends EventEmitter {
 				for (const ring of this.series.values()) ring.length = 0;
 				// A tick judged stale records nothing; history segments end at
 				// their last sample (an unavailable probe below overrides).
-				historyTick = { kind: "stale", at: tickAt };
+				// What it read still says what each saved key stands for.
+				historyTick = { kind: "stale", at: tickAt, ...(snapshot !== null ? { snapshot } : {}) };
 				// The data is frozen. If HWiNFO exited we would never notice through
 				// our held handles — probe a fresh open. What gets published is
 				// the snapshot's own provenance: a fresh read names the provider
@@ -840,7 +841,7 @@ class HwinfoPoller extends EventEmitter {
 					: { state: "ok", snapshot, source: this.provider.source };
 				historyTick = this.status.state === "ok"
 					? { kind: "ok", at: tickAt, snapshot, source: this.status.source, evidence: historyEvidence, stampAdvanced: historyStampAdvanced, evidenceAgeMs: historyEvidenceAgeMs, restMs: this.gadgetRestOf(this.provider) }
-					: { kind: "stale", at: tickAt };
+					: { kind: "stale", at: tickAt, snapshot };
 				// Between two scans of a slow producer only a fresh open can
 				// tell that HWiNFO exited: our own handle keeps its section
 				// alive. Same probe, same moment and same pace as while

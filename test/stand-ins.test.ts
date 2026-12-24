@@ -19,7 +19,7 @@ import { applyReadingLinks } from "../src/hwinfo/reading-links";
 import { applyStandIns, parseStandIns, planStandInEdit, resolveStandIn, runKeysOf, STAND_INS_MAX, standInRows, standInsSignature, type ReadingStandIn, type StandInFacts } from "../src/hwinfo/stand-ins";
 import { SensorType, type Reading, type SensorSnapshot } from "../src/hwinfo/types";
 import { poller, type PollerStatus } from "../src/poller";
-import { overviewWindow, rotationReadings, stepReading } from "../src/rotation";
+import { groupReadings, overviewWindow, rotationReadings, stepGroup, stepReading, stepSensorSource, withSelection } from "../src/rotation";
 import { SessionStatsStore } from "../src/stats";
 import { paneSeriesInputs } from "../src/strip/frame";
 import { stripConfigOf } from "../src/strip/settings";
@@ -195,6 +195,26 @@ describe("the saved key takes the place of the reading shown among its sensor's 
 		assert.deepEqual(overviewWindow(list, OLD_TEMP, 3).selectedIndex, 1);
 		// A dial saved under the reading shown itself sees the provider's rows.
 		assert.deepEqual(rotationReadings(undefined, NEW_TEMP, view).map((r) => r.key), [FIRST, NEW_TEMP, NEW_FAN]);
+	});
+
+	it("a rotation set steps on from the missing reading, wherever it lists the one shown", () => {
+		const under = (set: string[]): string[] => rotationReadings(set, OLD_TEMP, view).map((r) => r.key);
+		for (const set of [[NEW_TEMP, OLD_TEMP, NEW_FAN], [OLD_TEMP, NEW_TEMP, NEW_FAN], [NEW_TEMP, NEW_FAN]]) {
+			assert.deepEqual(under(set), [OLD_TEMP, NEW_FAN], set.join());
+			assert.equal(stepReading(rotationReadings(set, OLD_TEMP, view), OLD_TEMP, 1)?.key, NEW_FAN, set.join());
+			assert.equal(overviewWindow(rotationReadings(set, OLD_TEMP, view), OLD_TEMP, 3).selectedIndex, 0, set.join());
+		}
+		assert.deepEqual(under([NEW_FAN, FIRST]), [NEW_FAN, FIRST], "a set without either is as it was");
+		// A dial that shows another reading steps onto the one shown, under the key the set lists first.
+		assert.equal(stepReading(rotationReadings([NEW_TEMP, OLD_TEMP, NEW_FAN], NEW_FAN, view), NEW_FAN, 1)?.key, NEW_TEMP);
+	});
+
+	it("a group jump and a jump between sources leave the reading shown, never onto it", () => {
+		const groups = [{ name: "one", keys: [OLD_TEMP], ordinal: 1 }, { name: "two", keys: [NEW_TEMP, NEW_FAN], ordinal: 2 }];
+		assert.equal(stepGroup(groups, OLD_TEMP, 1, view)?.key, NEW_FAN);
+		assert.deepEqual(groupReadings([groups[1] as (typeof groups)[number]], OLD_TEMP, view).map((r) => r.key), [OLD_TEMP, NEW_FAN], "a group that lists the one shown holds the dial");
+		const two = applyStandIns(snap(...view.readings, { ...rd(THIRD, "Water", 30), sensorIndex: 1 }), [row(OLD_TEMP, NEW_TEMP)]);
+		assert.equal(stepSensorSource(withSelection(two.readings, OLD_TEMP, two), OLD_TEMP, 1)?.key, THIRD);
 	});
 
 	it("a key's detail page leaves the reading shown off its tiles: it is on the Back tile already", () => {

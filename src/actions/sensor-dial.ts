@@ -49,7 +49,7 @@ import type { Reading, SensorSnapshot } from "../hwinfo/types";
 import { buildThemesPayload, forgetPanelFace, handlePiRequest, pushPreviewToPi } from "../pi-protocol";
 import { poller, type PollerStatus } from "../poller";
 import { describeGestureState, hashId, trace, traceEnabled } from "../recorder";
-import { activeGroupIndex, autoCycleTarget, groupDisplayName, overviewWindow, rotationGroupsOf, rotationReadings, stepGroup, stepReading, stepSensorSource } from "../rotation";
+import { activeGroupIndex, autoCycleTarget, groupDisplayName, overviewWindow, rotationGroupsOf, rotationReadings, stepGroup, stepReading, stepSensorSource, withSelection } from "../rotation";
 import { rowStatValue, SessionStatsStore, sessionResetMessage, type SessionStats } from "../stats";
 import { StripController, type StripHost } from "../strip/controller";
 import type { SettingsDoc } from "../strip/edits";
@@ -952,7 +952,7 @@ export class SensorDialAction extends SingletonAction<DialSettings> {
 				// no rotation set either it must roam the whole snapshot, or it
 				// could never leave the sensor it is scoped to.
 				const setKeys = rotationKeysOf(state.settings);
-				next = stepSensorSource(setKeys === undefined ? snapshot.readings : rotationReadings(setKeys, key, snapshot), key, ticks);
+				next = stepSensorSource(setKeys === undefined ? withSelection(snapshot.readings, key, snapshot) : rotationReadings(setKeys, key, snapshot), key, ticks);
 			}
 		} else {
 			next = stepReading(stepListOf(state.settings, key, groups, snapshot), key, ticks);

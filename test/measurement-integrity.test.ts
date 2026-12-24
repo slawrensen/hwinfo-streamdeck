@@ -8,7 +8,8 @@ import { PressEngine } from "../src/detail/press-engine";
 import { IDLE_GESTURE } from "../src/gestures";
 import { gadgetReadingKey } from "../src/hwinfo/gadget-identity";
 import { applyReadingLinks, parseReadingLinks } from "../src/hwinfo/reading-links";
-import type { Reading, SensorSnapshot } from "../src/hwinfo/types";
+import { applyStandIns } from "../src/hwinfo/stand-ins";
+import { SensorType, type Reading, type SensorSnapshot } from "../src/hwinfo/types";
 import { poller, type PollerStatus } from "../src/poller";
 import { SessionStatsStore } from "../src/stats";
 import { convertUnit, readingStatBadge, statValue } from "../src/ui/format";
@@ -114,6 +115,32 @@ describe("dial press replay through the production action", () => {
 				await f.up(100);
 				assert.equal(f.state.stats.get("fixture:0:1"), undefined, "a fresh press runs the new command");
 			} finally { f.close(); }
+		}
+	});
+	it("a turn of a dial whose saved reading another shows in place of goes on to the next reading and never saves the one it shows", async () => {
+		const [GONE, SHOWN, NEXT] = ["e0001000:0:1000000", "e0002000:0:1000000", "e0003000:0:1000000"] as const;
+		const rd = (key: string, sensorIndex: number): Reading => ({ key, type: SensorType.Temperature, sensorIndex, id: 0, label: "Drive Temperature", unit: "°C", value: 40, valueMin: 40, valueMax: 40, valueAvg: 40 });
+		const readings = [rd("e0000500:0:1000000", 0), rd(SHOWN, 1), rd(NEXT, 2)];
+		const listing: SensorSnapshot = { pollTime: 1, version: 1, revision: 1, sensors: readings.map((_, index) => ({ index, id: index, instance: 0, name: `Drive ${index}` })), readings, byKey: new Map(readings.map((r) => [r.key, r])) };
+		const status: PollerStatus = { state: "ok", source: "shared-memory", snapshot: applyStandIns(listing, [{ from: GONE, to: SHOWN, unit: "°C", sensorType: SensorType.Temperature }]) };
+		const turns: [string, InstanceState["settings"], boolean][] = [
+			["the set lists the one shown first", { rotationKeys: [SHOWN, GONE, NEXT] }, false],
+			["the set lists the one shown alone", { rotationKeys: [SHOWN, NEXT] }, false],
+			["a jump to the next sensor, with no set", { controlPreset: "elite" }, true],
+			["a jump to the next group", { controlPreset: "elite", rotationGroups: [{ name: "", keys: [GONE] }, { name: "", keys: [SHOWN, NEXT] }] }, true]
+		];
+		for (const [name, settings, pressed] of turns) {
+			const f = fixture();
+			const live = mock.method(poller, "getStatus", () => status);
+			try {
+				f.state.settings = { readingKey: GONE, ...settings };
+				const saved: unknown[] = [];
+				await f.action.onDialRotate({ action: { id: "ctx", setSettings: async (doc: { readingKey?: unknown }) => void saved.push(doc.readingKey) }, payload: { ticks: 1, pressed } } as unknown as Parameters<SensorDialAction["onDialRotate"]>[0]);
+				assert.deepEqual(saved, [NEXT], name);
+			} finally {
+				live.mock.restore();
+				f.close();
+			}
 		}
 	});
 	it("a consumed legacy press cannot fire again after switching to Elite before release", async () => {

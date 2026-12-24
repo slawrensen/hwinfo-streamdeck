@@ -25,6 +25,18 @@ function pickedReadings(keys: readonly string[], snapshot: SensorSnapshot): read
 	return list;
 }
 
+/**
+ * The list with the selection in its own place. A selection another reading
+ * shows in place of (stand-ins.ts) is not a spelling of that reading, so no
+ * entry answers to it: where the list holds that reading, under any key, the
+ * selection stands there under its saved key. A step goes on from it, and
+ * never lands on the measurement the dial shows already.
+ */
+export function withSelection(list: readonly Reading[], currentKey: string | undefined, snapshot: SensorSnapshot): readonly Reading[] {
+	const current = currentKey === undefined ? undefined : snapshot.byKey.get(currentKey);
+	return current?.standIn === undefined ? list : list.map((r) => (liveKeyOf(r) === liveKeyOf(current) ? current : r));
+}
+
 /** The list position of the current selection: the entry saved under that
  * exact key first, else the entry a confirmed link resolves it to. */
 function indexOfKey(list: readonly Reading[], currentKey: string | undefined): number {
@@ -44,18 +56,14 @@ export function rotationReadings(setKeys: readonly string[] | undefined, current
 	// Settings arrive as untyped JSON: a malformed rotationKeys (a string has
 	// a truthy .length too) must degrade to "no set", never throw mid-tick.
 	if (Array.isArray(setKeys) && setKeys.length > 0) {
-		return pickedReadings(setKeys, snapshot);
+		return withSelection(pickedReadings(setKeys, snapshot), currentKey, snapshot);
 	}
 	const current = currentKey !== undefined && currentKey !== "" ? snapshot.byKey.get(currentKey) : undefined;
 	if (current !== undefined) {
 		// The provider's own entries, whichever spelling the selection is
 		// saved under: the selection resolves through indexOfKey, and a
 		// row's name, color and session never depend on what is selected.
-		const own = snapshot.readings.filter((r) => r.sensorIndex === current.sensorIndex);
-		// A selection another reading shows in place of (stand-ins.ts) is
-		// not a spelling of that reading, so no row answers to it: it takes
-		// that reading's place, under the saved key.
-		return current.standIn === undefined ? own : own.map((r) => (r.key === current.aliasOf ? current : r));
+		return withSelection(snapshot.readings.filter((r) => r.sensorIndex === current.sensorIndex), currentKey, snapshot);
 	}
 	return snapshot.readings;
 }
@@ -166,7 +174,7 @@ export function groupDisplayName(groups: readonly RotationGroup[], index: number
 export function groupReadings(groups: readonly RotationGroup[], currentKey: string | undefined, snapshot: SensorSnapshot): readonly Reading[] {
 	const index = activeGroupIndex(groups, currentKey, snapshot);
 	const group = groups[index === -1 ? 0 : index];
-	return group === undefined ? [] : pickedReadings(group.keys, snapshot);
+	return group === undefined ? [] : withSelection(pickedReadings(group.keys, snapshot), currentKey, snapshot);
 }
 
 /**
@@ -181,12 +189,14 @@ export function groupReadings(groups: readonly RotationGroup[], currentKey: stri
  */
 export function stepGroup(groups: readonly RotationGroup[], currentKey: string | undefined, ticks: number, snapshot: SensorSnapshot): Reading | undefined {
 	const currentGroup = activeGroupIndex(groups, currentKey, snapshot);
+	const current = currentKey === undefined ? undefined : snapshot.byKey.get(currentKey);
 	const present: { index: number; first: Reading }[] = [];
 	for (const [index, group] of groups.entries()) {
-		// The two saved spellings may belong to different groups. A target
-		// must offer a different measurement or advance() would reject the
-		// alias as a no-op and strand all later members of that group.
-		const first = group.keys.map((key) => snapshot.byKey.get(key)).find((r): r is Reading => r !== undefined && (index === currentGroup || !readingMatchesKey(r, currentKey)));
+		// The two saved spellings may belong to different groups, and so may
+		// a missing reading and the one shown in its place. A target must
+		// offer a different measurement or advance() would reject it as a
+		// no-op and strand all later members of that group.
+		const first = group.keys.map((key) => snapshot.byKey.get(key)).find((r): r is Reading => r !== undefined && (index === currentGroup || current === undefined || liveKeyOf(r) !== liveKeyOf(current)));
 		if (first !== undefined) {
 			present.push({ index, first });
 		}

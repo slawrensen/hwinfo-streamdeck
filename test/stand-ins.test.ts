@@ -13,11 +13,13 @@ import { describe, it, mock } from "node:test";
 import { composeDialSvg, type TimelineSource } from "../src/actions/sensor-dial";
 import { compose } from "../src/actions/sensor-reading";
 import { parseAlertConfig, readingRuleOf } from "../src/alerts/rules";
+import { resolveDetailGroup } from "../src/detail/detail-group";
 import { HistoryStore } from "../src/history/store";
 import { applyReadingLinks } from "../src/hwinfo/reading-links";
 import { applyStandIns, parseStandIns, planStandInEdit, resolveStandIn, runKeysOf, STAND_INS_MAX, standInRows, standInsSignature, type ReadingStandIn, type StandInFacts } from "../src/hwinfo/stand-ins";
 import { SensorType, type Reading, type SensorSnapshot } from "../src/hwinfo/types";
 import { poller, type PollerStatus } from "../src/poller";
+import { overviewWindow, rotationReadings, stepReading } from "../src/rotation";
 import { SessionStatsStore } from "../src/stats";
 import { paneSeriesInputs } from "../src/strip/frame";
 import { stripConfigOf } from "../src/strip/settings";
@@ -177,6 +179,30 @@ describe("what a saved key resolves to", () => {
 		assert.equal(gadget.byKey.get(OLD_TEMP)?.value, 45);
 		assert.equal(gadget.byKey.get(OLD_TEMP)?.aliasOf, G_NEW);
 		assert.deepEqual(gadget.byKey.get(OLD_TEMP)?.standIn, [NEW_TEMP, G_NEW]);
+	});
+});
+
+describe("the saved key takes the place of the reading shown among its sensor's readings", () => {
+	// The new card's readings in HWiNFO's order; the old temperature is gone.
+	const FIRST = "e0002000:0:7000000";
+	const view = applyStandIns(snap(rd(FIRST, "GPU Core Load", 12, SensorType.Usage, "%"), rd(NEW_TEMP, "GPU Temperature", 44), rd(NEW_FAN, "GPU Fan", 1200, SensorType.Fan, "RPM")), [row(OLD_TEMP, NEW_TEMP)]);
+
+	it("a dial with no rotation set steps to the neighbours of the reading shown, and a multi-row view marks its row", () => {
+		const list = rotationReadings(undefined, OLD_TEMP, view);
+		assert.deepEqual(list.map((r) => [r.key, r.value]), [[FIRST, 12], [OLD_TEMP, 44], [NEW_FAN, 1200]]);
+		assert.equal(stepReading(list, OLD_TEMP, 1)?.key, NEW_FAN);
+		assert.equal(stepReading(list, OLD_TEMP, -1)?.key, FIRST);
+		assert.deepEqual(overviewWindow(list, OLD_TEMP, 3).selectedIndex, 1);
+		// A dial saved under the reading shown itself sees the provider's rows.
+		assert.deepEqual(rotationReadings(undefined, NEW_TEMP, view).map((r) => r.key), [FIRST, NEW_TEMP, NEW_FAN]);
+	});
+
+	it("a key's detail page leaves the reading shown off its tiles: it is on the Back tile already", () => {
+		assert.deepEqual(resolveDetailGroup(view, { readingKey: OLD_TEMP })?.keys, [FIRST, NEW_FAN]);
+		assert.deepEqual(resolveDetailGroup(view, { readingKey: OLD_TEMP, detailMode: "filter", detailFilter: "*GPU*" })?.keys, [FIRST, NEW_FAN]);
+		// A key saved under the reading shown, and one under a third reading.
+		assert.deepEqual(resolveDetailGroup(view, { readingKey: NEW_TEMP })?.keys, [FIRST, NEW_FAN]);
+		assert.deepEqual(resolveDetailGroup(view, { readingKey: FIRST })?.keys, [NEW_TEMP, NEW_FAN]);
 	});
 });
 

@@ -531,8 +531,8 @@ self.hwModel = (() => {
 	 * `key`, best first, once per reading list: of the same kind, with the
 	 * label it was picked under, or a label that names the same part; with no
 	 * label saved, the same reading number on the sensor whose id is most like
-	 * the old one's. A reading that is none of these is never offered. The plugin checks a
-	 * press again (src/hwinfo/stand-ins.ts).
+	 * the old one's. A reading that is none of these is never offered. The
+	 * plugin checks a press again (src/hwinfo/stand-ins.ts).
 	 */
 	function standInsFor(groups, key, savedAs) {
 		if (!SHARED_MEMORY_KEY.test(key)) return [];
@@ -566,9 +566,11 @@ self.hwModel = (() => {
 	function pickAtOf(settings, { key, slot }) {
 		if (slot === "rotation") return "pickerr-search";
 		if (slot !== "strip") return slot === "1" ? "picker-search" : `picker${slot}-search`;
+		// As stored, so any part of it may be junk the plugin reads past.
+		const listOf = (v) => (Array.isArray(v) ? v : []);
 		const { layout, panes } = settings.stripGroup?.config ?? {};
-		const holds = (pane) => [...(pane?.series ?? []).map((s) => s?.key), ...(pane?.group?.keys ?? [])].includes(key);
-		const at = (Array.isArray(panes) ? panes : []).slice(0, layout === "split" ? 2 : 1).findIndex(holds);
+		const holds = (pane) => listOf(pane?.series).some((s) => s?.key === key) || listOf(pane?.group?.keys).includes(key);
+		const at = listOf(panes).slice(0, layout === "split" ? 2 : 1).findIndex(holds);
 		return at < 0 ? "sec-strip" : `sp${at}-search`;
 	}
 
@@ -643,9 +645,8 @@ self.hwModel = (() => {
 	function statusOf({ kind, settings, preview: p, tree, source, silent }) {
 		const what = kind === "dial" ? "dial" : "key";
 		const picked = nonEmpty(settings.readingKey);
-		const joined = stripJoined(kind, p);
 		/** The first reading drawn here that HWiNFO does not list, and its place. */
-		const lostAt = p?.missingKeys?.[0] ?? (picked && p?.missing === true && !joined ? { key: settings.readingKey, slot: "1" } : null);
+		const lostAt = p?.missingKeys?.[0] ?? (picked && p?.missing === true && !stripJoined(kind, p) ? { key: settings.readingKey, slot: "1" } : null);
 		const missing = lostAt !== null;
 		const state = (id, text, tone, box = {}) => ({ id, head: { text, tone }, tone: "", lines: [], actions: [], ...box });
 		const again = ["retry", T("pi.guide.checkAgain", "Check again")];

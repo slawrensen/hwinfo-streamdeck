@@ -1046,6 +1046,7 @@ describe("what the panel says a key or dial needs next", () => {
 		assert.equal(strip("whole", [{ series: [{ key: GONE }] }]), "sp0-search");
 		assert.equal(strip("whole", [{ series: [], group: { from: "list", keys: [GONE] } }]), "sp0-search");
 		assert.equal(strip("split", [{ series: [{ key: CPU }] }, { series: [{ key: GONE }] }]), "sp1-search");
+		for (const junk of [undefined, 7, "x", {}, [7], [{ series: {}, group: { keys: 7 } }], [{ series: [null] }]]) assert.equal(strip("split", junk as unknown[]), "sec-strip", JSON.stringify(junk));
 		assert.equal(strip("whole", [{ series: [] }], [{ series: [{ key: GONE }] }]), "sec-strip", "on another screen: the strip's own section");
 	});
 

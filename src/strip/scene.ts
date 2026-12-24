@@ -72,6 +72,7 @@ import type { Palette } from "../ui/themes";
 import { shortSpan, timeTicks } from "./axes";
 import { cursorBucketsBack, DEFAULT_BUCKET_PX, graphExtent, laneHeight, LANES_TOP, onlyTrendBuckets, ownsLayout, paneExtents, panePlotOf, plotFor, readoutExtent, SLICE_W, spreadCells, SPREAD_PAD, stripWidth, type BucketPx, type PaneExtent, type PanePlot, type StripEncoders } from "./geometry";
 import { areaPrims, bandSpan, bandsOpenUpward, binView, bucketX, cellAt, cellsExtent, drawnUnitOf, extentOf, heatCells, linePrims, lineRunsOf, NO_BINS, observedSpans, scaleOf, Scratch, toNative, unionExtent, valueAt, yOf, type Bins, type Extent, type Run, type Span, type YMap } from "./graph";
+import { readingNameOf } from "./names";
 import { emitPrim, snap, type Layer, type Prim, type TextPrim } from "./prims";
 import { fitNameRung, nameRungs, onlyStacks, phraseRungs, planReadout, planSpread, type ReadoutBox, type ReadoutItem, type ReadoutPlan } from "./readout";
 import { GROUP_BAND_OPACITY, GROUP_BAR_OPACITY, GROUP_BOTTOM, GROUP_NAMED_LINES, GROUP_NOW_GUTTER, GROUP_TOP, groupColumns, groupDrawOf, groupGraphExtent, groupPlotOf, groupRows, groupRuleOf, ICE_RAMP, type GroupDraw, type GroupStatus } from "./group";
@@ -191,7 +192,8 @@ export type StripSeriesInput = {
 	/** Every key the reading answers to (Reading.linkedKeys): what the strip
 	 * keeps under the other source's key of a confirmed pair is still its. */
 	readonly linkedKeys?: readonly string[];
-	/** Display name: the pane's own name for it, else the reading's label. */
+	/** Display name: the pane's own name for it, else the reading's label;
+	 * "" when neither is known (readingNameOf draws what the key tells). */
 	readonly name: string;
 	/** Native unit ("" when unknown); a view's unit wins when present. */
 	readonly unit: string;
@@ -1076,7 +1078,7 @@ export class SceneBuilder {
 		const t = this.rowColors;
 		const chipW = draws.length > 1 ? CHIP + 4 : 0;
 		const gap = 12;
-		const names = draws.map((d) => d.input.name || d.input.key);
+		const names = draws.map((d) => readingNameOf(d.input));
 		const joined = (name: string, suffix: string): string => (name === "" ? suffix : suffix === "" ? name : `${name} ${suffix}`);
 		const items = draws.map((d, i) => {
 			const suffix = noRoomOf(d) ? noHistoryRoom() : (extra?.(d) ?? "");
@@ -1528,7 +1530,7 @@ export class SceneBuilder {
 				// The other side of its edge line, for a label the rows' bands
 				// keep off its own side.
 				const alt = upward ? edgeY + SMALL_SIZE + 1 : edgeY - 2;
-				const name = draw.input.name || draw.input.key;
+				const name = readingNameOf(draw.input);
 				labels.push({ y, color, text: band.label, ...(band.label.startsWith(`${name} `) ? { name } : {}), ...(alt >= map.top + SMALL_SIZE && alt <= map.bottom ? { alt } : {}) });
 			}
 		}
@@ -1548,7 +1550,7 @@ export class SceneBuilder {
 		const left = Math.max(f.plot.x0, f.left) + PAD + indent;
 		const right = Math.min(f.plot.x1, f.right) - PAD;
 		const cap = Math.min(170, right - left);
-		const peers = f.input.series.map((s) => s.name || s.key);
+		const peers = f.input.series.map(readingNameOf);
 		const placed: TextPrim[] = [];
 		/** The label's best place on the row at baseline y: whole in the
 		 * first gap that holds it, else the longest cut. */
@@ -1626,7 +1628,7 @@ export class SceneBuilder {
 			sizing,
 			...(fallback.length === 0 ? {} : { fallback }),
 			unit: numeric && f.pane.overlays.unit ? m.unitText : "",
-			names: f.pane.overlays.legend ? nameRungs(d.input.name || d.input.key, peers) : []
+			names: f.pane.overlays.legend ? nameRungs(readingNameOf(d.input), peers) : []
 		};
 	}
 
@@ -1708,7 +1710,7 @@ export class SceneBuilder {
 	/** A pane's reading names, which each reading's name rungs are
 	 * shortened against (their shared leading words go first). */
 	peerNames(draws: readonly SeriesDraw[]): string[] {
-		return draws.map((d) => d.input.name || d.input.key);
+		return draws.map((d) => readingNameOf(d.input));
 	}
 
 	/** Left of the graph: the pane's first dial slot shows every value. */
@@ -2230,7 +2232,7 @@ export class SceneBuilder {
 			// Each lane names its reading: a lane without its name would be an
 			// unlabelled axis.
 			const band = f.input.bands.find((b) => b.readingKey === d.input.key);
-			const name = d.input.name || d.input.key;
+			const name = readingNameOf(d.input);
 			const tail = noRoomOf(d) ? ` · ${noHistoryRoom()}` : "";
 			const room = Math.max(0, right - (f.left + PAD));
 			// A limit in the header is never cut: the name shortens by whole
@@ -2346,7 +2348,7 @@ export class SceneBuilder {
 	heatLimits(f: PaneFrame, d: SeriesDraw, own: readonly AlertBand[], limits: string, upward: boolean, limit: number): void {
 		const t = this.rowColors;
 		const room = limit - (f.left + PAD);
-		const name = d.input.name || d.input.key;
+		const name = readingNameOf(d.input);
 		const bare = own.map((b) => `${b.level} ${bandNumber(upward ? b.from : b.to, d.unit, this.measureOf(d))}`).join(" · ");
 		const candidates: (readonly [string, number, string])[] = [];
 		// The name shortens by whole words beside its limits (never cut).
@@ -2526,7 +2528,7 @@ export class SceneBuilder {
 	 * them which reading it is of how many, its unit and the group's source
 	 * ("5 of 32 · MHz · CPU [#0]: ..."; at home "max of 32 · ..."). */
 	groupReadout(f: PaneFrame, slot: PaneExtent, d: SeriesDraw, value: number | undefined, home: boolean, below: boolean, n: number, info: GroupPaneInfo, from: string): void {
-		const item = this.readoutItem(f, d, value, [d.input.name || d.input.key]);
+		const item = this.readoutItem(f, d, value, [readingNameOf(d.input)]);
 		const plan = planReadout([item], { x0: slot.x0, x1: slot.x1, y0: 0, y1: 86 }, { align: "right", names: f.pane.overlays.legend });
 		if (plan !== null) this.drawReadout(f, plan, [d], [item], [value], d.index);
 		const where = !home ? t("strip.group.position", { n: d.index + 1, total: n }) : below ? t("strip.group.lowest", { total: n }) : t("strip.group.highest", { total: n });
@@ -3567,7 +3569,7 @@ export function stripBandsFor(pane: StripPaneV1, series: readonly StripSeriesInp
 		const displayUnit = convertUnit(0, unit, measure.fahrenheit).unit;
 		const data = isDataUnit(unit);
 		const own = limitMeasure(measure, formats, s, unit);
-		const label = (level: "warn" | "crit", value: number): string => `${named ? `${s.name || s.key} ` : ""}${level} ${bandNumber(value, unit, own)}${data || displayUnit === "" ? "" : ` ${displayUnit}`}`;
+		const label = (level: "warn" | "crit", value: number): string => `${named ? `${readingNameOf(s)} ` : ""}${level} ${bandNumber(value, unit, own)}${data || displayUnit === "" ? "" : ` ${displayUnit}`}`;
 		const { warn, crit } = limits;
 		if (!band.below) {
 			if (warn !== undefined && (crit === undefined || warn < crit)) out.push({ level: "warn", from: warn, to: crit ?? Number.POSITIVE_INFINITY, readingKey: band.key, label: label("warn", warn), source: "strip" });

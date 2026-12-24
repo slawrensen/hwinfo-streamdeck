@@ -49,6 +49,7 @@ import { GUTTER_HALF, SLICE_W, spreadCells, type SpreadCell } from "./geometry";
 import { bandsOpenUpward, extentOf, toNative } from "./graph";
 import { meterCells, meterScale, METER_NAME_SIZE, METER_PAD, METER_VALUE_MIN, METER_WORD_SIZE } from "./meters";
 import { bandEdge, CellPaths, fillOf, ownBands, tidyRungs } from "./patterned";
+import { readingNameOf } from "./names";
 import type { AreaPrim, EnvelopePrim, LinePrim } from "./prims";
 import { fitNameRung, nameRungs, READOUT_OVERFLOW, wordSizeFor } from "./readout";
 import type { PaneFrame, SceneBuilder, SeriesDraw } from "./scene";
@@ -206,7 +207,7 @@ export function fillStyle(b: SceneBuilder, f: PaneFrame, draws: readonly SeriesD
 	const surface = b.look.surface;
 	const theme = b.look.background === "theme";
 	const clear = b.look.background === "clear";
-	const peers = shown.map((d) => d.input.name || d.input.key);
+	const peers = shown.map((d) => readingNameOf(d.input));
 	const values = shown.map((d) => b.readoutValue(f, d));
 	type FillText = { readonly value?: string; readonly fallback?: readonly string[]; readonly word?: string; readonly unit: string; readonly sizing: readonly string[]; readonly setupUnit: string };
 	const texts = shown.map((d, i): FillText => {
@@ -394,7 +395,7 @@ export function fillStyle(b: SceneBuilder, f: PaneFrame, draws: readonly SeriesD
 			b.inkText(inkAt(words, s, weight, anchor, edge), y, anchor, s, weight, fill, words);
 		};
 		if (f.pane.overlays.legend) {
-			const name = fitNameRung(tidyRungs(nameRungs(d.input.name || d.input.key, peers)), METER_NAME_SIZE, col.x1 - col.x0);
+			const name = fitNameRung(tidyRungs(nameRungs(readingNameOf(d.input), peers)), METER_NAME_SIZE, col.x1 - col.x0);
 			if (name !== "") word(NAME_BASELINE, METER_NAME_SIZE, 600, t0.label, name);
 		}
 		if (text.value !== undefined) {

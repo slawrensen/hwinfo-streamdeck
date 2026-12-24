@@ -93,6 +93,7 @@ import { luminance, mixToward } from "../ui/text-colors";
 import { everyReadingStopped } from "./ambient";
 import { SLICE_W, type PaneExtent, type PanePlot } from "./geometry";
 import { bucketX, MARK_INKS, markInkOf, markPoints, runPoints, type YMap } from "./graph";
+import { readingNameOf } from "./names";
 import { snap, type AreasPrim, type CellsPrim, type SkeinPrim, type Word, type WordsPrim } from "./prims";
 import { nameRungs } from "./readout";
 import type { GroupPaneInfo, PaneFrame, SceneBuilder, SeriesDraw } from "./scene";
@@ -918,7 +919,7 @@ function tileWords(b: SceneBuilder, f: PaneFrame, draws: readonly SeriesDraw[], 
 	// The core numbers a step dimmer than an idle value, on the dark tiles.
 	const coreFill = luminance(b.look.surface) > 0.5 ? t0.unit : mixToward(t0.unit, TILE_VEIL, CORE_DIM);
 	const highlight = b.onRows(b.groupHighlightColor());
-	const peers = draws.map((d) => d.input.name || d.input.key);
+	const peers = draws.map((d) => readingNameOf(d.input));
 
 	// Every slot placed so far, by its baseline: a later tile's words keep
 	// NEAR_GAP from them (a word in the gap between two columns is the one
@@ -1015,7 +1016,7 @@ function tileWords(b: SceneBuilder, f: PaneFrame, draws: readonly SeriesDraw[], 
 	// (-1 where none has room at either size: each takes its own).
 	const rungsOf = (t: Tile): readonly string[] => {
 		const d = draws[t.index] as SeriesDraw;
-		return nameRungs(d.input.name || d.input.key, peers);
+		return nameRungs(readingNameOf(d.input), peers);
 	};
 	const rungAt = (t: Tile, k: number): string => {
 		const rungs = rungsOf(t);

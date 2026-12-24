@@ -30,6 +30,7 @@ import { mixToward } from "../ui/text-colors";
 import { eventsTimeline, SLICE_W } from "./geometry";
 import { bandsOpenUpward } from "./graph";
 import { bandEdge, CellPaths, fillOf, isYesNo, LABEL_SIZE, ownBands, PAD, ROW_SIZE, tidyRungs, windowWords } from "./patterned";
+import { readingNameOf } from "./names";
 import { fitNameRung, nameRungs, wordSizeFor } from "./readout";
 import type { PaneFrame, SceneBuilder, SeriesDraw } from "./scene";
 
@@ -131,7 +132,7 @@ export function eventsStyle(b: SceneBuilder, f: PaneFrame, draws: readonly Serie
 	const legendShown = f.left < legend.x1;
 	// Three or four names share the first dial slot with their states.
 	const nameSize = n <= 2 ? LABEL_SIZE : EVENTS_NAME_3;
-	const peers = draws.map((d) => d.input.name || d.input.key);
+	const peers = draws.map((d) => readingNameOf(d.input));
 	const sentences: string[] = [];
 	if (f.pane.overlays.axes === true) b.timeGrid(f, EVENTS_TOP, EVENTS_BOTTOM);
 	draws.forEach((d, i) => {
@@ -173,7 +174,7 @@ export function eventsStyle(b: SceneBuilder, f: PaneFrame, draws: readonly Serie
 			const prim = b.inkText(right, baseline, "end", stateSize, 700, state.color, state.text);
 			const room = (prim?.bx0 ?? right) - 6 - (legend.x0 + PAD);
 			if (f.pane.overlays.legend) {
-				const name = fitNameRung(tidyRungs(nameRungs(d.input.name || d.input.key, peers)), nameSize, room);
+				const name = fitNameRung(tidyRungs(nameRungs(readingNameOf(d.input), peers)), nameSize, room);
 				if (name !== "") b.inkText(legend.x0 + PAD, baseline, "start", nameSize, 600, i === highlight ? t0.label : t0.unit, name);
 			}
 		}
@@ -183,7 +184,7 @@ export function eventsStyle(b: SceneBuilder, f: PaneFrame, draws: readonly Serie
 	b.cursorLine(f, EVENTS_TOP, EVENTS_BOTTOM);
 	// The bottom row: the highlighted row's count, the cursor, the badge.
 	const sentence = sentences[highlight] ?? "";
-	const name = draws[highlight]?.input.name || draws[highlight]?.input.key || "";
+	const name = readingNameOf((draws[highlight] as SeriesDraw).input);
 	const parts = (who: string): string => [who === "" ? sentence : `${who}: ${sentence}`, b.cursorNote(f)].filter((s): s is string => s !== undefined && s !== "").join(" · ");
 	// The legend keeps the first dial slot: the bottom row draws over the
 	// timeline only.

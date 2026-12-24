@@ -12,6 +12,7 @@ import { ambientFixture, bucketsOf, fixtureCase, groupFixture, makeView, STRIP_S
 import { busyCpu, threadLabels, tilesFixture, tilesSamples } from "../scripts/lib/tiles-fixtures";
 import type { HistoryView } from "../src/history/types";
 import { SensorType, type SensorSnapshot } from "../src/hwinfo/types";
+import type { PollerStatus } from "../src/poller";
 import { estimateKeyTextWidth } from "../src/ui/format";
 import { setFaceFont } from "../src/ui/face-font";
 import { alertValueColor, loadThemes, resolvePalette } from "../src/ui/themes";
@@ -582,6 +583,82 @@ describe("old data never looks alive: a line whose reading is not live draws hal
 			const paints = (input: StripSceneInput): string[] => buildStripScene(input).prims.filter((p) => p.k !== "text" && p.k !== "words").map((p) => JSON.stringify(p));
 			assert.deepEqual(paints(withState(c, { state: "unavailable" })), paints(withState(c, { state: "stale" })), view);
 		}
+	});
+});
+
+describe("a reading HWiNFO does not list is named in words, never by its saved key", () => {
+	const SM = "e0002000:0:1000000";
+	const calculated = "calc:AbCdEfGhIjKlMnOpQrStUv";
+	const g2 = (parts: unknown): string => `g2:${Buffer.from(JSON.stringify(parts)).toString("base64url")}`;
+	/** What a strip after a restart draws for keys HWiNFO does not list. */
+	const drawn = (pane: Record<string, unknown>, seen: Readonly<Record<string, string>> = {}, state: "ok" | "unavailable" = "ok"): string[] => {
+		const config = stripConfigOf({ layout: "whole", encoders: 6, panes: [pane] });
+		const snapshot = { pollTime: 1, version: 1, revision: 1, sensors: [], readings: [], byKey: new Map() } as unknown as SensorSnapshot;
+		const status: PollerStatus = state === "ok" ? { state: "ok", snapshot, source: "shared-memory" } : { state: "unavailable", reason: "not-running", message: "" };
+		const input = frameInput({ config, encoders: 6, view: freshView(), sources: { status, history: { view: () => undefined, refused: () => false }, now: 60_000, labelOf: (key) => seen[key] } });
+		return buildStripScene(input).prims.flatMap((p) => (p.k === "text" ? [p.text] : p.k === "words" ? p.words.map((w) => w.text) : []));
+	};
+	const heat = (key: string, name?: string): Record<string, unknown> => ({ style: "heat", series: [{ key, ...(name === undefined ? {} : { name }) }] });
+	const KEY = /[0-9a-f]{2,}:\d+:[0-9a-f]|g2?:|calc:/i;
+
+	it("its kind, from the high byte of a Shared Memory reading id (HWiNFO's sensor type)", () => {
+		for (const [id, word] of [["1000000", "Temperature"], ["2000003", "Voltage"], ["300000a", "Fan"], ["4000001", "Current"], ["5000002", "Power"], ["6000010", "Clock"], ["7000001", "Usage"], ["8000005", "Reading"], ["5", "Reading"]] as const) {
+			const words = drawn(heat(`e0002000:0:${id}`));
+			assert.ok(words.includes(word) && words.includes("not found"), `${id}: ${words.join(" | ")}`);
+		}
+	});
+
+	it("the label a Gadget key carries, in each spelling it can have; else plain Reading", () => {
+		for (const [key, word] of [
+			["g:Board:Pump", "Pump"],
+			["g:GPU [#0]: NVIDIA GeForce RTX 5090:GPU Temperature", "GPU Temperature"],
+			["g:Board:Pump~2", "Pump"],
+			[g2(["CPU [#0]: AMD Ryzen", "Core 5 Clock"]), "Core 5 Clock"],
+			[g2(["named", "Board", "Reading 7"]), "Reading 7"],
+			["g2:not-json", "Reading"],
+			[g2(["Board"]), "Reading"],
+			[g2(["Board", 7]), "Reading"],
+			["g:", "Reading"],
+			[calculated, "Reading"],
+			["anything else", "Reading"]
+		] as const) {
+			const words = drawn(heat(key));
+			assert.ok(words.includes(word), `${key}: ${words.join(" | ")}`);
+			assert.ok(!words.some((w) => KEY.test(w)), `${key}: ${words.join(" | ")}`);
+		}
+	});
+
+	it("the strip's own name for it first, then the label it was last seen with, then what the key says", () => {
+		assert.ok(drawn(heat("g:Board:Pump", "Loop pump"), { "g:Board:Pump": "AIO Pump" }).includes("Loop pump"));
+		assert.ok(drawn(heat("g:Board:Pump"), { "g:Board:Pump": "AIO Pump" }).includes("AIO Pump"));
+		assert.ok(drawn(heat("g:Board:Pump")).includes("Pump"));
+	});
+
+	it("no graph, readout, limit or Group view prints a key, with HWiNFO running or not", () => {
+		const keys = [SM, "e0002000:0:6000001", g2(["CPU [#0]: AMD Ryzen", "Core 5 Clock"]), calculated];
+		const series = keys.map((key) => ({ key }));
+		const bands = [{ key: SM, warn: 60, crit: 80, unit: "°C" }];
+		const panes: Record<string, unknown>[] = [
+			...(["trend", "area", "compare", "lanes"] as const).flatMap((style) => [undefined, "left", "only"].map((readout) => ({ style, series, bands, ...(readout === undefined ? {} : { readout }) }))),
+			{ style: "heat", series: series.slice(0, 1), bands },
+			...[undefined, "full", "liquid"].map((meterLook) => ({ style: "meters", series, bands, ...(meterLook === undefined ? {} : { meterLook }) })),
+			{ style: "events", series, bands },
+			...["auto", "rows", "now", "spread", "tiles"].map((view) => ({ style: "group", series: [], group: { from: "list", keys, view } })),
+			{ style: "ambient", series: [], group: { from: "list", keys, view: "auto" } }
+		];
+		for (const state of ["ok", "unavailable"] as const) {
+			for (const pane of panes) {
+				const words = drawn(pane, {}, state);
+				assert.ok(words.length > 0);
+				assert.ok(!words.some((w) => KEY.test(w)), `${JSON.stringify(pane).slice(0, 80)} ${state}: ${words.join(" | ")}`);
+			}
+		}
+	});
+
+	it("a reading that is listed keeps its label, and an empty label is not replaced by its key", () => {
+		const live = series("f0:0:1000001", "°C", { windowMs: 300_000, widthPx: WIDTH, unit: "°C", value: () => 50 }, { name: "CPU Package", current: 50 });
+		assert.ok(textsOf(scene({ style: "heat", series: [live] }).prims).includes("CPU Package"));
+		assert.ok(textsOf(scene({ style: "heat", series: [{ ...live, name: "" }] }).prims).includes("Temperature"));
 	});
 });
 

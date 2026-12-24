@@ -40,6 +40,7 @@ import { besideOf, SLICE_W, spreadCells, type PaneExtent, type SpreadCell } from
 import { endText } from "./scale";
 import { bandsOpenUpward, extentOf, toNative } from "./graph";
 import { bandEdge, CellPaths, fillOf, ownBands, tidyRungs, windowWords } from "./patterned";
+import { readingNameOf } from "./names";
 import { fitNameRung, nameRungs, READOUT_OVERFLOW, wordSizeFor } from "./readout";
 import type { PaneFrame, SceneBuilder, SeriesDraw } from "./scene";
 
@@ -193,7 +194,7 @@ export function metersStyle(b: SceneBuilder, f: PaneFrame, draws: readonly Serie
 	if (shown.length === 0) return;
 	const cells = spreadCells(f.extent, shown.length, "last", present);
 	const fahrenheit = b.measure.fahrenheit;
-	const peers = shown.map((d) => d.input.name || d.input.key);
+	const peers = shown.map((d) => readingNameOf(d.input));
 	const values = shown.map((d) => b.readoutValue(f, d));
 	const texts: MeterText[] = shown.map((d, i) => {
 		const v = values[i];
@@ -264,7 +265,7 @@ export function metersStyle(b: SceneBuilder, f: PaneFrame, draws: readonly Serie
 			// name steps down to 12 px rather than lose the word that tells it
 			// apart.
 			const size = said === undefined || room !== null ? METER_NAME_SIZE : 12;
-			const name = fitNameRung(tidyRungs(nameRungs(d.input.name || d.input.key, peers)), size, nameRight - nameLeft);
+			const name = fitNameRung(tidyRungs(nameRungs(readingNameOf(d.input), peers)), size, nameRight - nameLeft);
 			if (name !== "") b.inkText(nameLeft, METER_NAME_BASELINE, "start", size, 600, t0.label, name);
 		}
 		// The value, right-aligned, its unit beside it.

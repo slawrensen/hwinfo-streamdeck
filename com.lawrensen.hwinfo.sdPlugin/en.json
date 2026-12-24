@@ -184,6 +184,16 @@
 				"matchesNothing": "Matches nothing in HWiNFO's list right now",
 				"listEmpty": "Tick readings for this graph in the dial settings"
 			},
+			"kind": {
+				"temperature": "Temperature",
+				"voltage": "Voltage",
+				"fan": "Fan",
+				"current": "Current",
+				"power": "Power",
+				"clock": "Clock",
+				"usage": "Usage",
+				"reading": "Reading"
+			},
 			"ambient": {
 				"mark": "{window}",
 				"stale": "stale",

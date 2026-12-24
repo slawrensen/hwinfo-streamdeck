@@ -83,7 +83,7 @@ One reading or several on each Stream Deck + and + XL touchscreen segment, in an
 <img src=".github/readme/dials.png" width="100%" alt="Nine dial faces with sample values across all seven themes: Void with one CPU temperature reading, Ultraviolet with two power readings and trend lines, Forest with three fan rows, Midnight with three temperature rows, Ember with PSU power, Graphite with memory and CPU usage trends, Paper with a core clock, Graphite at a warn value with an amber bar, and Void at a critical value with a red bar">
 
 - **View**: one reading with a range bar, three compact rows, or two rows with big values and a trend line.
-- At warn and critical the bar turns amber or red; in the two- and three-row views, which have no bar, the alerting row's number does. The rest of the face keeps its theme.
+- At warn and critical the number and the bar turn amber or red; in the two- and three-row views, which have no bar, the alerting row's number does. The rest of the face keeps its theme, except on Ember and on the Clear background, where the face or the row is filled.
 - **Reading colors**: give each reading on a two- or three-row dial its own number color, or start from the Signal, Pairs or Uniform presets.
 - **Background**: Glass, Tint, Outline or Clear show the touch strip picture set in the Stream Deck app behind the dial. **Words in the accent color** colors the words on Glass, Tint and Outline.
 

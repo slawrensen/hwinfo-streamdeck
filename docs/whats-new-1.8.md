@@ -83,7 +83,7 @@ An [HWiNFO Control key](controls.md#the-hwinfo-control-key-action) can **Snooze 
 - 1.8 only adds settings. **Use it everywhere** (**Advanced → Shared defaults**) is the one button that removes fields: each key's, dial's and strip's own **Background** and **Words in the accent color**.
 - Going back to 1.7.1 ignores the new fields. Keys draw Recent samples and alert only from the first reading's **Warn at** and **Critical at**, at once and with no snooze. An HWiNFO Control key set to **Snooze alerts**, **End alert snooze** or a **Strip** command shows the Stream Deck alert when pressed. Joined dials show their own readings. Every key, and a dial on **Default**, **Stars**, **Dusk** or **Nebula**, draws the theme's background. Calculated readings show **Sensor missing**.
 - A dial's **Background** picked on 1.7.1 after **Use it everywhere** can go back to **Default** on the way back to 1.8. Pick it again.
-- A known gap: a Sensor Dial pasted from a second copy of a strip's profile can bring that copy's setup to the whole strip without asking. [Copies and other decks](strip-display.md#copies-and-other-decks) says how to undo it.
+- A known gap in 1.8: a Sensor Dial pasted from a second copy of a strip's profile can bring that copy's setup to the whole strip without asking. 1.9 asks first, in the cases it can tell; [Copies and other decks](strip-display.md#copies-and-other-decks) names them.
 - Requirements are unchanged.
 
 The [hardware page](hardware.md) lists what ran on which device, and [PERF.md](https://github.com/slawrensen/hwinfo-streamdeck/blob/main/PERF.md) has the soak and timing records.

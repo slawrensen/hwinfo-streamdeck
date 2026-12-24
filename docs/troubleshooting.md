@@ -66,13 +66,13 @@ HWiNFO's shared-memory mapping exists but its header is flagged **disabled** (in
 
 ## Values are frozen / "Not updating"
 
-No Shared Memory producer timestamp or value revision advanced for more than ~15 seconds. Gadget instead shows **Age unknown / check Gadget** until a value change is observed, and again after 15 seconds without value evidence. A steady reading is not proof that HWiNFO stopped; the registry cannot establish its age. Once either screen shows, sparklines clear and dial sessions end; the first live frame afterwards shows **stats reset: data gap** once. The screen names the source the held values came from, even after a source switch.
+No Shared Memory producer timestamp or value revision advanced for more than ~15 seconds, or 2.5 of HWiNFO's own polling periods when that is longer (since 1.9; up to 150 seconds). Gadget instead shows **Age unknown / check Gadget** until a value change is observed, and again after 15 seconds without value evidence. A steady reading is not proof that HWiNFO stopped; the registry cannot establish its age. Once either screen shows, sparklines clear and dial sessions end; the first live frame afterwards shows **stats reset: data gap** once. The screen names the source the held values came from, even after a source switch.
 
 1. **HWiNFO's Sensors window was closed or HWiNFO was minimised to tray without sensor polling.** Reopen the Sensors window; HWiNFO must keep polling to update either interface.
 2. **Check for the free version's 12-hour timer.** Expiry marks Shared Memory disabled. The plugin shows **Shared Memory off**, or tries Gadget in Auto mode. An unlinked Shared Memory selection will be missing on Gadget.
 3. **HWiNFO itself crashed or hung.** Restart it. On Shared Memory the plugin checks a fresh connection about every 5 seconds while stale; on Gadget the next value change brings the keys back. Both recover on their own.
 4. **The machine's clock stepped backwards** (a virtual machine resuming, the first time sync after a boot with a flat CMOS battery, a Windows and Linux dual boot that disagree about UTC). Before 1.5.0.0 that could delay this screen for as long as the correction: elapsed time was measured against the wall clock, so a frozen reading was not reported as frozen. Fixed in 1.5.0.0; on older builds the screen catches up once the clock settles.
-5. **Confusing a slow refresh for a freeze.** HWiNFO updates on its own poll cycle (default ~2 s). If **Read every** is shorter than HWiNFO's interval, you'll see the same number repeat between HWiNFO updates; that's expected, not a freeze. The plugin reports stale Shared Memory data after about 15 seconds without fresh measurement evidence; an unchanged value with an advancing producer timestamp can still be current.
+5. **Confusing a slow refresh for a freeze.** HWiNFO updates on its own poll cycle (default ~2 s). If **Read every** is shorter than HWiNFO's interval, you'll see the same number repeat between HWiNFO updates; that's expected, not a freeze. An unchanged value with an advancing producer timestamp can still be current.
 
 ## Age unknown
 
@@ -189,7 +189,7 @@ Check these three first:
 
 Other notes:
 - Alerts always track the **live** value, even while the key is showing MIN/MAX/AVG (a key press cycles the *displayed* stat, not what's tested).
-- On **dials**, the alert lands wherever the face has room. In the **One reading** view the range bar's fill flips to the alert color, and with **Warn at** or **Critical at** set the bar's track marks those zones in muted amber and red whatever the value is doing. The **two-row and three-row overviews** have no bar, so an alerting row shows its **value** in the alert color instead. Either way the rest of the touchscreen stays themed; the slot is too small for a full field flip. On **keys**, the whole key flips (amber field at warn, red field at critical).
+- On **dials**, in the **One reading** view the number and the range bar's fill take the alert color, and with **Warn at** or **Critical at** set the bar's track marks those zones in muted amber and red whatever the value is doing. The **two-row and three-row overviews** have no bar, so an alerting row shows its **value** in the alert color. Either way the rest of the touchscreen stays themed. On **Ember**, on the **Clear** background, and where a color you chose for the numbers sits close to amber or red, the face or the row is filled like a key's alert face instead. On **keys**, the whole key flips (amber field at warn, red field at critical).
 - Leave a field blank to disable that level. Both accept a locale decimal comma (`70,5`).
 
 ## A press set to open details shows the alert triangle
@@ -256,13 +256,14 @@ Useful lines to look for:
 - `Holding last values while the data source reopens [<reason>]: …`: a transient open failure (`invalid`, `not-running` or `busy`). The last values stay on the keys for up to 15 seconds after the last fresh reading, then a status screen appears.
 - `Gadget slot <n> withheld: formatted value "…" does not agree with raw value "…"`: one Gadget row was withheld because its two registry fields contradict each other; the other rows keep working. Logged once per reading and slot while the plugin runs; a return to the Gadget source after time on Shared Memory can log it once more.
 - `Gadget slots <a> and <b> withheld while they report one name (…)`: two ticked Gadget readings share a source name and label, and both are withheld while they do; the other rows keep working. Logged once while the name stays shared, and again only if it was free for two polls and is shared anew; a return to the Gadget source after time on Shared Memory can log it once more.
+- `Page order: …`: which of two pages the Stream Deck app reported first when you switched between them. Each of the two lines appears at most once while the plugin runs.
 - `Deck theme = … (source: …)`: the resolved shared theme (the log keeps its older wording).
 - `Stopped (no visible actions)`: the poller correctly idled (no leak).
 - `Parent probe failed [<code>]`: the plugin could not inspect the Stream Deck app's process. It keeps running; the code names why (`EPERM` means the app is there but sealed off, anything else is unusual).
 - `Parent watchdog disabled` / `watchdog standing down`: the app-liveness check found it cannot answer reliably on this machine and switched itself off, which is the safe direction.
 - `Parent process gone, and the app did not answer: exiting.`: the app was absent by both the process check and a direct question, so the plugin exited rather than poll for nobody. Seeing this while the app is plainly running is a bug worth reporting.
 
-> **Note:** The log is local-only: the plugin has **no telemetry** and never uploads anything. You choose what to share.
+> **Note:** The log is local-only: the plugin has **no telemetry** and never uploads anything. You choose what to share. It holds the names you gave your decks and the names of withheld Gadget readings, so read it through before you post it. If another program holds the log file, or it is read-only, the plugin keeps running and skips the lines it cannot write.
 
 **Need more detail?** Set the user environment variable `HWINFO_LOG_LEVEL=debug` and restart the Stream Deck app; the plugin then logs where every key and dial appeared (device and position). Levels are `trace`, `debug`, `info` (the default), `warn` and `error`. `trace` needs a debug launch of the plugin; on a normal Stream Deck launch it falls back to `debug` and the log says so. The log also names each connected deck's model and key grid, so it shows exactly what hardware was involved.
 

@@ -69,7 +69,7 @@ The trace is redacted at the source: device identifiers are hashed, and no senso
 
 ## Event recorder and replay
 
-For development: `HWINFO_TRACE_EVENTS=1` makes the plugin append one JSON line per input, lifecycle and render event to `logs/trace-<pid>.jsonl`. The field names match the fixtures in `test/traces/`, and `test/gesture-replay.test.ts` replays every fixture through the production gesture router, control schemes and rotation math. To turn a real capture into a regression test, trim the JSONL to the events of interest, wrap them in the fixture envelope (`name`, `contexts`, `events`, `expect`) and drop the file into `test/traces/`.
+For development: `HWINFO_TRACE_EVENTS=1` makes the plugin append one JSON line per input, lifecycle and render event to `logs/trace-<pid>.jsonl`. The field names match the fixtures in `test/traces/`, and `test/gesture-replay.test.ts` replays every fixture through the shipped Sensor Dial action. To turn a real capture into a regression test, trim the JSONL to the events of interest, wrap them in the fixture envelope (`name`, `contexts`, `events`, `expect`) and drop the file into `test/traces/`.
 
 ## Support report
 

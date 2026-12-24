@@ -33,7 +33,7 @@ Saved settings are not rewritten. A selection saved by an older version with a d
 
 ### Enabling Gadget reporting
 
-In HWiNFO's sensor window click **Configure Sensors**, open the **HWiNFO Gadget** tab, tick **Enable reporting to Gadget**, then tick **Report value in Gadget** for each reading you want. Shift-click selects a whole range at once. Tick the readings you put on the deck: every poll reads the whole ticked list on the plugin's one thread, and with all 554 readings on my bench ticked one scan took about 150 ms, against about 5 ms for the 39-row registry test fixture (measured in [PERF.md](https://github.com/slawrensen/hwinfo-streamdeck/blob/main/PERF.md)). Only ticked readings appear to the plugin. HWiNFO 8.48 creates the registry key only once a reading is ticked: with reporting enabled and nothing ticked, the keys show **Start HWiNFO / not detected** while HWiNFO is running. A key that is there but holds no rows, which unticking everything can leave, shows **Tick sensors / in Gadget**.
+In HWiNFO's sensor window click **Configure Sensors**, open the **HWiNFO Gadget** tab, tick **Enable reporting to Gadget**, then tick **Report value in Gadget** for each reading you want. Shift-click selects a whole range at once. Tick the readings you put on the deck: every poll reads the whole ticked list on the plugin's one thread, and with all 554 readings on my bench ticked one scan took about 150 ms, against about 5 ms for the 39-row registry test fixture (measured in [PERF.md](https://github.com/slawrensen/hwinfo-streamdeck/blob/main/PERF.md)). Since 1.9 the plugin spaces out the reads of a long list: the next one starts no sooner than ten times what the last one took, and that wait is never longer than 10 seconds. Only ticked readings appear to the plugin. HWiNFO 8.48 creates the registry key only once a reading is ticked: with reporting enabled and nothing ticked, the keys show **Start HWiNFO / not detected** while HWiNFO is running. A key that is there but holds no rows, which unticking everything can leave, shows **Tick sensors / in Gadget**.
 
 HWiNFO gives every ticked reading a numbered slot and leaves that number reserved even while the reading itself is switched off, so the numbering can carry permanent gaps. The plugin reads across them (since 1.6.0; earlier versions stopped at the first gap, see [Troubleshooting](troubleshooting.md#only-some-of-the-readings-i-ticked-in-gadget-show-up)).
 
@@ -95,7 +95,7 @@ With either single-provider choice, when that provider has no data the message u
 
 How often the plugin reads the source, from **250 ms** to **5 seconds** (default **1 second**), under *Advanced → Connection* (called **Poll every** before 1.7; the stored setting is unchanged). One reader serves every visible key and dial, so this is the plugin's total read rate, not per-key.
 
-> **Note:** HWiNFO updates its own sensors on a separate poll cycle (default **2 seconds**, set in HWiNFO's own settings). That cycle is the real ceiling on how fast values and sparklines change; reading faster than HWiNFO refreshes re-reads the same numbers. Set **Read every** to HWiNFO's interval or a little shorter to pick up each new value soon after HWiNFO writes it. A longer interval means fewer reads, and less plugin CPU, when you do not need sub-second updates.
+> **Note:** HWiNFO updates its own sensors on a separate poll cycle (default **2 seconds**, set in HWiNFO's own settings). That cycle is the real ceiling on how fast values and sparklines change; reading faster than HWiNFO refreshes re-reads the same numbers. A new value waits up to one **Read every** before it shows, so a shorter setting shows it sooner. A longer one means fewer reads and less plugin CPU.
 
 ## How this shows up elsewhere
 
@@ -221,7 +221,9 @@ minimum, maximum and average.
   (value, unit, the expression with every input named) before you press
   **Save**. Editing the draft and **Cancel** write nothing.
 - All inputs need one unit (°C and °F, and data sizes or rates of one kind,
-  convert). Temperatures, clocks, voltages, fan speeds and percentages can
+  convert). Sizes with different prefixes (MB and GB) combine in steps of
+  1000, which adds up with **Data units** on Decimal and reads up to 2.4 %
+  low per step on Binary. Temperatures, clocks, voltages, fan speeds and percentages can
   be averaged, compared or subtracted but not summed. A difference of two
   temperatures is shown in Δ°C (Δ°F with Fahrenheit on), converted by 1.8
   with no offset.
@@ -269,6 +271,8 @@ polling, before or while the keys were off screen, shows as not updating
 on the first read. The same rule applies after a delayed poll: a newer
 timestamp on an unchanged value still carries its producer age, rather
 than starting a new 15-second grace period when the plugin reads it.
+When HWiNFO's own polling period is longer than 6 seconds, Shared Memory
+gets 2.5 of those periods instead of 15 seconds, up to 150 seconds.
 The Gadget baseline survives a page change, a drill-down
 and Back for 15 seconds; after a longer absence Gadget starts again at
 **Age unknown** until a value moves. A page you return to more than 15

@@ -27,14 +27,14 @@ This is the canonical guide for anyone, human or AI agent, working in the repo.
 | `npm test` | Unit suites (node:test via tsx): themes, key/dial renderers, shared-memory decode, status screens, series, rotation and groups, gestures, control schemes, devices, stats, diagnostics, density, and replayed gesture traces |
 | `npm run test:native` | Windows-only native integration suite: real named mappings/mutexes/registry keys, every wait result, bounds, contract, hygiene soak and loaded-file locking |
 | `npm run e2e` | Drive the built plugin over a mock Stream Deck WebSocket |
-| `npm run e2e:resilience` | Force every poller state on the built plugin with the synthetic provider (no mapping, a °F flip, a frozen stamp, HWiNFO exiting) and check the faces |
+| `npm run e2e:resilience` | Force every poller state on the built plugin with the synthetic provider (no mapping, a °F flip, a frozen stamp, HWiNFO exiting, a log file held or read-only) and check the faces |
 | `npm run e2e:gadget` | The Gadget registry fallback against a synthetic, sparse HKCU key |
 | `npm run e2e:gadget-raw` | The native Gadget REG_SZ reader and the renderers over an owned mock host |
 | `npm run e2e:dead-fallback` | The free-version 12h DEAD-mapping fallback to the Gadget registry |
 | `npm run e2e:native-edge` | Native-boundary edges (missing mutex, layout growth, protocol mismatch) fail closed |
 | `npm run e2e:load` | A soak with a key for every live reading plus dials at a 250 ms poll, then a clean exit (`LOAD_SOAK_SEC` sets its length) |
 | `npm run e2e:socket-close` | A Stream Deck socket that closes with keys still visible ends the plugin process |
-| `npm run e2e:drilldown` | The detail drill-down: the profile switch, pagination, stat cycling, a freeze and recovery, Back |
+| `npm run e2e:drilldown` | The detail drill-down: the profile switch, pagination, stat cycling, a freeze and recovery, a deck that goes away and comes back, Back |
 | `npm run e2e:trend-window` | A key and a two-row dial on a Time window: live, frozen and gap frames |
 | `npm run e2e:key-alerts` | Key alerts on the built plugin against the synthetic provider: the warn recolor, an opted-in tap's snooze, Alert after, and a dual key's second reading with its own limit |
 | `npm run e2e:reading-links` | Reading links across Shared Memory and Gadget with the native producers, and the panel's pairing writes |
@@ -202,8 +202,8 @@ Dev loop: `streamdeck link com.lawrensen.hwinfo.sdPlugin` once, then
 - `com.lawrensen.hwinfo.sdPlugin/` manifest, property inspector (`ui/`), assets
   (`imgs/`), `themes.json`. `bin/` is build output (gitignored).
 - `test/` node:test suites; `test/traces/` replayable gesture fixtures in the
-  recorder's format, replayed through the production gesture/control/rotation
-  code by `gesture-replay.test.ts`. `scripts/` build, e2e harnesses, image
+  recorder's format, replayed through the shipped Sensor Dial action by
+  `gesture-replay.test.ts`. `scripts/` build, e2e harnesses, image
   pipelines.
 - `docs/` GitHub Pages site (just-the-docs), served at
   <https://docs.slawrensen.com/hwinfo-streamdeck/>.

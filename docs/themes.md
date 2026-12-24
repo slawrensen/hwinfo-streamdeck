@@ -157,6 +157,6 @@ Set **Warn at** or **Critical at** in the Alerts section. The [threshold guide](
 | Warning | Amber (`#E8940D`) | Black |
 | Critical | Red (`#CB2114`) | White |
 
-Keys recolor the whole face. A single-reading dial changes its range-bar fill; an overview dial changes the alerting row's value. The rest of the dial keeps its theme. Overview alert foregrounds adjust for contrast against the row background.
+Keys recolor the whole face. A single-reading dial changes its number and its range bar's fill; an overview dial changes the alerting row's value. The rest of the dial keeps its theme. On **Ember**, on the **Clear** background, and where a color you chose for the numbers sits close to amber or red, the face or the row is filled like a key's alert face instead. Alert numbers adjust for contrast against the background they stand on.
 
 Custom text and type accents do not replace alert colors. Physical recognition across displays and color-vision differences has not been established.

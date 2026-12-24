@@ -14,6 +14,7 @@
  *           filter grammar (compileDetailFilter, issue #35)
  *   list    the listed keys in order; a listed reading HWiNFO does not list
  *           now keeps its place and its count
+ *   unit    every reading in one unit (unitRuleTakes)
  *
  * One unit per pane: the unit with the most readings wins (the first one
  * seen on a tie), the rest are counted, never drawn on its scale. At most
@@ -23,6 +24,7 @@
 import { compileDetailFilter } from "../detail/detail-settings";
 import { liveKeyOf } from "../hwinfo/reading-links";
 import type { Reading, SensorSnapshot } from "../hwinfo/types";
+import { valueBetweenUnits } from "../ui/format";
 import { graphExtent, panePlot, SLICE_W, type BucketPx, type PaneExtent, type PanePlot } from "./geometry";
 import { AMBIENT_DRAW_MAX, GROUP_DRAW_MAX, type GroupViewChoice, type StripGroupRule, type StripPaneV1 } from "./settings";
 import { tilesTimePlot } from "./tiles";
@@ -110,6 +112,19 @@ function distinct(readings: readonly Reading[]): Reading[] {
 	return out;
 }
 
+/** Whether a rule for every reading in `ruleUnit` takes one in `unit`: °C
+ * and °F are one choice, as are Δ°C and Δ°F, since HWiNFO's own temperature
+ * setting renames the unit of every reading at once. */
+export function unitRuleTakes(ruleUnit: string, unit: string): boolean {
+	return valueBetweenUnits(0, ruleUnit, unit) !== undefined;
+}
+
+/** The unit a unit rule's readings are in now, for its name: the first one
+ * listed that it takes, else the rule's own. */
+export function ruleUnitIn(ruleUnit: string, snapshot: SensorSnapshot | null): string {
+	return snapshot?.readings.find((r) => unitRuleTakes(ruleUnit, r.unit))?.unit ?? ruleUnit;
+}
+
 /** A pane's rule against one snapshot (null: HWiNFO is not available). */
 export function resolveGroup(snapshot: SensorSnapshot | null, pane: StripPaneV1): GroupResolution {
 	const rule = groupRuleOf(pane);
@@ -119,11 +134,12 @@ export function resolveGroup(snapshot: SensorSnapshot | null, pane: StripPaneV1)
 	const keep = pane.style === "ambient" ? ambientDraws : (): boolean => true;
 	if (rule.from === "unit") {
 		// Every reading in one native unit, in HWiNFO's order.
-		if (rule.unit === undefined) return { status: "empty", title: "", ...NONE };
-		if (snapshot === null) return { status: "unavailable", title: rule.unit, ...NONE };
-		const readings = distinct(snapshot.readings.filter((r) => r.unit === rule.unit && keep(r)));
-		if (readings.length === 0) return { status: "empty", title: rule.unit, ...NONE };
-		return { status: "ok", title: rule.unit, ...byUnit(readings.map((r) => ({ key: r.key, unit: r.unit })), max, mixed) };
+		const unit = rule.unit;
+		if (unit === undefined) return { status: "empty", title: "", ...NONE };
+		if (snapshot === null) return { status: "unavailable", title: unit, ...NONE };
+		const readings = distinct(snapshot.readings.filter((r) => unitRuleTakes(unit, r.unit) && keep(r)));
+		if (readings.length === 0) return { status: "empty", title: unit, ...NONE };
+		return { status: "ok", title: unit, ...byUnit(readings.map((r) => ({ key: r.key, unit: r.unit })), max, mixed) };
 	}
 	if (rule.from === "list") {
 		if (rule.keys.length === 0) return { status: "empty", title: "", ...NONE };

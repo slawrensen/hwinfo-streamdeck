@@ -19,7 +19,7 @@ import { GROUP_HISTORY_BUDGET_BYTES } from "../src/history/store";
 import { ENTRY_BYTES, TIERS } from "../src/history/window";
 import { buildSensorTree } from "../src/pi-protocol";
 import { applyStripEdit, MAX_EDIT_OPS } from "../src/strip/edits";
-import { resolveGroup } from "../src/strip/group";
+import { groupRuleOf, resolveGroup } from "../src/strip/group";
 import { autoScreenName } from "../src/strip/screens";
 import { tileShapeOf } from "../src/strip/tiles";
 import * as stripSettings from "../src/strip/settings";
@@ -497,6 +497,7 @@ describe("the Strip section's Group controls", () => {
 		GROUP_KEYS_MAX: number;
 		NEW_GROUP(): Record<string, unknown>;
 		groupRuleOf(raw: unknown): Record<string, unknown> | null;
+		ruleOf(pane: unknown): Record<string, unknown>;
 		groupFilterOf(raw: unknown): string | undefined;
 		groupCheck(rule: unknown, count: unknown, fahrenheit: boolean): { note: string | null; tone: string };
 	};
@@ -508,6 +509,17 @@ describe("the Strip section's Group controls", () => {
 		assert.deepEqual(g.GROUP_VIEWS, [...settings.GROUP_VIEWS]);
 		assert.equal(g.GROUP_DRAW_MAX, settings.GROUP_DRAW_MAX);
 		assert.equal(g.GROUP_KEYS_MAX, settings.GROUP_KEYS_MAX);
+	});
+
+	it("a pane with no rule of its own has the plugin's default rule, whatever its readings", () => {
+		for (const style of ["group", "ambient"]) {
+			for (const series of [[], [{ key: "f7006600:0:1000001" }]]) {
+				const raw = { style, series };
+				assert.deepEqual(g.ruleOf(m.paneOf(raw)), groupRuleOf(stripPaneOf(raw)), JSON.stringify(raw));
+			}
+		}
+		const own = { from: "unit", unit: "RPM", keys: [], view: "auto" };
+		assert.deepEqual(g.ruleOf(m.paneOf({ style: "ambient", series: [], group: own })), own);
 	});
 
 	it("the View select offers every view the plugin draws, in its order, on both panes", () => {
@@ -636,7 +648,7 @@ type Screens = Omit<StripModel, "workingOf" | "diffOps"> & {
 	screensOf(st: unknown): { list: Screen[]; currentId: string | null; current: number; cycle: number; held: boolean } | null;
 	screenListOf(config: unknown, reported?: Screen[]): Screen[];
 	screenIndexOf(list: Screen[], id: string): number;
-	autoName(pane: unknown, ctx?: { readingOf?: (key: string) => { label: string; source: string; found: boolean }; fahrenheit?: boolean }): string;
+	autoName(pane: unknown, ctx?: { readingOf?: (key: string) => { label: string; source: string; found: boolean }; fahrenheit?: boolean; groups?: unknown }): string;
 	screenLabel(text: unknown): string;
 	screenNameOf(screen: Screen, pane: unknown, ctx?: { readingOf?: (key: string) => { label: string; source: string; found: boolean } }): string;
 	addScreenOp(current: number, count: number): Op | null;
@@ -1179,6 +1191,7 @@ type Build = {
 	buildProposal(groups: unknown, options?: { slots?: number; existing?: { name: string; raw: unknown; origin?: string }[]; canon?: (key: string) => string }): { screens: BuiltScreen[]; skipped: string[] };
 	readingsOf(raw: unknown, canon?: (key: string) => string): string | null;
 	ruleRingsOf(raw: unknown, groups: unknown): number;
+	ruleUnitIn(rule: unknown, groups: unknown): string;
 	sensorShortName(name: string): string;
 	firstReadingOf(raw: unknown, groups: unknown): string | null;
 	moreOf(raw: unknown): number;
@@ -1327,6 +1340,24 @@ describe("Build screens for this PC", () => {
 		assert.deepEqual([clocks.style, clocks.group, clocks.count], ["group", { from: "filter", filter: "*core ? clock*|*core ?? clock*", keys: [], view: "rows" }, 8]);
 		assert.equal(bm.buildScreenLine(clocks), "Core clocks · Group Rows · 8 readings matching *core ? clock*|*core ?? clock*");
 		assert.equal(bm.buildScreenLine(cooling), "Cooling · Group Now · 5 readings in RPM");
+	});
+
+	it("offers Every temperature on a PC whose HWiNFO reports °F, counted in °F, and not beside a screen that already draws them", () => {
+		const inF: SensorSnapshot = { ...snapshot, readings: snapshot.readings.map((r) => (r.unit === "°C" ? { ...r, unit: "°F", value: r.value * 1.8 + 32 } : r)) };
+		const list = buildSensorTree({ state: "ok", snapshot: inF, source: "shared-memory" }).groups;
+		const temps = bm.proposeScreens(list, { slots: 6 }).find((x) => x.id === "temps") as BuiltScreen;
+		assert.equal(bm.buildScreenLine(temps), "Every temperature · Ambient · 10 readings in °F");
+		assert.deepEqual(temps.group, { from: "unit", unit: "°C", keys: [], view: "auto" }, "the rule every version reads alike");
+		const first = inF.readings.find((r) => r.unit === "°F")?.key;
+		for (const unit of ["°C", "°F"]) {
+			const raw = { style: "ambient", group: { from: "unit", unit, keys: [], view: "auto" } };
+			assert.equal(bm.ruleRingsOf(raw, list), 10, unit);
+			assert.equal(bm.firstReadingOf(raw, list), first, unit);
+			assert.deepEqual(bm.buildProposal(list, { slots: 6, existing: [{ name: "Mine", raw }] }).skipped, ["Every temperature"], `a strip that draws every ${unit}`);
+		}
+		const fans = { style: "ambient", group: { from: "unit", unit: "RPM", keys: [], view: "auto" } };
+		assert.equal(bm.ruleRingsOf(fans, list), 4, "a rule for RPM takes the fans and no temperature");
+		assert.deepEqual(bm.buildProposal(list, { slots: 6, existing: [{ name: "Mine", raw: fans }] }).skipped, []);
 	});
 
 	it("skips a screen whose readings are not here", () => {
@@ -1775,13 +1806,27 @@ describe("Build screens on a strip that has screens, and names from what a scree
 });
 
 describe("Screens: the plugin and the panel name a screen alike", () => {
-	for (const fahrenheit of [false, true]) {
-		it(`over every style, every rule source, listed, unlisted and self-named readings, ${fahrenheit ? "°F" : "°C"} on the strip`, () => {
-			names(fahrenheit);
-		});
+	for (const hwinfo of ["°C", "°F"]) {
+		for (const fahrenheit of [false, true]) {
+			it(`over every style, every rule source, listed, unlisted and self-named readings, ${fahrenheit ? "°F" : "°C"} on the strip, HWiNFO in ${hwinfo}`, () => {
+				names(fahrenheit, hwinfo);
+			});
+		}
 	}
-	function names(fahrenheit: boolean): void {
-		const snapshot = censusSnapshot();
+	it("the Unit select shows the unit this PC's readings are in, the rule's own when none is listed", () => {
+		const list = (unit: string): unknown[] => [{ name: "CPU", readings: [{ key: "f", label: "Fan", unit: "RPM" }, { key: "t", label: "Temp", unit }] }];
+		for (const typed of ["°C", "°F"]) {
+			assert.equal(bm.ruleUnitIn({ from: "unit", unit: typed }, list("°F")), "°F");
+			assert.equal(bm.ruleUnitIn({ from: "unit", unit: typed }, list("°C")), "°C");
+			assert.equal(bm.ruleUnitIn({ from: "unit", unit: typed }, list("V")), typed);
+			assert.equal(bm.ruleUnitIn({ from: "unit", unit: typed }, undefined), typed, "no sensor list yet");
+		}
+		assert.equal(bm.ruleUnitIn({ from: "unit", unit: "RPM" }, list("°F")), "RPM");
+	});
+	function names(fahrenheit: boolean, hwinfo: string): void {
+		const census = censusSnapshot();
+		const readings = census.readings.map((r) => (r.unit === "°C" ? { ...r, unit: hwinfo } : r));
+		const snapshot: SensorSnapshot = { ...census, readings, byKey: new Map(readings.map((r) => [r.key, r])) };
 		const tree = buildSensorTree({ state: "ok", snapshot, source: "shared-memory" }).groups as unknown as TreeGroup[];
 		const index = new Map<string, { group: TreeGroup; label: string }>();
 		for (const group of tree) for (const r of group.readings) for (const key of [r.key, ...(r.keys ?? [])]) if (!index.has(key)) index.set(key, { group, label: r.label });
@@ -1792,14 +1837,14 @@ describe("Screens: the plugin and the panel name a screen alike", () => {
 		const keyOf = (label: string): string => (snapshot.readings.find((r) => r.label === label) as Reading).key;
 		const gpu = keyOf("GPU Temperature");
 		const cpu = keyOf("CPU (Tctl/Tdie)");
-		const rules = [undefined, { from: "folder", keys: [], view: "auto" }, { from: "filter", keys: [], view: "auto" }, { from: "filter", filter: "*gpu*temp*", keys: [], view: "auto" }, { from: "list", keys: [gpu, cpu], view: "auto" }, { from: "list", keys: ["f0099999:0:1", gpu], view: "auto" }, { from: "unit", unit: "°C", keys: [], view: "auto" }, { from: "unit", keys: [], view: "auto" }];
+		const rules = [undefined, { from: "folder", keys: [], view: "auto" }, { from: "filter", keys: [], view: "auto" }, { from: "filter", filter: "*gpu*temp*", keys: [], view: "auto" }, { from: "list", keys: [gpu, cpu], view: "auto" }, { from: "list", keys: ["f0099999:0:1", gpu], view: "auto" }, { from: "unit", unit: "°C", keys: [], view: "auto" }, { from: "unit", unit: "°F", keys: [], view: "auto" }, { from: "unit", keys: [], view: "auto" }];
 		const lists = [[], [{ key: gpu }], [{ key: gpu }, { key: cpu }], [{ key: "f0099999:0:1" }], [{ key: cpu, name: "Package" }, { key: gpu }]];
 		let compared = 0;
 		for (const style of STRIP_STYLES) {
 			for (const group of rules) {
 				for (const series of lists) {
 					const raw = { style, series, ...(group === undefined ? {} : { group }) };
-					assert.equal(s.autoName(raw, { readingOf, fahrenheit }), autoScreenName(stripPaneOf(raw), snapshot, undefined, { fahrenheit }), JSON.stringify(raw));
+					assert.equal(s.autoName(raw, { readingOf, fahrenheit, groups: tree }), autoScreenName(stripPaneOf(raw), snapshot, undefined, { fahrenheit }), JSON.stringify(raw));
 					compared++;
 				}
 			}

@@ -13,7 +13,6 @@ import {
 	DEFAULT_COMMAND_SNOOZE_MS,
 	alertFlags,
 	alertObservation,
-	legacyScopeApplies,
 	parseAlertConfig,
 	parseAlertDwellMs,
 	parseAlertRules,
@@ -267,7 +266,7 @@ describe("ruleFor precedence", () => {
 			const config = parseAlertConfig({ warnValue: "80", alertUnit });
 			assert.equal(ruleFor(config, "dial", reading("1:0:a", unit, 85), 0) !== null, applies, `${JSON.stringify(alertUnit)} vs ${unit}`);
 			// The scope is the shipped comparison, junk included.
-			assert.equal(legacyScopeApplies(alertUnit, unit), thresholdsApplyTo(alertUnit as string | undefined, unit));
+			assert.equal(applies, thresholdsApplyTo(alertUnit as string | undefined, unit));
 		}
 	});
 
@@ -313,9 +312,15 @@ describe("ruleValue: the number a rule compares", () => {
 		assert.equal(ruleValue(legacy("°C"), reading("k", "°C", 80), true), 80);
 		assert.equal(ruleValue(legacy("°F"), reading("k", "°C", 80), false), 176);
 		assert.equal(ruleValue(legacy("°C"), reading("k", "°F", 176), false), 80);
-		// Equal or unrelated units: the displayed value, unchanged.
-		assert.equal(ruleValue(legacy("°F"), reading("k", "°C", 80), true), 176);
-		assert.equal(ruleValue(legacy("°C"), reading("k", "RPM", 1200), false), 1200);
+		assert.equal(ruleValue(legacy("°F"), reading("k", "°C", 80), true), 176, "the same unit: the displayed value, unchanged");
+	});
+
+	it("a stamped pair is never compared with a reading in an unrelated unit", () => {
+		assert.equal(ruleValue(legacy("°C"), reading("k", "RPM", 1200), false), undefined);
+		assert.equal(ruleValue(legacy("RPM"), reading("k", "%", 35), false), undefined, "HWiNFO's fan percent under the fan's own name");
+		assert.equal(ruleValue(legacy("RPM"), reading("k", "", 35), false), undefined, "no unit is a unit of its own");
+		assert.equal(ruleValue(legacy(""), reading("k", "%", 35), false), undefined);
+		assert.equal(ruleValue(legacy(""), reading("k", "", 35), false), 35);
 	});
 
 	it("a captured rule compares in its own unit", () => {
@@ -420,6 +425,20 @@ describe("validation notes", () => {
 		assert.deepEqual(codes({ alertRules: { k: { warn: "80" } } }, cpu), ["unit-not-captured"]);
 	});
 
+	it("notes Warn at and Critical at typed for a unit a key's reading no longer reports; on a dial that reading is outside them", () => {
+		const typed: AlertSettings = { critValue: "85", alertDisplayUnit: "°C", alertDisplayUnitFor: { crit: "85" } };
+		const notes = alertFlags(parseAlertConfig(typed), "key", reading("k", "RPM", 1450), 0, false);
+		assert.deepEqual(notes.map((flag) => flag.code), ["unit-mismatch"]);
+		assert.equal(notes[0]?.message, "These limits were set for °C. This reading now reports RPM, so they are off until you edit them");
+		assert.deepEqual(codes(typed, reading("k", "RPM", 1450), "dial"), []);
+		assert.equal(ruleFor(parseAlertConfig(typed), "dial", reading("k", "RPM", 1450), 0), null);
+		for (const kind of ["key", "dial"] as const) {
+			assert.deepEqual(codes(typed, cpu, kind), [], `${kind}: in its own unit`);
+			assert.deepEqual(codes(typed, cpu, kind, 0, true), [], `${kind}: °F converts`);
+			assert.deepEqual(codes({ critValue: "85" }, reading("k", "RPM", 1450), kind), [], `${kind}: saved before 1.8, no unit on record`);
+		}
+	});
+
 	it("flags limits saved under two keys of one reading and says which set applies", () => {
 		const both: AlertSettings = { alertRules: { "1:0:a": { warn: "70", unit: "°C" }, "g2:abc": { warn: "75", unit: "°C" } } };
 		const alias = reading("g2:abc", "°C", 50, { linkedKeys: ["1:0:a", "g2:abc"] });
@@ -450,6 +469,8 @@ describe("validation notes", () => {
 	it("notes nothing for a reading the legacy pair does not cover", () => {
 		assert.deepEqual(codes({ warnValue: "80", critValue: "80" }, cpu, "key", 1), []);
 		assert.deepEqual(codes({ warnValue: "80", critValue: "80", alertUnit: "RPM" }, cpu, "dial"), []);
+		// A fan a dial of °C limits rotates to is outside them, not a reading whose unit changed.
+		assert.deepEqual(codes({ warnValue: "80", alertUnit: "°C", alertDisplayUnit: "°C", alertDisplayUnitFor: { warn: "80" } }, reading("fan", "RPM", 1450), "dial"), []);
 	});
 
 	it("writes notes without em dashes", () => {

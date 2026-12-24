@@ -2421,6 +2421,36 @@ try {
 		check("ambient: gestures wrote nothing", pluginWrites() + panelWrites() === writes);
 	}
 
+	// ---- ambient with no stored rule: the panel shows the strip's own default -----------------------
+	{
+		const gsnap = groupSnapshot();
+		const inF = { ...gsnap, readings: gsnap.readings.map((r) => (r.unit === "°C" ? { ...r, unit: "°F", value: r.value * 1.8 + 32 } : r)) };
+		inF.byKey = new Map(inF.readings.map((r) => [r.key, r]));
+		const clock = gsnap.readings.find((r) => r.unit === "MHz").key;
+		const xl = sim.fixtures["dial-strip-xl"].strip;
+		const ambient = stripPaneOf({ style: "ambient" });
+		const pane0 = () => stored()?.config?.panes?.[0];
+		const unitShown = () => b.evaluate(`(() => { const s = document.getElementById("sp0-unit"); return s.options[s.selectedIndex]?.textContent ?? null; })()`);
+		// A hand-made or imported strip can hold Ambient over a clock with no rule.
+		const noRule = [{ op: "set", path: "panes.0.series", value: [{ key: clock }] }, { op: "set", path: "panes.0.style", value: "ambient" }];
+		for (const [name, snapshot, unit] of [["HWiNFO in °C", gsnap, "°C"], ["HWiNFO in °F", inF, "°F"]]) {
+			const drawn = resolveGroup(snapshot, ambient).sameUnit;
+			await open("dial-strip-xl", { snapshot, strip: { ...xl, create: { layout: "whole", from: 2, patch: noRule } } });
+			await waitFor("running strip editor", () => visible("strip-edit"));
+			await waitFor("count line", async () => new RegExp(`^${drawn} readings in ${unit}`).test((await text("sp0-check")) ?? ""), 4000).catch(() => {});
+			check(`ambient, no rule, ${name}: Unit and the count line name what the strip draws, ${drawn} readings in ${unit}`, drawn > 0 && (await unitShown()) === `${unit}, ${drawn} readings` && new RegExp(`^${drawn} readings in ${unit}`).test((await text("sp0-check")) ?? ""), JSON.stringify([await unitShown(), await text("sp0-check")]));
+			check(`ambient, no rule, ${name}: opening writes nothing`, edits().length === 0 && pane0()?.group === undefined && pane0()?.style === "ambient", JSON.stringify(pane0()));
+		}
+		await setSelect("sp0-unit", "MHz");
+		await settled(1);
+		check("ambient, no rule: a unit picked there is saved as the rule", same(pane0()?.group, { from: "unit", unit: "MHz", keys: [], view: "auto" }), JSON.stringify(pane0()?.group));
+		await open("dial-strip-xl", { snapshot: gsnap, strip: { ...xl, create: { layout: "whole", from: 2, patch: [noRule[0]] } } });
+		await waitFor("running strip editor", () => visible("strip-edit"));
+		await setSelect("sp0-style", "ambient");
+		await settled(1);
+		check("ambient: a graph switched to Ambient by hand starts on its first reading's unit", same(pane0()?.group, { from: "unit", unit: "MHz", keys: [], view: "auto" }), JSON.stringify(pane0()?.group));
+	}
+
 	// ---- Group over every reading in a unit: what Build's Cooling makes ------------------------
 	{
 		const gsnap = groupSnapshot();

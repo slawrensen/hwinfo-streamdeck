@@ -4533,6 +4533,7 @@
 		const rulesBinding = useSettings("alertRules", () => renderAlertRows(), null);
 		const displayUnitStage = useSettings("alertDisplayUnit", undefined, null, false);
 		const displayUnitProofStage = useSettings("alertDisplayUnitFor", undefined, null, false);
+		const displayUnitProofSave = useSettings("alertDisplayUnitFor", undefined, null);
 		const notes0El = document.getElementById("alert-notes-0");
 		const snoozeItemEl = document.getElementById("snooze-item");
 		const keyAlertsNow = () => hw.state.preview?.effective?.keyAlerts ?? null;
@@ -4742,16 +4743,20 @@
 		// save (staged here, written with the number), with the exact text of
 		// Warn at, Critical at and Clear by it covers (alertDisplayUnitFor),
 		// so a version that retypes them without knowing the stamp cannot
-		// make it misread them. Without an answer about reading 1 (not
-		// reporting, or a stale preview) no unit is staged and a stamp that
-		// still counts stays, recorded for the new text.
+		// make it misread them. The field saves nothing when its text is the
+		// stored one, so the same number typed again, which turns on limits
+		// that are off for their unit, saves its stamp here. Without an
+		// answer about reading 1 (not reporting, or a stale preview) no unit
+		// is staged and a stamp that still counts stays, recorded for the
+		// new text.
 		for (const id of ["f-warn", "f-crit", "f-hyst"]) {
 			const input = document.getElementById(id);
 			if (input === null) continue;
 			const stampLegacyUnit = () => {
 				const unit = slotInfo(0) === null ? undefined : keyAlertsNow()?.legacyUnit;
 				if (typeof unit === "string" && hw.state.settings.alertDisplayUnit !== unit) displayUnitStage[1](unit);
-				if (typeof unit === "string" || model.provenDisplayUnit(hw.state.settings) !== undefined) displayUnitProofStage[1](model.alertStampProof(hw.state.settings, input.dataset.setting, input.value));
+				const stamp = typeof unit === "string" && hw.state.settings[input.dataset.setting] === input.value ? displayUnitProofSave : displayUnitProofStage;
+				if (typeof unit === "string" || model.provenDisplayUnit(hw.state.settings) !== undefined) stamp[1](model.alertStampProof(hw.state.settings, input.dataset.setting, input.value));
 			};
 			input.addEventListener("input", stampLegacyUnit);
 			input.addEventListener("compositionend", stampLegacyUnit);
@@ -4770,24 +4775,30 @@
 	// The dial's Warn at and Critical at (dial PI only): an edit of them, or
 	// of Clear by, stamps alertDisplayUnit with the unit the
 	// plugin compares them in (readingAlert.legacyUnit), staged to ride the
-	// field's own save, exactly as reading 1 on a key does. A later °C/°F
-	// switch then converts them instead of reinterpreting them. Without a
+	// field's own save, or saved here when the text is the stored one,
+	// exactly as reading 1 on a key does. A later °C/°F switch then converts
+	// them instead of reinterpreting them. A Warn at or Critical at edit is
+	// meant for the reading on the dial; Clear by alone moves no limit, so
+	// it takes the unit they are in, whatever is on the dial. Without a
 	// current answer about the reading on the dial (not reporting, or a
 	// preview built for the reading before it) nothing is staged and any
 	// stamp already saved stays. Opening, a tick or a preview writes nothing.
 	if (hw.kind === "dial" && document.getElementById("f-warn") !== null) {
 		const dialUnitStage = useSettings("alertDisplayUnit", undefined, null, false);
 		const dialUnitProofStage = useSettings("alertDisplayUnitFor", undefined, null, false);
+		const dialUnitProofSave = useSettings("alertDisplayUnitFor", undefined, null);
 		for (const id of ["f-warn", "f-crit", "f-hyst"]) {
 			const input = document.getElementById(id);
 			if (input === null) continue;
 			const stampDialLegacyUnit = () => {
-				const ra = hw.state.preview?.effective?.readingAlert;
+				const effective = hw.state.preview?.effective;
+				const ra = effective?.readingAlert;
 				const key = hw.state.settings.readingKey;
 				const current = ra !== undefined && ra !== null && typeof key === "string" && ra.key === key;
-				const unit = current ? ra.legacyUnit : undefined;
+				const unit = !current ? undefined : id === "f-hyst" ? effective.alert.unit : ra.legacyUnit;
 				if (typeof unit === "string" && hw.state.settings.alertDisplayUnit !== unit) dialUnitStage[1](unit);
-				if (typeof unit === "string" || model.provenDisplayUnit(hw.state.settings) !== undefined) dialUnitProofStage[1](model.alertStampProof(hw.state.settings, input.dataset.setting, input.value));
+				const stamp = typeof unit === "string" && hw.state.settings[input.dataset.setting] === input.value ? dialUnitProofSave : dialUnitProofStage;
+				if (typeof unit === "string" || model.provenDisplayUnit(hw.state.settings) !== undefined) stamp[1](model.alertStampProof(hw.state.settings, input.dataset.setting, input.value));
 			};
 			input.addEventListener("input", stampDialLegacyUnit);
 			input.addEventListener("compositionend", stampDialLegacyUnit);

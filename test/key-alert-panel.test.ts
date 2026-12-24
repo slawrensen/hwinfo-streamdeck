@@ -285,6 +285,15 @@ describe("the Alerts line prints Warn at and Critical at in the unit they are co
 		assert.equal(model.alertsSummary("key", s, previewOf(s, ok(reading("cpu", 85)))), "Warn ≥ 176 °F · warning now");
 	});
 
+	it("typed as °C, and the key now shows a fan: the line keeps °C, never 85 RPM, and the next edit takes the fan's unit", () => {
+		const status = ok(reading("fan", 1450, "RPM", "CPU Fan"));
+		const s: Settings = { readingKey: "fan", critValue: "85", alertDisplayUnit: "°C", alertDisplayUnitFor: { crit: "85" } };
+		assert.equal(model.alertsSummary("key", s, previewOf(s, status)), "Critical ≥ 85 °C");
+		const edited = legacyEdit(s, previewOf(s, status), "critValue", "1400");
+		assert.equal(faceOf(edited, status), "crit", "1450 RPM is past 1400 RPM: the edit turned the limit on");
+		assert.equal(model.alertsSummary("key", edited, previewOf(edited, status)), "Critical ≥ 1400 RPM · critical now");
+	});
+
 	it("without the live path the preview compares in the stamped unit too", () => {
 		const s: Settings = { readingKey: "cpu", warnValue: "176", alertDisplayUnit: "°F", alertDisplayUnitFor: { warn: "176" } };
 		const p = buildPreview(ok(reading("cpu", 85)), s as PreviewSettings, true, { kind: "key" }) as Preview & { effective?: { alert?: { level: string; unit: string | null } } };

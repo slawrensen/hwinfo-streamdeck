@@ -9,7 +9,7 @@ import type { DialAlertView } from "./alerts/dial";
 import { NORMAL_SHOWN } from "./alerts/engine";
 import { instantAlert } from "./alerts/instant";
 import { immediateLevel, legacyLimitUnit, type KeyAlertPanel } from "./alerts/key-alerts";
-import { alertFlags, DEFAULT_COMMAND_SNOOZE_MS, legacyScopeApplies, parseAlertConfig, readingRuleOf, ruleFor, valueInUnit, type AlertSettings } from "./alerts/rules";
+import { alertFlags, DEFAULT_COMMAND_SNOOZE_MS, legacyApplies, parseAlertConfig, readingRuleOf, ruleFor, unitsCompare, valueInUnit, type AlertSettings } from "./alerts/rules";
 import type { ShownAlert } from "./alerts/types";
 import { detailDensityOf, detailModeOf, detailRoleOf, pressBehaviorOf } from "./detail/detail-settings";
 import { detailProfileFor, type ManagedDetailProfile, type SlotCell } from "./detail/managed-profiles";
@@ -25,7 +25,7 @@ import { poller, type PollerStatus } from "./poller";
 import { resolveControls, schemeCanSwitchGroups } from "./controls";
 import { overviewWindow, rotationGroupsOf } from "./rotation";
 import { dialViewOf, overviewRowColors, stepListOf } from "./ui/dial-overview";
-import { alertLevel, convertUnit, parseThreshold, thresholdsApplyTo, type DecimalsSetting } from "./ui/format";
+import { alertLevel, convertUnit, parseThreshold, type DecimalsSetting } from "./ui/format";
 import { drawnKeyLayout } from "./ui/key-layout";
 import { formatMeasurement, formatStat, type MeasureOptions } from "./ui/measure";
 import { fixedUnitsFor, measureFor } from "./ui/reading-format";
@@ -166,8 +166,9 @@ type PreviewEffective = {
 	/** Type accents on AND not suppressed by the drawn theme. */
 	typeAccents: boolean;
 	dataUnits: string;
-	/** Parsed thresholds in display units; scopeUnit is the dial's stamp in
-	 * the unit the dial shows those readings in (°C is °F with °F on). */
+	/** Parsed thresholds in display units; applies says they judge the
+	 * reading; scopeUnit is the unit of the readings a dial's cover, as the
+	 * dial shows them (°C is °F with °F on). */
 	alert: { level: string; warn: number | null; crit: number | null; below: boolean; unit: string | null; applies: boolean; scopeUnit: string | null };
 	layout?: { chosen: string; drawn: string };
 	press?: { behavior: string; role: string | null; detailMode: string; density: number };
@@ -199,7 +200,8 @@ type PreviewReadingAlert = {
 	/** Whose limits apply: the reading's own, the dial's (Warn at, Critical
 	 * at under the unit scope), or none. */
 	source: "reading" | "legacy" | null;
-	/** Whether the dial's own limits cover this reading's unit. */
+	/** Whether the dial's own limits judge this reading: it is in the unit
+	 * they cover, and they are not off for the unit they were typed in. */
 	legacyApplies: boolean;
 	level: string;
 	snoozed: string | null;
@@ -597,7 +599,7 @@ function dialReadingAlertOf(settings: PreviewSettings, reading: Reading, fahrenh
 		ruleKey: readingRuleOf(config, reading)?.key ?? null,
 		displayUnit: convertUnit(reading.value, reading.unit, fahrenheit).unit,
 		source: rule === null ? null : rule.source,
-		legacyApplies: legacyScopeApplies(raw.alertUnit, reading.unit),
+		legacyApplies: legacyApplies(config.legacy, "dial", reading, fahrenheit),
 		level: alert.level,
 		snoozed: alert.snoozed,
 		flags: alertFlags(config, "dial", reading, 0, fahrenheit).map((flag) => ({ code: flag.code, message: flag.message })),
@@ -611,7 +613,7 @@ function dialReadingAlertOf(settings: PreviewSettings, reading: Reading, fahrenh
  * The effective presentation of one action, resolved by the same authorities
  * the faces use: effectiveThemeFor + the palette table (an unknown stored id
  * draws the spec default), parseTextSettings/effectiveTextFor/appliedTextMode
- * for the Text precedence, parseThreshold/alertLevel/thresholdsApplyTo for
+ * for the Text precedence, parseThreshold/alertLevel/legacyApplies for
  * alerts, drawnKeyLayout, the detail parsers, and resolveControls.
  */
 function effectiveOf(settings: PreviewSettings, kind: "key" | "dial" | undefined, live: { unit: string; displayUnit: string; value: number; nativeValue: number } | undefined, extras: PreviewExtras = {}): PreviewEffective {
@@ -625,21 +627,23 @@ function effectiveOf(settings: PreviewSettings, kind: "key" | "dial" | undefined
 	const warn = parseThreshold(settings.warnValue) ?? null;
 	const crit = parseThreshold(settings.critValue) ?? null;
 	const below = settings.alertBelow === true;
-	// The dial compares the stored anchor as it is (thresholdsApplyTo): any
-	// value other than absent or the reading's own unit, junk included,
-	// keeps its thresholds off. The Alerts line names that scope in the unit
-	// the dial shows those readings in: °C is °F with °F on.
-	const anchor = (settings as Record<string, unknown>).alertUnit;
-	const scopeUnit = kind === "dial" && typeof anchor === "string" ? convertUnit(0, anchor, settings.fahrenheit === true).unit : null;
-	const applies = live === undefined ? false : kind === "dial" ? thresholdsApplyTo(anchor as string | undefined, live.unit) : true;
+	const fahrenheit = settings.fahrenheit === true;
+	const legacy = parseAlertConfig(settings).legacy;
+	const applies = live !== undefined && legacyApplies(legacy, kind === "dial" ? "dial" : "key", { unit: live.unit, value: live.nativeValue }, fahrenheit);
+	// The Alerts line names a dial's scope in the unit the dial shows those
+	// readings in: °C is °F with °F on, or once HWiNFO itself reports °F.
+	// alertUnit names it, unless an edit of the bar's ends moved that to a
+	// unit the limits were not typed in (rules.ts legacyCovers).
+	const typedIn = legacy.displayUnit;
+	const scope = typeof legacy.scope === "string" && (typedIn === undefined || unitsCompare(typedIn, legacy.scope)) ? legacy.scope : typedIn;
+	const scopeUnit = kind !== "dial" || scope === undefined ? null : live !== undefined && applies ? live.displayUnit : convertUnit(0, scope, fahrenheit).unit;
 	// Warn at and Critical at (a key's and a dial's alike) are in the unit
 	// they were typed in once the panel stamped it (alertDisplayUnit,
 	// converted across °C and °F), else in the displayed unit exactly as
 	// 1.7.1: the summary prints that unit, and the one-shot comparison below
 	// uses it. Off a dial's scope, the scope unit stands in for the
 	// displayed unit.
-	const shown = live === undefined ? undefined : scopeUnit !== null && !applies ? scopeUnit : live.displayUnit;
-	const unit = shown === undefined ? null : legacyLimitUnit(parseAlertConfig(settings).legacy, shown);
+	const unit = live === undefined ? null : legacyLimitUnit(legacy, scopeUnit ?? live.displayUnit);
 	const compared = live === undefined || unit === null ? undefined : unit === live.displayUnit ? live.value : valueInUnit(live.nativeValue, live.unit, unit);
 	// A key's live alert path (dwell, recovery band, snooze, every drawn
 	// reading) outranks the one-shot comparison of the legacy pair.

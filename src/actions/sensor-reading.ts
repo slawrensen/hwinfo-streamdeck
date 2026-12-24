@@ -12,7 +12,8 @@
 import streamDeck, { action, SingletonAction, type DidReceiveSettingsEvent, type KeyAction, type KeyDownEvent, type KeyUpEvent, type SendToPluginEvent, type WillAppearEvent, type WillDisappearEvent } from "@elgato/streamdeck";
 import type { JsonObject, JsonValue } from "@elgato/utils";
 
-import { immediateKeyView, keyAlertPanelOf, keyAlerts, referencedSlotKeys, rowGivesWay, type KeyAlertView } from "../alerts/key-alerts";
+import { alertStepGapMs } from "../alerts/dial";
+import { immediateKeyView, keyAlertPanelOf, keyAlerts, referencedSlotKeys, rowGivesWay, type KeyAlertReads, type KeyAlertView } from "../alerts/key-alerts";
 import { parseAlertConfig, ruleFor, ruleUnitFor, valueInUnit } from "../alerts/rules";
 import { alertIdentityOf, alertStore } from "../alerts/store";
 import { monotonicNow } from "../clock";
@@ -370,7 +371,7 @@ export class SensorReadingAction extends SingletonAction<ReadingSettings> {
 		// The first frame already shows the alert (a replay within the hidden
 		// window keeps its dwell and snooze). Reads settings, writes none.
 		const status = poller.getStatus();
-		keyAlerts.appear(ev.action.id, ev.payload.settings, status, monotonicNow());
+		keyAlerts.appear(ev.action.id, ev.payload.settings, status, monotonicNow(), alertReads());
 		this.renderAll(status, ev.action.id);
 	}
 
@@ -444,7 +445,7 @@ export class SensorReadingAction extends SingletonAction<ReadingSettings> {
 		// A reading whose rule now compares differently starts its alert
 		// fresh; the face follows the edit at once. Writes nothing.
 		const status = poller.getStatus();
-		keyAlerts.update(contextId, state.settings, status, monotonicNow());
+		keyAlerts.update(contextId, state.settings, status, monotonicNow(), alertReads());
 		this.renderAll(status, contextId);
 		// The panel sees an edit's result at once, not on the next tick.
 		this.pushPanelPreview(status);
@@ -536,11 +537,13 @@ export class SensorReadingAction extends SingletonAction<ReadingSettings> {
 		this.renderAll(poller.getStatus(), contextId);
 	}
 
-	/** The original press action, verbatim: cycle the stat and persist it. */
+	/** The original press action: cycle the stat and persist it. A press on a
+	 * status screen does nothing: the key would show another number than the
+	 * one saved once its value is back, and nothing on it said so. */
 	private async cycleStat(contextId: string): Promise<void> {
 		const state = this.instances.get(contextId);
 		const act = this.actionById(contextId);
-		if (state === undefined || act === undefined || state.settings.readingKey === undefined) {
+		if (state === undefined || act === undefined || !showsValue(state.settings, poller.getStatus())) {
 			return;
 		}
 		const current = isStatMode(state.settings.statMode) ? state.settings.statMode : "current";
@@ -716,7 +719,7 @@ export class SensorReadingAction extends SingletonAction<ReadingSettings> {
 		// whose alert changed with time alone (a dwell completing, a snooze
 		// ending) repaints while its values hold still; it never moves a
 		// Trend window's right edge, which follows data only.
-		keyAlerts.tick(status, monotonicNow());
+		keyAlerts.tick(status, monotonicNow(), alertReads());
 		let windowed = false;
 		for (const state of this.instances.values()) windowed ||= historyWindowOf(state.settings) !== undefined;
 		const dataSignature = windowed ? `${tickSignature(status)}:h${poller.history.revision}` : tickSignature(status);
@@ -793,6 +796,19 @@ export class SensorReadingAction extends SingletonAction<ReadingSettings> {
 		}
 		return compose(backFallbackSettings(detail), status, true, undefined, backFallbackView(detail, status));
 	}
+}
+
+/** Whether a key's face shows a value: current data that lists at least one
+ * of the readings its layout draws. Every other face is a status screen
+ * (composeFace). */
+function showsValue(settings: ReadingSettings, status: PollerStatus): boolean {
+	return status.state === "ok" && nonEmptyKey(settings.readingKey) !== undefined && referencedSlotKeys(settings).some((key) => key !== undefined && status.snapshot.byKey.has(key));
+}
+
+/** What the poller read, for a key's Alert after wait: the two rules a dial
+ * steps its alerts by (SensorDialAction.refreshAlerts). */
+function alertReads(): KeyAlertReads {
+	return { held: poller.isHolding(), gapMs: alertStepGapMs(poller.diagnostics().intervalMs) };
 }
 
 /** A hidden scoped key's face: the detail page's own themed blank (the

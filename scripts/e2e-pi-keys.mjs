@@ -10,6 +10,8 @@
 //   under its key, with the unit it is shown in, in the same write
 //   numbers keep the unit they were typed in: a °C/°F switch never changes
 //   what an untouched number means, and the Alerts line prints that unit
+//   limits typed for a unit reading 1 no longer reports come back on when
+//   the same number is typed again
 //   a reading that is not reporting gets a disabled row and no write
 //   one reading has one set of limits: a repeated reading gets no fields,
 //   and reading 1's own entry gets a row while Warn at says it is unused
@@ -35,6 +37,7 @@
 import { launch } from "./lib/cdp.mjs";
 import { makeCheck, sleep } from "./lib/e2e-common.mjs";
 import { startPiSim } from "./lib/pi-sim.mjs";
+import { immediateKeyView } from "../src/alerts/key-alerts.ts";
 
 const failures = [];
 const checksRun = [];
@@ -153,6 +156,20 @@ try {
 	before = structuredClone(sim.settings);
 	await typeInto("#f-warn", "170");
 	check("the next edit stamps the unit on the face, with a record of the text", lastWrite().alertDisplayUnit === "°F" && same(lastWrite().alertDisplayUnitFor, { warn: "170", crit: "194" }) && same(changedKeys(before, lastWrite()), ["alertDisplayUnit", "alertDisplayUnitFor", "warnValue"]), JSON.stringify(changedKeys(before, lastWrite())));
+
+	// Typed for °C, then a reading in % is put on the key. The note asks for
+	// an edit, and the same number is an ordinary one for both units.
+	const usage = sim.snapshot.readings.find((r) => r.unit === "%");
+	const past = String(Math.floor(usage.value) - 1);
+	const faceLevel = () => immediateKeyView(sim.settings, sim.snapshot).face.level;
+	await open({ readingKey: usage.key, warnValue: past, alertDisplayUnit: "°C", alertDisplayUnitFor: { warn: past } });
+	check("limits typed for °C are off on a reading in %, and the note asks for an edit", faceLevel() === "normal" && /set for °C.*reports %.*off until you edit them/.test((await textOf("#alert-notes-0")) ?? ""), await textOf("#alert-notes-0"));
+	before = structuredClone(sim.settings);
+	await typeInto("#f-warn", past);
+	check("typing the same number again is that edit: one write, of the unit on the face", sim.writes.length === 1 && same(changedKeys(before, sim.settings), ["alertDisplayUnit"]) && sim.settings.alertDisplayUnit === "%", JSON.stringify({ writes: sim.writes.length, changed: changedKeys(before, sim.settings), unit: sim.settings.alertDisplayUnit }));
+	sim.pushPreview();
+	await sleep(250);
+	check("and the limits are back on, on the key and in the panel", faceLevel() === "warn" && (await textOf("#alert-notes-0")) === "" && /%.*warning now/.test((await textOf('[data-summary="alerts"]')) ?? ""), `${faceLevel()} | ${await textOf('[data-summary="alerts"]')} | ${await textOf("#alert-notes-0")}`);
 
 	// A reading that is not reporting has no unit to save: its row waits.
 	await open({ readingKey: cpu, secondaryReadingKey: "f0099999:0:1000000", keyLayout: "dual" });

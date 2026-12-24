@@ -39,6 +39,7 @@ import { CALCULATED_KEY, SHARED_MEMORY_KEY, keyProducerOf } from "../src/hwinfo/
 import { applyReadingLinks, liveKeyOf, parseReadingLinks } from "../src/hwinfo/reading-links";
 import { SensorType, type Reading, type SensorSnapshot } from "../src/hwinfo/types";
 import { convertUnit, readingStatBadge, statValue } from "../src/ui/format";
+import { formatMeasurement } from "../src/ui/measure";
 
 const ID = (n: number): string => mintCalculatedId(new Uint8Array(16).fill(n));
 const A = ID(1);
@@ -377,6 +378,26 @@ describe("dimensional rules", () => {
 		assert.equal(convertCalculatedInput(1, "°C", "Δ°C"), undefined, "a temperature is not a difference");
 		assert.equal(convertCalculatedInput(1, "W", "A"), undefined);
 		assert.equal(convertCalculatedInput(1, "%", ""), undefined);
+	});
+
+	it("MB and GB in one calculation go together in steps of 1000, whatever Data units says", () => {
+		// Pinned, not ideal: HWiNFO counts these in steps of 1024. Neither
+		// step agrees with both Data units choices, and following the choice
+		// would let a display setting move a measured value, its graph and
+		// its limits. Off by at most 2.4 % a step, for mixed units only.
+		const of = (op: string, a: number, b: number, extra: Row = {}): Reading => {
+			const snapshot = snap([r(NET_MB, "Drive A Total Host Writes", "MB", a, SensorType.Other), r(NET_KB, "Drive B Total Host Writes", "GB", b, SensorType.Other)]);
+			return calc(withCalculatedReadings(snapshot, plan([{ id: A, op, inputs: [NET_MB, NET_KB], unit: "MB", sensorType: SensorType.Other, ...extra }])), A);
+		};
+		const sum = of("sum", 8000, 16);
+		assert.deepEqual([sum.value, sum.unit], [24_000, "MB"]);
+		const face = (value: number, unit: string, dataUnits: "decimal" | "binary"): string => {
+			const m = formatMeasurement(value, unit, { decimals: "2", fahrenheit: false, dataUnits });
+			return `${m.valueText} ${m.unitText}`;
+		};
+		assert.deepEqual([face(8000, "MB", "decimal"), face(16, "GB", "decimal"), face(sum.value, sum.unit, "decimal")], ["8.00 GB", "16.00 GB", "24.00 GB"], "Decimal adds up");
+		assert.deepEqual([face(8000, "MB", "binary"), face(16, "GB", "binary"), face(sum.value, sum.unit, "binary")], ["7.81 GiB", "16.00 GiB", "23.44 GiB"], "Binary reads 0.37 GiB low");
+		assert.deepEqual([of("ratio", 8192, 16, { percent: true }).value, of("max", 1010, 1).value], [51.2, 1010]);
 	});
 
 	it("publishes a temperature difference as a delta, a ratio as x and a percentage as Usage %", () => {

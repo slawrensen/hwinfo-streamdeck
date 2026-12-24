@@ -165,6 +165,27 @@ describe("Group resolution: the rule against each snapshot", () => {
 		assert.equal(resolveGroup(s, groupPane({ from: "filter", keys: [], view: "auto" })).status, "no-filter");
 	});
 
+	it("every reading in a temperature unit is every temperature, whether HWiNFO reports °C or °F; any other unit takes only its own", () => {
+		const list = (unit: string): SensorSnapshot => snap([
+			...[61, 55, 48].map((c, i) => ({ sensor: "CPU", label: `Temp ${i + 1}`, unit, value: unit === "°F" ? c * 1.8 + 32 : c, type: SensorType.Temperature })),
+			{ sensor: "CPU", label: "Headroom", unit: unit === "°F" ? "Δ°F" : "Δ°C", value: 20, type: SensorType.Temperature },
+			{ sensor: "Board", label: "CPU Fan", unit: "RPM", value: 1200, type: SensorType.Fan }
+		]);
+		const every = (unit: string, style = "group"): StripPaneV1 => stripPaneOf({ style, series: [], group: { from: "unit", unit, keys: [], view: "auto" } });
+		for (const now of ["°C", "°F"]) {
+			const s = list(now);
+			const temps = s.readings.slice(0, 3).map((r) => r.key);
+			for (const typed of ["°C", "°F"]) {
+				const r = resolveGroup(s, every(typed));
+				assert.deepEqual([r.status, r.unit, r.keys, r.otherUnits], ["ok", now, temps, 0], `${typed} rule, HWiNFO in ${now}`);
+			}
+			assert.deepEqual(resolveGroup(s, stripPaneOf({ style: "ambient", series: [] })).keys, temps, `Ambient's default rule, HWiNFO in ${now}`);
+			assert.deepEqual(resolveGroup(s, every("Δ°C")).keys, [s.readings[3]?.key], "a difference is not a temperature");
+			assert.deepEqual(resolveGroup(s, every("RPM")).keys, [s.readings[4]?.key]);
+			assert.equal(resolveGroup(s, every("V")).status, "empty");
+		}
+	});
+
 	it("a list keeps its order and keeps a reading HWiNFO does not list in its place", () => {
 		const keys = [s.readings[3]?.key, "gone:0:1", s.readings[1]?.key, fan.key] as string[];
 		const r = resolveGroup(s, groupPane({ from: "list", keys, view: "auto" }));

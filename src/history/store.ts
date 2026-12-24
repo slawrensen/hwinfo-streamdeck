@@ -34,7 +34,7 @@
  *   readout (evidenceAgeOf) and never moves a point.
  *
  * The legacy 36-sample rings in the poller are a separate path and are not
- * touched by anything here.
+ * touched by anything here; they only share briefGapLimitMs.
  */
 import { monotonicNow } from "../clock";
 import { measurementIdentityOf } from "../hwinfo/calculated";
@@ -70,6 +70,14 @@ const MIN_TICK_GAP_MS = 5_000;
  * at the 2 s default it comes to this floor. */
 const MIN_BRIEF_GAP_MS = 5_000;
 const BRIEF_GAP_SCANS = 2.5;
+
+/** The brief-gap limit above: how far apart the samples on either side of a
+ * skipped read may be for the line to carry on. The poller's Recent samples
+ * rings keep their samples across a skipped read by the same limit. */
+export function briefGapLimitMs(producerPeriodMs: number | undefined, scheduledIntervalMs: number): number {
+	return Math.max(MIN_BRIEF_GAP_MS, BRIEF_GAP_SCANS * Math.max(producerPeriodMs ?? 0, scheduledIntervalMs));
+}
+
 /** A wake event this soon after a tick gap ended the runs belongs to the
  * same sleep. Node runs the overdue tick on resume, usually before the app
  * relays systemDidWakeUp, and that relay delay is unmeasured; a second
@@ -356,9 +364,10 @@ export class HistoryStore implements HistoryReader {
 		this.lastTickAt = at;
 		this.stoppedAt = null;
 		if (tick.kind !== "ok") {
-			// A skipped read may have hidden a write, so every skip ends the run,
-			// as every 1.7.1 ring did. The sample after it decides whether that
-			// boundary was brief; stale or unavailable here replaces "skipped".
+			// A skipped read may have hidden a write, so every skip ends the run.
+			// The sample after it decides whether that boundary was brief (the
+			// poller's rings ask the same of briefGapLimitMs); stale or
+			// unavailable here replaces "skipped".
 			this.closeAll(tick.kind);
 			return;
 		}
@@ -652,7 +661,7 @@ export class HistoryStore implements HistoryReader {
 	/** Whether a segment starting now continues `before` after a moment's miss. */
 	private isBrief(before: Segment | undefined, identity: string, reading: Reading, source: SnapshotSource, at: number, producerPeriodMs: number | undefined): boolean {
 		if (before?.endReason !== "skipped" || before.identity !== identity || before.source !== source || before.unit !== reading.unit || before.type !== reading.type) return false;
-		return at - before.lastSampleAt <= Math.max(MIN_BRIEF_GAP_MS, BRIEF_GAP_SCANS * Math.max(producerPeriodMs ?? 0, this.scheduledIntervalMs));
+		return at - before.lastSampleAt <= briefGapLimitMs(producerPeriodMs, this.scheduledIntervalMs);
 	}
 
 	private close(series: Series, reason: GapReason): void {

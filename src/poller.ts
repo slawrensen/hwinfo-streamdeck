@@ -47,7 +47,7 @@ import streamDeck from "@elgato/streamdeck";
 import { EventEmitter } from "node:events";
 
 import { monotonicNow } from "./clock";
-import { HistoryStore, type HistoryTick } from "./history/store";
+import { briefGapLimitMs, HistoryStore, type HistoryTick } from "./history/store";
 import { calculatedReadingsSignature, measurementIdentityOf, NO_CALCULATED_READINGS, parseCalculatedReadings, withCalculatedReadings, type CalculatedPlan } from "./hwinfo/calculated";
 import { GadgetRegistryProvider } from "./hwinfo/gadget-registry";
 import { ReadingCatalog } from "./hwinfo/link-pairing";
@@ -152,6 +152,10 @@ class HwinfoPoller extends EventEmitter {
 	private revisionProvider: SnapshotProvider | null = null;
 	private lastFreshnessRevision: number | undefined;
 	private seriesSource: SnapshotSource | undefined;
+	/** The tick time of the last read that gave the rings a sample, and
+	 * whether a read was skipped since (see the ring feed in tick). */
+	private seriesFedAt = 0;
+	private seriesSkipped = false;
 	/** Per subscribed key: the measurement identity (live key, type, unit)
 	 * its ring currently describes. A change ends the segment in place. */
 	private readonly seriesIdentity = new Map<string, string>();
@@ -759,6 +763,20 @@ class HwinfoPoller extends EventEmitter {
 				// measurement in one unit: when the saved key comes to stand
 				// for another (a re-paired link) or the unit is rewritten, the
 				// segment ends in place.
+				if (evidenceChanged) {
+					// A read was skipped since the last sample (HWiNFO's lock
+					// outlasted the retries, or a Gadget scan was torn). It
+					// said nothing about any reading, so the rings kept their
+					// samples; whether the line carries on is decided here,
+					// by the limit a Trend window uses for the same miss.
+					// Past it, too much may have gone unseen: start again.
+					// Nothing is ever added for the read that missed.
+					if (this.seriesSkipped && tickAt - this.seriesFedAt > briefGapLimitMs(snapshot.producerPeriodMs, this.intervalMs)) {
+						for (const ring of this.series.values()) ring.length = 0;
+					}
+					this.seriesSkipped = false;
+					this.seriesFedAt = tickAt;
+				}
 				for (const [key, ring] of this.series) {
 					const reading = this.alignRing(key, ring, snapshot);
 					if (reading === undefined) continue;
@@ -767,7 +785,7 @@ class HwinfoPoller extends EventEmitter {
 					}
 				}
 			} else {
-				for (const ring of this.series.values()) ring.length = 0;
+				this.seriesSkipped = true;
 			}
 			if (stale) {
 				for (const ring of this.series.values()) ring.length = 0;

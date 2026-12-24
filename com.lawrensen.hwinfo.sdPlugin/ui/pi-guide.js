@@ -42,6 +42,9 @@
 	const doneText = add(done, "p", "");
 	const undo = add(done, "button", "hw-link", T("pi.guide.undo", "Undo"));
 	const card = add(root, "div", "hw-guide-card");
+	// First: in the app's normal window the panel shows two or three lines of
+	// the card, and a press nobody sees helps nobody.
+	const fill = add(card, "button", "hw-btn hw-guide-fill");
 	const head = add(card, "div", "hw-guide-head");
 	add(head, "p", "hw-guide-title", T("pi.guide.pressAReading", "Press a reading for this key")).id = "guide-title";
 	const gpuEl = add(head, "select", "hw-guide-gpu");
@@ -51,9 +54,8 @@
 	list.setAttribute("role", "toolbar");
 	list.setAttribute("aria-orientation", "vertical");
 	list.setAttribute("aria-labelledby", "guide-title");
-	const foot = add(card, "div", "hw-guide-foot");
-	const fill = add(foot, "button", "hw-btn hw-guide-fill");
-	add(foot, "button", "hw-link", T("pi.guide.searchAll", "Search all readings")).dataset.reveal = "picker-search";
+	const searchAll = add(card, "button", "hw-link", T("pi.guide.searchAll", "Search all readings"));
+	searchAll.dataset.reveal = "picker-search";
 	// What can show in place of a missing reading.
 	const offer = add(root, "div", "hw-guide-card");
 	offer.setAttribute("role", "group");
@@ -258,7 +260,7 @@
 		const rows = model.offersOf(groups, { gpu, shown: page.shown });
 		if (JSON.stringify(rows) !== JSON.stringify(offered)) {
 			offered = rows;
-			hw.replaceKeepingFocus(list, rows.map(rowOf), foot.lastChild);
+			hw.replaceKeepingFocus(list, rows.map(rowOf), searchAll);
 			const stop = list.contains(document.activeElement) ? document.activeElement : list.firstChild;
 			if (stop !== null) stop.tabIndex = 0;
 		}
@@ -321,7 +323,7 @@
 		const had = focused();
 		const filled = state.preview?.undo;
 		const words = [inPlace() ? T("pi.guide.shownInPlace", "Shown in its place on every page.") : filled === undefined ? "" : filledWords(filled), said].join(" ").trim();
-		const was = [card.hidden, offer.hidden, done.hidden, offeredNow].join();
+		const was = [card.hidden, fill.hidden, offer.hidden, done.hidden, offeredNow].join();
 		card.hidden = state.status.id !== "empty";
 		offer.hidden = state.status.offer === undefined;
 		done.hidden = words === "";
@@ -335,7 +337,7 @@
 		// The card keeps the height it opened with, whatever its rows become.
 		if (!card.hidden && card.style.minHeight === "") card.style.minHeight = `${card.offsetHeight}px`;
 		// What slides under a resting pointer takes no press of the last gesture.
-		if (was !== [card.hidden, offer.hidden, done.hidden, offeredNow].join()) hw.markPanelScroll();
+		if (was !== [card.hidden, fill.hidden, offer.hidden, done.hidden, offeredNow].join()) hw.markPanelScroll();
 		// A fill's undo comes with the preview, a moment after the answer.
 		if (focusOn === "undo" && undo.hidden) return;
 		if (unsaid) hw.announce("guide", words, { repeat: true });

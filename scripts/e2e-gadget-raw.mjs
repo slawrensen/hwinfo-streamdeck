@@ -40,7 +40,7 @@ server.on("connection", (ws) => {
 		const svg = decodeSvg(message.event === "setImage" ? message.payload?.image : message.payload?.canvas);
 		traffic.push({ ...message, svg });
 		fs.appendFileSync(path.join(output, "traffic.jsonl"), JSON.stringify(message) + "\n");
-		if (message.event === "getGlobalSettings") send({ event: "didReceiveGlobalSettings", payload: { settings: { source: "gadget", pollIntervalMs: "250", readingLinks: [
+		if (message.event === "getGlobalSettings") send({ event: "didReceiveGlobalSettings", id: message.id, payload: { settings: { source: "gadget", pollIntervalMs: "250", readingLinks: [
 			{ sharedMemory: reading, gadget: "g:Raw fixture:Temperature", unit: "°C", sensorType: 1 },
 			{ sharedMemory: booleanReading, gadget: "g:Boolean fixture:Thermal Throttling", unit: "Yes/No", sensorType: 8 }
 		] } } });

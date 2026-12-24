@@ -61,7 +61,7 @@ server.on("connection", (ws) => {
 		const message = JSON.parse(data.toString());
 		fs.appendFileSync(path.join(output, "traffic.jsonl"), `${JSON.stringify(message)}\n`);
 		traffic.push({ ...message, svg: decodeSvg(message.event === "setImage" ? message.payload?.image : message.payload?.canvas) });
-		if (message.event === "getGlobalSettings") send({ event: "didReceiveGlobalSettings", payload: { settings: globals } });
+		if (message.event === "getGlobalSettings") send({ event: "didReceiveGlobalSettings", id: message.id, payload: { settings: globals } });
 		if (message.event === "setGlobalSettings") globals = message.payload;
 		if (message.event === "registerPlugin") {
 			for (const [context, action] of actions) event("willAppear", context, action);

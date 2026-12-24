@@ -395,7 +395,7 @@ describe("stand-in editor: Set and Remove commit one row-scoped write of reading
 	});
 
 	it("opening the list writes nothing, and names each end by what HWiNFO called it or by its kind and key", () => {
-		const stored = [ROW, { from: SM_CPU, to: SM_GPU, unit: "°C", sensorType: 1 }, { from: "e0001000:0:1000002", to: "e0001000:0:1000009", unit: "°C", sensorType: 1 }, { from: "e0001000:0:1000003", to: SM_GPU, unit: "°F", sensorType: 1 }, "junk"];
+		const stored = [ROW, { from: SM_CPU, to: SM_GPU, unit: "°C", sensorType: 1 }, { from: "e0001000:0:1000002", to: "e0001000:0:1000009", unit: "°C", sensorType: 1 }, { from: "e0001000:0:1000003", to: SM_GPU, unit: "%", sensorType: 1 }, "junk"];
 		const r = rig({ globals: { readingStandIns: stored } });
 		r.catalog.observe(snapshotOf([{ key: GONE, label: "GPU Temperature", unit: "°C", type: SensorType.Temperature, sensor: "GPU [#0]: Old card", value: 60 }]), "shared-memory", 9_000);
 		r.service.handle({ event: "getLinks", requestId: "open" });

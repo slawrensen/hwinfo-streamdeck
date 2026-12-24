@@ -1335,6 +1335,24 @@ describe("Build screens for this PC", () => {
 		assert.equal(bm.buildScreenLine(cooling), "Cooling · Group Now · 5 readings in RPM");
 	});
 
+	it("offers Every temperature on a PC whose HWiNFO reports °F, counted in °F, and not beside a screen that already draws them", () => {
+		const inF: SensorSnapshot = { ...snapshot, readings: snapshot.readings.map((r) => (r.unit === "°C" ? { ...r, unit: "°F", value: r.value * 1.8 + 32 } : r)) };
+		const list = buildSensorTree({ state: "ok", snapshot: inF, source: "shared-memory" }).groups;
+		const temps = bm.proposeScreens(list, { slots: 6 }).find((x) => x.id === "temps") as BuiltScreen;
+		assert.equal(bm.buildScreenLine(temps), "Every temperature · Ambient · 10 readings in °F");
+		assert.deepEqual(temps.group, { from: "unit", unit: "°C", keys: [], view: "auto" }, "the rule every version reads alike");
+		const first = inF.readings.find((r) => r.unit === "°F")?.key;
+		for (const unit of ["°C", "°F"]) {
+			const raw = { style: "ambient", group: { from: "unit", unit, keys: [], view: "auto" } };
+			assert.equal(bm.ruleRingsOf(raw, list), 10, unit);
+			assert.equal(bm.firstReadingOf(raw, list), first, unit);
+			assert.deepEqual(bm.buildProposal(list, { slots: 6, existing: [{ name: "Mine", raw }] }).skipped, ["Every temperature"], `a strip that draws every ${unit}`);
+		}
+		const fans = { style: "ambient", group: { from: "unit", unit: "RPM", keys: [], view: "auto" } };
+		assert.equal(bm.ruleRingsOf(fans, list), 4, "a rule for RPM takes the fans and no temperature");
+		assert.deepEqual(bm.buildProposal(list, { slots: 6, existing: [{ name: "Mine", raw: fans }] }).skipped, []);
+	});
+
 	it("skips a screen whose readings are not here", () => {
 		const noGpu = groups.filter((g) => !g.name.startsWith("dGPU"));
 		assert.deepEqual(bm.proposeScreens(noGpu, { slots: 6 }).map((x) => x.id), ["cpu", "cooling", "temps"]);

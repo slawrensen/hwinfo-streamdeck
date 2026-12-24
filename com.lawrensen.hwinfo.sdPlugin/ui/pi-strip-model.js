@@ -348,6 +348,10 @@ self.hwStripModel = (() => {
 	/** The rule a rule pane draws: its own, else the plugin's default
 	 * (groupRuleOf in src/strip/group.ts). */
 	const ruleOf = (p) => p.group ?? (p.style === "ambient" ? { from: "unit", unit: "°C", keys: [] } : { from: "folder", keys: [] });
+	/** Whether a Unit rule takes a reading in `unit`: its own unit, or the
+	 * other of °C and °F (unitRuleTakes in src/strip/group.ts). A rule with
+	 * no unit is for °C. */
+	const unitRuleTakes = (rule, unit) => valueBetweenUnits(0, rule.unit ?? "°C", unit) !== undefined;
 	const windowOf = (raw) => (WINDOWS.includes(raw) ? raw : undefined);
 
 	/** One pane as the panel edits it, salvaged like the plugin reads it. */
@@ -1332,9 +1336,11 @@ self.hwStripModel = (() => {
 		// readings in one unit.
 		const clocks = filterReport(CLOCKS_FILTER, groups, { style: "group" }).count;
 		if (clocks.status === "ok" && clocks.sameUnit >= CLOCKS_MIN && ringsFit(Math.min(clocks.sameUnit, GROUP_DRAW_MAX))) out.push({ id: "clocks", name: T("pi.strip.buildClocks", "Core clocks"), style: "group", series: [], group: { from: "filter", filter: CLOCKS_FILTER, keys: [], view: "rows" }, labels: [], count: clocks.sameUnit, unit: clocks.unit });
-		// Every temperature: Ambient over every °C reading.
-		const temps = local.filter(({ reading }) => reading.unit === "°C" && (reading.value === undefined || Number.isFinite(reading.value))).length;
-		if (temps >= 2 && ringsFit(Math.min(temps, AMBIENT_DRAW_MAX))) out.push({ id: "temps", name: T("pi.strip.buildTemps", "Every temperature"), style: "ambient", series: [], group: { from: "unit", unit: "°C", keys: [], view: "auto" }, labels: [], count: temps, unit: "°C" });
+		// Every temperature: Ambient over every one, in °C or °F as HWiNFO
+		// reports them.
+		const every = NEW_AMBIENT("°C");
+		const temps = local.filter(({ reading }) => unitRuleTakes(every, reading.unit) && (reading.value === undefined || Number.isFinite(reading.value)));
+		if (temps.length >= 2 && ringsFit(Math.min(temps.length, AMBIENT_DRAW_MAX))) out.push({ id: "temps", name: T("pi.strip.buildTemps", "Every temperature"), style: "ambient", series: [], group: every, labels: [], count: temps.length, unit: temps[0].reading.unit });
 		return out.slice(0, BUILD_MAX);
 	}
 
@@ -1657,8 +1663,9 @@ self.hwStripModel = (() => {
 	/**
 	 * What a screen draws from, as one string two screens can be compared
 	 * by: its ticked readings (or a custom list) as a set, a folder by its
-	 * reading, a filter as typed, a unit rule by its unit. null when it has
-	 * nothing yet. `canon(key)` folds a linked alias into its reading.
+	 * reading, a filter as typed, a unit rule by its unit (°F as °C, which
+	 * takes the same readings). null when it has nothing yet. `canon(key)`
+	 * folds a linked alias into its reading.
 	 */
 	function readingsOf(raw, canon = (key) => key) {
 		const p = paneOf(raw);
@@ -1666,7 +1673,7 @@ self.hwStripModel = (() => {
 		if (!isRuleStyle(p.style)) return keys(p.series.map((s) => s.key));
 		const rule = ruleOf(p);
 		if (rule.from === "filter") return rule.filter === undefined ? null : `filter:${nameKey(rule.filter)}`;
-		if (rule.from === "unit") return `unit:${rule.unit ?? "°C"}`;
+		if (rule.from === "unit") return `unit:${["°C", "Δ°C"].find((unit) => unitRuleTakes(rule, unit)) ?? rule.unit}`;
 		if (rule.from === "list") return keys(rule.keys);
 		return p.series.length === 0 ? null : `folder:${canon(p.series[0].key)}`;
 	}
@@ -1754,7 +1761,7 @@ self.hwStripModel = (() => {
 		if (rule.from === "filter") return filterReport(rule.filter, groups, { style: p.style }).count.drawn;
 		const max = ruleDrawMax(p.style);
 		if (rule.from === "list") return Math.min(rule.keys.length, max);
-		if (rule.from === "unit") return Math.min(filterCandidates(groups).filter((c) => c.unit === (rule.unit ?? "°C") && ruleDraws(p.style, c)).length, max);
+		if (rule.from === "unit") return Math.min(filterCandidates(groups).filter((c) => unitRuleTakes(rule, c.unit) && ruleDraws(p.style, c)).length, max);
 		if (folder === null) return 0;
 		return unitCount(folder.readings.filter((r) => ruleDraws(p.style, r)).map((r) => r.unit ?? ""), max, p.style === "ambient").drawn;
 	}
@@ -1770,7 +1777,7 @@ self.hwStripModel = (() => {
 		if (rule.from === "list") return rule.keys[0] ?? null;
 		if (rule.from === "folder") return p.series[0]?.key ?? null;
 		const candidates = filterCandidates(groups);
-		if (rule.from === "unit") return candidates.find((c) => c.unit === (rule.unit ?? "°C") && c.unit !== "Yes/No")?.key ?? null;
+		if (rule.from === "unit") return candidates.find((c) => unitRuleTakes(rule, c.unit) && c.unit !== "Yes/No")?.key ?? null;
 		if (rule.filter === undefined) return null;
 		const alternatives = filterAlternatives(rule.filter).map(alternativeMatcher);
 		return candidates.find((c) => alternatives.some((match) => match(c.units)))?.key ?? null;

@@ -25,7 +25,7 @@ import { backgroundOption, keyIdentitySurface, keyLookOf, type KeyBackground } f
 import { quadIdentityOf, renderDualKey, renderQuadKey, renderReadingKey, renderStatusKey, renderTripleKey, type DualKeyRow, type QuadKeyCell, type TripleKeyRow } from "../ui/key-renderer";
 import { exactFallback, formatMeasurement, formatQuadMeasurement, type MeasureOptions } from "../ui/measure";
 import { measureFor } from "../ui/reading-format";
-import { keyLabel, missingReadingScreen, missingRowLabel, statusScreen } from "../ui/state-screens";
+import { keyLabel, missingReadingScreen, missingRowLabel, readingSourceOff, statusScreen } from "../ui/state-screens";
 import { mixToward, quadIdentityColor, type TextColors, type TextSettings } from "../ui/text-colors";
 import { classifyTypeAccent, resolvePalette, type Palette, type ThemesConfig } from "../ui/themes";
 import type { DetailPage } from "./detail-group";
@@ -81,12 +81,12 @@ export function composeBackFace(state: DeviceDetailState, status: PollerStatus, 
 	if (screen !== null) {
 		return renderStatusKey({ ...screen, returnMark: true });
 	}
-	const { snapshot } = status as Extract<PollerStatus, { state: "ok" }>;
+	const { snapshot, source } = status as Extract<PollerStatus, { state: "ok" }>;
 	const reading = snapshot.byKey.get(state.primaryKey);
-	if (reading === undefined) {
-		return renderStatusKey({ ...missingReadingScreen(), returnMark: true });
-	}
 	const p = state.presentation;
+	if (reading === undefined) {
+		return renderStatusKey({ ...missingReadingScreen(keyLabel(p.label, ""), readingSourceOff(state.primaryKey, source)), returnMark: true });
+	}
 	const shown = ctx.openerAlert?.(alertIdentityOf(reading));
 	const level = shown?.level ?? immediateLevel(parseAlertConfig(p), reading, 0, ctx.measure.fahrenheit);
 	const accent = ctx.typeAccents ? classifyTypeAccent(reading.type, reading.unit, reading.label) : null;

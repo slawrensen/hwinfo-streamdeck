@@ -63,7 +63,7 @@ import { computeGauge, drawnZones, ZONE_BG_BLEND } from "../ui/gauge";
 import { nonEmptyKey } from "../ui/key-layout";
 import { exactFallback, exactStatTexts, formatMeasurement, formatStat, isDataUnit, type MeasureOptions } from "../ui/measure";
 import { measureFor } from "../ui/reading-format";
-import { statusDialText } from "../ui/state-screens";
+import { readingSourceOff, statusDialText } from "../ui/state-screens";
 import { mixToward, resolveTextColors, themeTextColors, type TextColors } from "../ui/text-colors";
 import { decideLegacyDefault, effectiveTextFor, effectiveThemeFor, measureOptionsFrom, onThemeChange, typeAccentsEnabled } from "../ui/theme-store";
 import { alertValueColor, classifyTypeAccent, loadThemes, resolvePalette, type Palette, type ThemesConfig } from "../ui/themes";
@@ -1653,7 +1653,7 @@ function composeDialFace(state: DialRenderState, status: PollerStatus, historyOf
 		const palette = resolvePalette(config, themeId, null, "normal");
 		return renderDial({ title: problem.title, valueText: problem.value, unitText: "", statsText: "", fraction: NaN, palette, barColor: palette.accent, text: textOf(palette), background });
 	}
-	const { snapshot } = status as Extract<PollerStatus, { state: "ok" }>;
+	const { snapshot, source } = status as Extract<PollerStatus, { state: "ok" }>;
 	if (settings.readingKey === undefined || settings.readingKey === "") {
 		const palette = resolvePalette(config, themeId, null, "normal");
 		return renderDial({ title: t("dial.noSelection.title"), valueText: t("dial.noSelection.value"), unitText: "", statsText: t("dial.noSelection.hint"), fraction: NaN, palette, barColor: palette.accent, text: textOf(palette), background });
@@ -1663,7 +1663,8 @@ function composeDialFace(state: DialRenderState, status: PollerStatus, historyOf
 		// Turns are ignored here on purpose (see advance): the saved selection
 		// survives a transient HWiNFO outage instead of being rotated away.
 		const palette = resolvePalette(config, themeId, null, "normal");
-		return renderDial({ title: t("dial.missing.title"), valueText: t("dial.missing.value"), unitText: "", statsText: t("dial.missing.hint"), fraction: NaN, palette, barColor: palette.accent, text: textOf(palette), background });
+		const words = readingSourceOff(settings.readingKey, source) ? { title: t("dial.disabled.title"), value: t("dial.disabled.value"), hint: "" } : { title: t("dial.missing.title"), value: t("dial.missing.value"), hint: t("dial.missing.hint") };
+		return renderDial({ title: words.title, valueText: words.value, unitText: "", statsText: words.hint, fraction: NaN, palette, barColor: palette.accent, text: textOf(palette), background });
 	}
 
 	// Status, no-selection and missing faces above are shared with the single

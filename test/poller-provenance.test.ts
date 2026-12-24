@@ -917,7 +917,7 @@ describe("a producer slower than the 15 s window is live between its own scans",
 			const out = run(60_000, 130, { exitAt });
 			assert.equal(firstAt(out.states, "u"), noticedAt, why);
 			assert.equal(out.states.slice(0, noticedAt - 1).replaceAll("o", ""), "", "values until then, never Not updating");
-			assert.deepEqual(out.screens, ["(values)", "Start HWiNFO / not detected"]);
+			assert.deepEqual(out.screens, ["(values)", "Start HWiNFO / check sharing"]);
 		});
 	}
 

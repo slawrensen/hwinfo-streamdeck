@@ -37,7 +37,7 @@
 			},
 			"notRunning": {
 				"title": "Start HWiNFO",
-				"hint": "not detected"
+				"hint": "check sharing"
 			},
 			"busy": {
 				"title": "Source busy",
@@ -87,7 +87,7 @@
 			},
 			"notRunning": {
 				"title": "Start HWiNFO",
-				"value": "not detected"
+				"value": "check sharing"
 			},
 			"busy": {
 				"title": "Source busy",

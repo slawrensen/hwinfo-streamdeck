@@ -29,6 +29,7 @@ import type { HistoryWindowId } from "../history/types";
 import { parseHistoryWindow } from "../history/window";
 import { buildThemesPayload, forgetPanelFace, handlePiRequest, pushPreviewToPi } from "../pi-protocol";
 import { poller, type PollerStatus } from "../poller";
+import { savedLabelOf } from "../saved-as";
 import { sortedJson } from "../sorted-json";
 import type { Reading, SensorSnapshot } from "../hwinfo/types";
 import { convertUnit, isStatMode, nextStatMode, parseThreshold, readingStatBadge, sharedStatBadge, statValue, type AlertLevel, type DecimalsSetting, type StatMode } from "../ui/format";
@@ -38,7 +39,7 @@ import { measureFor } from "../ui/reading-format";
 import { KEY_TREND_WIDTH_PX, QUAD_DEFAULT_COLORS, quadIdentityOf, renderDualKey, renderQuadKey, renderReadingKey, renderStatusKey, renderTripleKey, type DrawnZone, type QuadKeyCell } from "../ui/key-renderer";
 import { renderDetailBlankKey, renderDetailIdleBackKey } from "../ui/detail-renderer";
 import { drawnKeyLayout, nonEmptyKey } from "../ui/key-layout";
-import { keyLabel, missingReadingScreen, missingRowLabel, noSelectionScreen, statusScreen } from "../ui/state-screens";
+import { keyLabel, missingReadingScreen, missingRowLabel, noSelectionScreen, readingSourceOff, statusScreen } from "../ui/state-screens";
 import { artPlace, paintArt, withArtSky } from "../ui/deck-art";
 import { lookOn } from "../ui/dial-background";
 import { backgroundOption, keyIdentitySurface, keyLookOf } from "../ui/key-background";
@@ -231,6 +232,14 @@ export type ReadingSettings = {
 	 * by the plugin; display only (alerts, gauges and history never read it).
 	 */
 	readingFormats?: JsonValue;
+	/**
+	 * The label and unit each Shared Memory reading was picked under
+	 * (`{ "<reading key>": { label, unit } }`, src/saved-as.ts): what names a
+	 * reading HWiNFO no longer lists. Written only with a pick or a fill in
+	 * the panel, read only for a missing reading, never drawn on a healthy
+	 * face.
+	 */
+	savedAs?: JsonValue;
 };
 
 type InstanceState = {
@@ -897,10 +906,16 @@ function composeFace(settings: ReadingSettings, status: PollerStatus, returnMark
 	if (screen !== null) {
 		return renderStatusKey({ ...screen, returnMark });
 	}
-	const { snapshot } = status as Extract<PollerStatus, { state: "ok" }>;
+	const { snapshot, source } = status as Extract<PollerStatus, { state: "ok" }>;
 	const primaryKey = nonEmptyKey(settings.readingKey);
 	if (primaryKey === undefined) {
 		return renderStatusKey({ ...noSelectionScreen(), returnMark });
+	}
+	// None of the readings the layout draws is listed: one screen for every
+	// layout, named by the key's own label for the first, else by the label
+	// it was picked under.
+	if (!referencedSlotKeys(settings).some((key) => key !== undefined && snapshot.byKey.has(key))) {
+		return renderStatusKey({ ...missingReadingScreen(keyLabel(settings.label, savedLabelOf(settings.savedAs, primaryKey)), readingSourceOff(primaryKey, source)), returnMark });
 	}
 	const view = alerts ?? immediateKeyView(settings, snapshot);
 	// The layout gate lives in drawnKeyLayout (shared with the settings
@@ -921,10 +936,7 @@ function composeFace(settings: ReadingSettings, status: PollerStatus, returnMark
 	if (layout === "dual" && secondaryKey !== undefined) {
 		return composeDual(settings, snapshot, primaryKey, secondaryKey, view, returnMark);
 	}
-	const reading = snapshot.byKey.get(primaryKey);
-	if (reading === undefined) {
-		return renderStatusKey({ ...missingReadingScreen(), returnMark });
-	}
+	const reading = snapshot.byKey.get(primaryKey) as Reading; // the one drawn, listed above
 
 	const fahrenheit = settings.fahrenheit === true;
 	const mode = isStatMode(settings.statMode) ? settings.statMode : "current";
@@ -1086,9 +1098,6 @@ function rowValueColor(view: KeyAlertView, slot: number, unitColor: string): str
 function composeDual(settings: ReadingSettings, snapshot: SensorSnapshot, primaryKey: string, secondaryKey: string, view: KeyAlertView, returnMark = false): string {
 	const primary = snapshot.byKey.get(primaryKey);
 	const secondary = snapshot.byKey.get(secondaryKey);
-	if (primary === undefined && secondary === undefined) {
-		return renderStatusKey({ ...missingReadingScreen(), returnMark });
-	}
 	const measureOpts = measureOptionsFrom(settings);
 	const config = loadThemes();
 	const { level, themeId, accent } = primaryContext(settings, primary, view);
@@ -1130,9 +1139,6 @@ function composeDual(settings: ReadingSettings, snapshot: SensorSnapshot, primar
  */
 function composeTriple(settings: ReadingSettings, snapshot: SensorSnapshot, slotKeys: ReadonlyArray<string | undefined>, view: KeyAlertView, returnMark = false): string {
 	const readings = slotKeys.map((key) => (key === undefined ? undefined : snapshot.byKey.get(key)));
-	if (readings.every((r) => r === undefined)) {
-		return renderStatusKey({ ...missingReadingScreen(), returnMark });
-	}
 	const measureOpts = measureOptionsFrom(settings);
 	const config = loadThemes();
 	const { level, themeId, accent } = primaryContext(settings, readings[0], view);
@@ -1169,9 +1175,6 @@ function composeTriple(settings: ReadingSettings, snapshot: SensorSnapshot, slot
  */
 function composeQuad(settings: ReadingSettings, snapshot: SensorSnapshot, slotKeys: ReadonlyArray<string | undefined>, view: KeyAlertView, returnMark = false): string {
 	const readings = slotKeys.map((key) => (key === undefined ? undefined : snapshot.byKey.get(key)));
-	if (readings.every((r) => r === undefined)) {
-		return renderStatusKey({ ...missingReadingScreen(), returnMark });
-	}
 	const measureOpts = measureOptionsFrom(settings);
 	const config = loadThemes();
 	const { level, themeId, accent } = primaryContext(settings, readings[0], view);

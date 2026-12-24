@@ -1422,7 +1422,9 @@ export function renderStatusKey(opts: StatusKeyOptions): string {
 		const x = hookSide && !clears(lines[i] as string, 13) && !clears(lines[i] as string, 12) ? 85 : 72;
 		const fit = isTahoma()
 			? fitLadderBy(lines[i] as string, headline ? [19, 18, 17, 16, 15, 14] : [13, 12], (line, size) => inksWithin([{ text: line, fontSize: size }], "middle", x, hookSide ? STATUS_HOOK_CLEAR : LENS.first, LENS.last))
-			: { text: lines[i] as string, fontSize: headline ? 19 : 13 };
+			: headline
+				? { text: lines[i] as string, fontSize: 19 }
+				: fitTextLadder(lines[i] as string, labelBand(), [13, 12]);
 		// Hierarchy comes from size + color, not weight — both stay >=600 so the
 		// strokes survive the 0.5x downscale to the 72 px physical key.
 		parts.push(

@@ -22,7 +22,7 @@ export const EN = {
 	face: {
 		staleGadget: { title: "Age unknown", hint: "check Gadget" },
 		staleShared: { title: "Not updating", hint: "check sharing" },
-		notRunning: { title: "Start HWiNFO", hint: "not detected" },
+		notRunning: { title: "Start HWiNFO", hint: "check sharing" },
 		busy: { title: "Source busy", hint: "retrying" },
 		gadgetEmpty: { title: "Tick sensors", hint: "in Gadget" },
 		disabled: { title: "Shared Memory", hint: "is off" },
@@ -40,7 +40,7 @@ export const EN = {
 	dial: {
 		staleGadget: { title: "Age unknown", value: "check Gadget" },
 		staleShared: { title: "Not updating", value: "check sharing" },
-		notRunning: { title: "Start HWiNFO", value: "not detected" },
+		notRunning: { title: "Start HWiNFO", value: "check sharing" },
 		busy: { title: "Source busy", value: "retrying" },
 		gadgetEmpty: { title: "Tick sensors", value: "in Gadget" },
 		disabled: { title: "Shared Memory off", value: "enable in HWiNFO" },

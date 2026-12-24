@@ -8,9 +8,13 @@ import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { composeDialSvg } from "../src/actions/sensor-dial";
+import { compose, type ReadingSettings } from "../src/actions/sensor-reading";
 import type { HwinfoUnavailableReason, SensorSnapshot } from "../src/hwinfo/types";
 import { EN } from "../src/i18n-catalog";
 import type { PollerStatus } from "../src/poller";
+import { SessionStatsStore } from "../src/stats";
+import { setFaceFont } from "../src/ui/face-font";
 import { keyLabel, noSelectionScreen, statusDialText, statusScreen, statusSentence } from "../src/ui/state-screens";
 
 const EMPTY_SNAPSHOT: SensorSnapshot = {
@@ -213,6 +217,46 @@ describe("state-screens: docs/status-screens.md lists every face", () => {
 
 	it("describes the current release, not 1.7", () => {
 		assert.doesNotMatch(page, /This page describes 1\.7/);
+	});
+});
+
+describe("a saved reading HWiNFO does not list", () => {
+	const GONE = "e0002000:0:1000000";
+	const words = (svg: string): string[] => [...svg.matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map((m) => m[1] as string);
+	const on = (source: "shared-memory" | "gadget"): PollerStatus => ({ state: "ok", snapshot: EMPTY_SNAPSHOT, source });
+	const key = (settings: ReadingSettings, source: "shared-memory" | "gadget" = "shared-memory"): string[] => words(compose({ readingKey: GONE, ...settings }, on(source)));
+	const savedAs = { [GONE]: { label: "GPU Temperature", unit: "°C" } };
+
+	it("is named on the key by the key's own label, else by the label it was picked under, else the key says pick again", () => {
+		assert.deepEqual(key({}), ["Sensor missing", "pick again"]);
+		assert.deepEqual(key({ savedAs }), ["Sensor missing", "GPU Temperature"]);
+		assert.deepEqual(key({ savedAs, label: " Card " }), ["Sensor missing", "Card"]);
+		for (const junk of [[], "x", { [GONE]: "GPU" }, { [GONE]: { label: 5 } }, { other: { label: "Fan" } }]) assert.deepEqual(key({ savedAs: junk }), ["Sensor missing", "pick again"], JSON.stringify(junk));
+	});
+
+	it("says so once for a layout none of whose readings is listed", () => {
+		for (const keyLayout of ["dual", "triple", "quad"]) assert.deepEqual(key({ keyLayout, secondaryReadingKey: "e0002000:0:5000000", savedAs }), ["Sensor missing", "GPU Temperature"], keyLayout);
+	});
+
+	it("a name longer than the key is cut inside it on either font", () => {
+		const long = "GPU Memory Junction Temperature of the second card";
+		for (const id of ["tahoma", "segoe-ui"] as const) {
+			setFaceFont(id);
+			try {
+				assert.match(key({ label: long })[1] ?? "", /^GPU Memory J?.*…$/, id);
+				assert.deepEqual(key({}), ["Sensor missing", "pick again"], id);
+			} finally {
+				setFaceFont("tahoma");
+			}
+		}
+	});
+
+	it("reads as Shared Memory off, on a key and a dial, while the plugin reads Gadget; a Gadget reading missing there stays missing", () => {
+		assert.deepEqual(key({ savedAs }, "gadget"), ["Shared Memory", "is off"]);
+		assert.deepEqual(key({ readingKey: "g:Board:Fan" }, "gadget"), ["Sensor missing", "pick again"]);
+		const dial = (readingKey: string, source: "shared-memory" | "gadget"): string => words(composeDialSvg({ settings: { readingKey }, stats: new SessionStatsStore(), statMode: "current", overlay: null, pinned: false, cyclePaused: false }, on(source), () => [])).join(" / ");
+		assert.match(dial(GONE, "gadget"), /^Shared Memory off \/ enable in HWiNFO/);
+		assert.match(dial(GONE, "shared-memory"), /^Sensor missing \/ waiting/);
 	});
 });
 

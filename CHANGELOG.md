@@ -8,22 +8,27 @@ listing is a separate track.
 
 An empty key offers this PC's readings, one press each, and a reading HWiNFO
 no longer lists can be replaced on every page at once.
+[What's new in 1.9](https://docs.slawrensen.com/hwinfo-streamdeck/whats-new-1.9.html)
+shows both.
 
 - **An empty key's settings** list up to eight of this PC's readings: the
   CPU's temperature, usage and power, RAM usage, the GPU's temperature, usage
   and power, and the pump or a fan. Press one and the key shows it. **Fill 8
-  empty keys on this page** puts one on each empty key, and for ten minutes
-  **Undo** takes them off again.
+  empty keys on this page** puts one on each of up to eight empty keys, and
+  for ten minutes **Undo** takes them off again.
 - **A reading HWiNFO no longer lists**, after a new graphics card for
-  example, is named in the settings of each key, dial and strip that uses it,
-  with up to two readings to show in its place. **Show this instead** does
-  that on every page at once. Labels, colors, limits and detail lists stay,
-  no key or dial is changed, and if the old reading comes back it shows again
-  by itself.
-- The box under the settings header names the problem in the words the key
-  shows and offers the step that helps with that one. With no data a key says
-  **Start HWiNFO / check sharing**, because the plugin cannot tell a closed
-  HWiNFO from one that shares nothing.
+  example, is named in the settings of each key, dial and strip that uses it.
+  On Shared Memory they offer up to two readings to show in its place, and
+  **Show this instead** does that on every page at once. Labels, colors,
+  limits and detail lists stay, no key or dial is changed, and if the old
+  reading comes back it shows again by itself.
+- The settings header names a problem in the words the key shows, and the box
+  under it offers the steps that help with that one.
+- **Start HWiNFO** now says **check sharing** under it, was **not detected**:
+  the plugin cannot tell a closed HWiNFO from one that shares nothing. Under
+  **Sensor missing** a key names the reading when it can. While **Auto** reads
+  Gadget, a reading saved on Shared Memory says **Shared Memory is off**, was
+  **Sensor missing**.
 - The reading search takes everyday words: **cpu temp**, **ram**,
   **gpu usage**, **graphics card**, **case fan**.
 
@@ -36,8 +41,9 @@ Alerts:
   used to be empty at the lowest value of the session.
 - **Limits keep to the unit they were typed in.** Critical at 85 °C stays off
   when the key later shows a fan, and the panel says so under **Warn at**
-  until you type the limits again. If you moved a key to a reading in another
-  unit and kept its numbers, its alert is off after this update until you do.
+  until you type the limits again. That includes a key whose limits you typed
+  in 1.8 before you moved it to a reading in another unit: its alert is off
+  after this update.
 - A dial's limits typed in 1.8 or later convert when HWiNFO itself is switched
   between °C and °F. Older ones turn off at that switch, and the dial's
   settings say so.
@@ -56,7 +62,7 @@ Strips:
   **Age unknown**, as keys and dials do, instead of **stale**.
 - A reading HWiNFO no longer lists is named by its last name or its kind,
   never by an internal number.
-- Screens of every temperature work when HWiNFO reports °F.
+- A graph of every temperature also works when HWiNFO reports °F.
 - The gap 1.8 listed: a Sensor Dial copied from a second copy of a strip's
   profile, where the strip was changed later, and pasted beside the strip's
   dials now asks **Keep the strip's setup** or **Use this dial's copy**. The
@@ -66,8 +72,6 @@ Strips:
   names the cases it cannot tell.
 - A dial that left a running strip always offers **Rejoin**, and an answered
   question about a pasted copy stays answered.
-- Editing a strip keeps what a newer version stored with its readings,
-  formats and bands.
 
 Reliability:
 
@@ -75,19 +79,19 @@ Reliability:
   it showed **No detail selected** on every key until you pressed Back.
 - The plugin starts and keeps running while a backup, a virus scan or a log
   viewer holds its log file, or the file is read-only.
-- A HWiNFO set to update every 20 seconds or slower no longer shows **Not
-  updating** between two updates.
+- A HWiNFO set to update less often than every 15 seconds no longer shows
+  **Not updating** between two updates.
 - With several hundred Gadget readings ticked, the plugin spaces its reads
-  out and leaves the dials room to turn: at 554 readings its reads took 8 %
-  of its thread instead of 19 %.
+  out and leaves the dials room to turn: in a bench run with 554 readings its
+  reads took 8 % of its thread instead of 19 %.
 - One missed read no longer empties the **Recent samples** graphs.
 - After a reading link changes, a graph never draws the old reading's line
   under the new name.
 - A press on a key that shows a status such as **Start HWiNFO** no longer
-  changes **Value shown**, and a push you hold while **Auto cycle** moves the
-  dial does nothing.
+  changes **Value shown**, and a push you hold while **Auto cycle** or a
+  Control key moves the dial does nothing.
 - **Use it everywhere** and **Replace shared settings**, pressed right after
-  the panel opens, wait for the shared settings instead of losing the press.
+  the panel opens, are no longer lost.
 - With **Auto** decimals, 99.97 shows as 100 and 9.996 as 10.0, so a number no
   longer shrinks for one reading.
 

@@ -1,15 +1,17 @@
 // Device-scoped drill-down navigation: entry validation and rollback,
 // previous-profile restore with the name omitted, boundary-safe paging,
 // per-device isolation, ephemeral stat modes, source re-resolution, and
-// the bounded cleanup paths (unconfirmed entry, manual profile change,
-// disconnect). The SDK switch is a recording fake throughout.
+// the bounded cleanup paths (unconfirmed entry, manual profile change),
+// and an open page over a deck's reconnect. The SDK switch is a recording fake throughout.
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { beforeEach, describe, it } from "node:test";
 
+import { DetailController } from "../src/detail/controller";
 import { DetailNavigator } from "../src/detail/navigation";
 import { applyReadingLinks } from "../src/hwinfo/reading-links";
 import { tickSignature } from "../src/detail/tick-signature";
 import { SensorType, type Reading, type SensorSnapshot } from "../src/hwinfo/types";
+import type { PollerStatus } from "../src/poller";
 
 function reading(key: string, sensorIndex: number, label = key): Reading {
 	return { key, type: SensorType.Temperature, sensorIndex, id: 0, label, unit: "°C", value: 50, valueMin: 40, valueMax: 60, valueAvg: 50 };
@@ -40,6 +42,7 @@ function bed(overrides?: { failSwitch?: boolean; deferSwitch?: boolean }): {
 	changed: string[];
 	fireTimers: () => void;
 	pendingTimers: () => number;
+	timerLengths: () => number[];
 	advance: (ms: number) => void;
 	settleSwitch: (fail?: boolean) => void;
 } {
@@ -47,7 +50,7 @@ function bed(overrides?: { failSwitch?: boolean; deferSwitch?: boolean }): {
 	const changed: string[] = [];
 	let next = 1;
 	let clock = 1_000_000;
-	const timers = new Map<number, () => void>();
+	const timers = new Map<number, { fn: () => void; ms: number }>();
 	let pendingSettle: { resolve: () => void; reject: (err: Error) => void } | null = null;
 	const nav = new DetailNavigator({
 		switchProfile: (deviceId, profileName, page) => {
@@ -60,9 +63,9 @@ function bed(overrides?: { failSwitch?: boolean; deferSwitch?: boolean }): {
 			return overrides?.failSwitch === true ? Promise.reject(new Error("app said no")) : Promise.resolve();
 		},
 		onChanged: (deviceId) => changed.push(deviceId),
-		setTimer: (fn) => {
+		setTimer: (fn, ms) => {
 			const id = next++;
-			timers.set(id, fn);
+			timers.set(id, { fn, ms });
 			return id as unknown as ReturnType<typeof setTimeout>;
 		},
 		clearTimer: (h) => {
@@ -75,12 +78,13 @@ function bed(overrides?: { failSwitch?: boolean; deferSwitch?: boolean }): {
 		switches,
 		changed,
 		fireTimers: (): void => {
-			for (const [id, fn] of [...timers]) {
+			for (const [id, { fn }] of [...timers]) {
 				timers.delete(id);
 				fn();
 			}
 		},
 		pendingTimers: (): number => timers.size,
+		timerLengths: (): number[] => [...timers.values()].map((t) => t.ms),
 		advance: (ms: number): void => {
 			clock += ms;
 		},
@@ -152,7 +156,7 @@ describe("entry", () => {
 	it("refuses a second entry while the surface is live (no nesting)", async () => {
 		const { nav } = bed();
 		await nav.enter({ deviceId: "dev1", deviceType: 0, settings: opener, snapshot });
-		nav.surfaceSeen("dev1");
+		nav.surfaceSeen("dev1", "slot");
 		assert.equal(await nav.enter({ deviceId: "dev1", deviceType: 0, settings: opener, snapshot }), "already-active");
 	});
 
@@ -197,7 +201,7 @@ describe("leaving", () => {
 	it("Back clears state and restores the previous profile by omitting the name", async () => {
 		const { nav, switches } = bed();
 		await nav.enter({ deviceId: "dev1", deviceType: 0, settings: opener, snapshot });
-		nav.surfaceSeen("dev1");
+		nav.surfaceSeen("dev1", "slot");
 		await nav.leave("dev1");
 		assert.equal(nav.stateFor("dev1"), undefined);
 		assert.deepEqual(switches.at(-1), { deviceId: "dev1", profileName: undefined, page: undefined });
@@ -212,7 +216,7 @@ describe("leaving", () => {
 	it("a rapid double Back is one hop; a later stateless Back still works", async () => {
 		const { nav, switches, advance } = bed();
 		await nav.enter({ deviceId: "dev1", deviceType: 0, settings: opener, snapshot });
-		nav.surfaceSeen("dev1");
+		nav.surfaceSeen("dev1", "slot");
 		await nav.leave("dev1");
 		await nav.leave("dev1"); // double-tap or contact bounce
 		assert.equal(switches.filter((s) => s.profileName === undefined).length, 1);
@@ -238,7 +242,7 @@ describe("leaving", () => {
 	it("recentlyLeft covers exactly the switch beat, and a new entry clears it", async () => {
 		const { nav, advance } = bed();
 		await nav.enter({ deviceId: "dev1", deviceType: 0, settings: opener, snapshot });
-		nav.surfaceSeen("dev1");
+		nav.surfaceSeen("dev1", "slot");
 		assert.equal(nav.recentlyLeft("dev1"), false);
 		await nav.leave("dev1");
 		assert.equal(nav.recentlyLeft("dev1"), true);
@@ -256,7 +260,7 @@ describe("leaving", () => {
 	it("stat modes die with the session", async () => {
 		const { nav } = bed();
 		await nav.enter({ deviceId: "dev1", deviceType: 0, settings: opener, snapshot });
-		nav.surfaceSeen("dev1");
+		nav.surfaceSeen("dev1", "slot");
 		nav.cycleChunkStat("dev1", ["cpu:0:1"]);
 		const before = nav.stateFor("dev1");
 		assert.equal(before === undefined ? "" : nav.statModeFor(before, "cpu:0:1"), "min");
@@ -475,11 +479,11 @@ describe("switch-beat and late-accept seams", () => {
 	it("a confirmed re-entry clears the leave debounce: Back on the new view works immediately", async () => {
 		const { nav, switches, advance } = bed();
 		await nav.enter({ deviceId: "dev1", deviceType: 0, settings: opener, snapshot });
-		nav.surfaceSeen("dev1");
+		nav.surfaceSeen("dev1", "slot");
 		await nav.leave("dev1");
 		advance(400);
 		await nav.enter({ deviceId: "dev1", deviceType: 0, settings: opener, snapshot });
-		nav.surfaceSeen("dev1");
+		nav.surfaceSeen("dev1", "slot");
 		advance(700); // 1.1 s after the first Back: inside the old debounce
 		await nav.leave("dev1");
 		assert.equal(switches.filter((s) => s.profileName === undefined).length, 2);
@@ -490,7 +494,7 @@ describe("switch-beat and late-accept seams", () => {
 		const { nav, switches, fireTimers } = bed();
 		await nav.enter({ deviceId: "dev1", deviceType: 0, settings: opener, snapshot });
 		fireTimers(); // 30 s: the unconfirmed entry expires
-		nav.surfaceSeen("dev1"); // the user accepts late; the app switches in
+		nav.surfaceSeen("dev1", "slot"); // the user accepts late; the app switches in
 		assert.deepEqual(switches.at(-1), { deviceId: "dev1", profileName: undefined, page: undefined });
 		assert.equal(nav.stateFor("dev1"), undefined);
 	});
@@ -500,10 +504,10 @@ describe("switch-beat and late-accept seams", () => {
 		await nav.enter({ deviceId: "dev1", deviceType: 0, settings: opener, snapshot });
 		fireTimers();
 		advance(11 * 60_000); // the accept comes far too late to correlate
-		nav.surfaceSeen("dev1");
+		nav.surfaceSeen("dev1", "slot");
 		assert.equal(switches.filter((s) => s.profileName === undefined).length, 0);
 		// No tombstone at all (the restart-inside-the-view shape): same.
-		nav.surfaceSeen("dev1");
+		nav.surfaceSeen("dev1", "slot");
 		assert.equal(switches.filter((s) => s.profileName === undefined).length, 0);
 	});
 
@@ -519,7 +523,7 @@ describe("switch-beat and late-accept seams", () => {
 		assert.equal(await retry, "switch-failed");
 		// The ORIGINAL prompt is still out there; a late accept must bounce
 		// out, which only works if the rollback restored the tombstone.
-		nav.surfaceSeen("dev1");
+		nav.surfaceSeen("dev1", "slot");
 		assert.deepEqual(switches.at(-1), { deviceId: "dev1", profileName: undefined, page: undefined });
 	});
 
@@ -538,14 +542,14 @@ describe("switch-beat and late-accept seams", () => {
 		assert.equal(nav.stateFor("dev1"), undefined);
 		// The predecessor's prompt is still out there; accepting it late
 		// must bounce out, exactly like the expired-tombstone path above.
-		nav.surfaceSeen("dev1");
+		nav.surfaceSeen("dev1", "slot");
 		assert.deepEqual(switches.at(-1), { deviceId: "dev1", profileName: undefined, page: undefined });
 	});
 
 	it("leave arms a one-shot repaint so a no-op restore cannot leave the blackout up", async () => {
 		const { nav, changed, fireTimers, pendingTimers } = bed();
 		await nav.enter({ deviceId: "dev1", deviceType: 0, settings: opener, snapshot });
-		nav.surfaceSeen("dev1");
+		nav.surfaceSeen("dev1", "slot");
 		await nav.leave("dev1");
 		changed.length = 0;
 		assert.equal(pendingTimers(), 1, "the repaint shot is armed");
@@ -557,7 +561,7 @@ describe("switch-beat and late-accept seams", () => {
 	it("a fresh entry replaces the post-leave repaint with its own expiry timer", async () => {
 		const { nav, pendingTimers, advance } = bed();
 		await nav.enter({ deviceId: "dev1", deviceType: 0, settings: opener, snapshot });
-		nav.surfaceSeen("dev1");
+		nav.surfaceSeen("dev1", "slot");
 		await nav.leave("dev1");
 		assert.equal(pendingTimers(), 1); // the repaint shot
 		advance(2_000);
@@ -571,7 +575,7 @@ describe("switch-beat and late-accept seams", () => {
 		fireTimers();
 		advance(2_000);
 		assert.equal(await nav.enter({ deviceId: "dev1", deviceType: 0, settings: opener, snapshot }), "entered");
-		nav.surfaceSeen("dev1");
+		nav.surfaceSeen("dev1", "slot");
 		assert.equal(nav.stateFor("dev1")?.pending, false);
 		assert.equal(switches.filter((s) => s.profileName === undefined).length, 0);
 	});
@@ -613,11 +617,11 @@ describe("surface lifecycle", () => {
 	it("a manual profile change (all slots gone, no Back) drops the session after the grace", async () => {
 		const { nav, fireTimers, switches } = bed();
 		await nav.enter({ deviceId: "dev1", deviceType: 0, settings: opener, snapshot });
-		nav.surfaceSeen("dev1");
-		nav.surfaceSeen("dev1");
-		nav.surfaceGone("dev1");
-		assert.notEqual(nav.stateFor("dev1"), undefined); // one slot still up
-		nav.surfaceGone("dev1");
+		nav.surfaceSeen("dev1", "slot");
+		nav.surfaceSeen("dev1", "slot2");
+		nav.surfaceGone("dev1", "slot");
+		assert.equal(nav.stateFor("dev1")?.surfaceCount, 1); // one slot still up
+		nav.surfaceGone("dev1", "slot2");
 		fireTimers();
 		assert.equal(nav.stateFor("dev1"), undefined);
 		assert.equal(switches.length, 1); // cleanup never force-switches anything
@@ -626,9 +630,9 @@ describe("surface lifecycle", () => {
 	it("slots reappearing within the grace keep the session", async () => {
 		const { nav, fireTimers } = bed();
 		await nav.enter({ deviceId: "dev1", deviceType: 0, settings: opener, snapshot });
-		nav.surfaceSeen("dev1");
-		nav.surfaceGone("dev1");
-		nav.surfaceSeen("dev1"); // page repaint churn
+		nav.surfaceSeen("dev1", "slot");
+		nav.surfaceGone("dev1", "slot");
+		nav.surfaceSeen("dev1", "slot"); // page repaint churn
 		fireTimers();
 		assert.notEqual(nav.stateFor("dev1"), undefined);
 	});
@@ -643,6 +647,142 @@ describe("surface lifecycle", () => {
 		nav.shutdown();
 		assert.equal(pendingTimers(), 0);
 		assert.equal(nav.stateFor("dev2"), undefined);
+	});
+});
+
+describe("a deck that goes away with its detail page open", () => {
+	// Every sleep and wake disconnects the deck. The app may announce the page
+	// again or not, before or after the connect, or come back on another page.
+	const status: { now: PollerStatus } = { now: { state: "ok", snapshot, source: "shared-memory" } };
+	beforeEach(() => {
+		status.now = { state: "ok", snapshot, source: "shared-memory" };
+	});
+	const SLOTS = [
+		{ id: "title", settings: { slot: "title" }, cell: { column: 1, row: 0 } },
+		{ id: "first", settings: { slot: "reading", index: 0 }, cell: { column: 2, row: 0 } },
+		{ id: "second", settings: { slot: "reading", index: 1 }, cell: { column: 3, row: 0 } }
+	];
+
+	/** dev1's page, open on its second logical page, and the app's events. */
+	async function openPage() {
+		const b = bed();
+		const controller = new DetailController(b.nav, { getStatus: () => status.now });
+		const frames: { id: string; svg: string }[] = [];
+		const steps = {
+			away: () => b.nav.deviceDisconnected("dev1"),
+			back: () => controller.deviceConnected("dev1"),
+			appear: () => SLOTS.forEach((s) => controller.registerSlot(s.id, "dev1", s.settings, s.cell, { setImage: (svg) => frames.push({ id: s.id, svg }) })),
+			gone: () => SLOTS.forEach((s) => controller.unregisterSlot(s.id)),
+			// Another Sensor Reading key: where a slot stood, or on a free cell.
+			"key on a slot's cell": () => controller.keyAppeared("dev1", { column: 2, row: 0 }),
+			"key on a free cell": () => controller.keyAppeared("dev1", { column: 4, row: 2 }),
+			// Longer than every timer the navigator holds.
+			wait: () => {
+				b.advance(60_000);
+				b.fireTimers();
+			}
+		};
+		await b.nav.enter({ deviceId: "dev1", deviceType: 0, settings: opener, snapshot });
+		steps.appear();
+		b.nav.pageNext("dev1");
+		b.advance(5_000);
+		await drawn();
+		return { ...b, controller, frames, steps };
+	}
+	/** The controller paints once per loop turn. */
+	const drawn = () => new Promise<void>((resolve) => setImmediate(resolve));
+	const pageTwo = ">12-13 / 13<";
+	type Step = keyof Awaited<ReturnType<typeof openPage>>["steps"];
+
+	const cases: Array<[string, Step[], "same page" | "closed"]> = [
+		["the same page, nothing announced again", ["away", "back", "wait"], "same page"],
+		["the same page, its slots announced after the connect", ["away", "back", "appear", "wait"], "same page"],
+		["the same page, its slots announced before the connect", ["away", "appear", "back", "wait"], "same page"],
+		["the same page, its slots reported gone just before the disconnect", ["gone", "away", "wait", "back", "appear", "wait"], "same page"],
+		["the same page, its slots reported gone while away", ["away", "gone", "wait", "back", "appear", "wait"], "same page"],
+		["twice, with nothing announced in between", ["away", "back", "away", "wait", "back", "wait"], "same page"],
+		["each event sent twice", ["away", "away", "back", "back", "wait"], "same page"],
+		["the same page, with a key the user placed on it", ["away", "back", "key on a free cell", "wait"], "same page"],
+		["another page, the slots reported gone", ["away", "back", "gone", "wait"], "closed"],
+		["another page, chosen just before the disconnect", ["gone", "away", "back", "wait"], "closed"],
+		["another page, the slots never reported gone", ["away", "back", "key on a slot's cell", "wait"], "closed"],
+		["another page, announced before the connect", ["away", "key on a slot's cell", "back", "wait"], "closed"],
+		["the same page, announced again, then left by hand", ["away", "back", "appear", "gone", "wait"], "closed"],
+		["no disconnect: a key dropped on a slot's cell ends nothing", ["key on a slot's cell", "wait"], "same page"]
+	];
+	for (const [name, order, expected] of cases) {
+		it(`${expected}: ${name}`, async () => {
+			const page = await openPage();
+			const session = page.nav.stateFor("dev1");
+			const mark = page.frames.length;
+			for (const step of order) page.steps[step]();
+			await drawn();
+			assert.equal(page.pendingTimers(), 0, "no timer outlives the case");
+			if (expected === "closed") {
+				assert.equal(page.nav.stateFor("dev1"), undefined);
+				return;
+			}
+			assert.equal(page.nav.stateFor("dev1"), session, "the very session, its page and stats with it");
+			assert.equal(session?.surfaceCount, SLOTS.length);
+			if (!order.includes("away")) return;
+			const since = page.frames.slice(mark);
+			assert.deepEqual(SLOTS.filter((s) => !since.some((f) => f.id === s.id)), [], "every slot drew again");
+			assert.ok(since.filter((f) => f.id === "title").at(-1)?.svg.includes(pageTwo));
+			assert.deepEqual(since.filter((f) => f.svg.includes("No detail")), []);
+		});
+	}
+
+	it("the opener's press replaces a session no slot confirmed, and slots that never left count in the new one", async () => {
+		const page = await openPage();
+		page.steps.away();
+		page.steps.back();
+		const before = page.switches.length;
+		// The opener was pointed at another reading while the page was open.
+		const enter = () => page.nav.enter({ deviceId: "dev1", deviceType: 0, settings: { readingKey: "cpu:0:3" }, snapshot });
+		assert.equal(await enter(), "entered");
+		assert.equal(page.switches.length, before + 1);
+		page.steps.appear();
+		page.steps.wait(); // past the 30 s an unconfirmed entry has
+		assert.equal(page.nav.stateFor("dev1")?.primaryKey, "cpu:0:3");
+		assert.equal(page.nav.stateFor("dev1")?.surfaceCount, SLOTS.length);
+		assert.equal(await enter(), "already-active", "a page its slots confirmed is not entered twice");
+	});
+
+	it("once its slots appeared again the page is live: a press on it opens no second one", async () => {
+		const page = await openPage();
+		page.steps.away();
+		page.steps.back();
+		page.steps.appear();
+		assert.equal(await page.nav.enter({ deviceId: "dev1", deviceType: 0, settings: opener, snapshot }), "already-active");
+	});
+
+	it("a slot left over from an earlier session never cuts a new entry's wait short", async () => {
+		const page = await openPage();
+		page.steps.away();
+		page.steps.back();
+		await page.nav.enter({ deviceId: "dev1", deviceType: 0, settings: opener, snapshot });
+		page.steps.gone(); // the old page's slots, reported late
+		assert.deepEqual(page.timerLengths(), [30_000], "the entry still has the time an install prompt needs");
+		page.steps.appear();
+		page.steps.wait();
+		assert.equal(page.nav.stateFor("dev1")?.surfaceCount, SLOTS.length);
+	});
+
+	it("draws nothing on an absent deck, and what HWiNFO did meanwhile once it is back", async () => {
+		const page = await openPage();
+		const last = (id: string) => page.frames.filter((f) => f.id === id).at(-1)?.svg ?? "";
+		page.steps.away();
+		const mark = page.frames.length;
+		status.now = { state: "unavailable", reason: "not-running", message: "fixture" };
+		page.controller.onTick(status.now);
+		await drawn();
+		assert.equal(page.frames.length, mark);
+		page.steps.back();
+		await drawn();
+		assert.ok(last("first").includes("Start HWiNFO"), "the page says why it has no values");
+		status.now = { state: "ok", snapshot, source: "shared-memory" };
+		page.controller.onTick(status.now);
+		assert.ok(last("title").includes(pageTwo) && !last("first").includes("Start HWiNFO"), "and its readings return with HWiNFO");
 	});
 });
 

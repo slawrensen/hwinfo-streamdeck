@@ -281,7 +281,7 @@ describe("a scoped key on the shared detail page, through the production action"
 		assert.equal(f.alerts.length, 0, "and opens nothing");
 		assert.equal(f.last("placed"), blank());
 		// Slots register: still the CPU page.
-		f.nav.surfaceSeen("dev");
+		f.nav.surfaceSeen("dev", "slot");
 		f.action.repaint();
 		assert.equal(f.last("placed"), blank());
 
@@ -321,8 +321,8 @@ describe("a scoped key on the shared detail page, through the production action"
 	it("a key that appears after every slot left (a profile changed by hand) is not on the detail page", async () => {
 		const f = bed();
 		await f.nav.enter({ deviceId: "dev", deviceType: 0, settings: { readingKey: CPU }, snapshot, source: "shared-memory" });
-		f.nav.surfaceSeen("dev");
-		f.nav.surfaceGone("dev");
+		f.nav.surfaceSeen("dev", "slot");
+		f.nav.surfaceGone("dev", "slot");
 		f.appear("elsewhere", 1, gpuOnly);
 		assert.notEqual(f.last("elsewhere"), blank());
 	});
@@ -330,7 +330,7 @@ describe("a scoped key on the shared detail page, through the production action"
 	it("an explicit scope edit on the page takes effect at once", async () => {
 		const f = bed();
 		await f.nav.enter({ deviceId: "dev", deviceType: 0, settings: { readingKey: CPU }, snapshot, source: "shared-memory" });
-		f.nav.surfaceSeen("dev");
+		f.nav.surfaceSeen("dev", "slot");
 		f.appear("placed", 3, { readingKey: GPU });
 		assert.notEqual(f.last("placed"), blank());
 		const handle = { id: "placed", device: { id: "dev", name: "fixture" }, coordinates: { column: 3, row: 1 }, isKey: () => true, isDial: () => false, setImage: async () => {}, setSettings: async () => {} };

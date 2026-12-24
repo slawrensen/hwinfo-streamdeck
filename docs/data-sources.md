@@ -95,7 +95,7 @@ With either single-provider choice, when that provider has no data the message u
 
 How often the plugin reads the source, from **250 ms** to **5 seconds** (default **1 second**), under *Advanced → Connection* (called **Poll every** before 1.7; the stored setting is unchanged). One reader serves every visible key and dial, so this is the plugin's total read rate, not per-key.
 
-> **Note:** HWiNFO updates its own sensors on a separate poll cycle (default **2 seconds**, set in HWiNFO's own settings). That cycle is the real ceiling on how fast values and sparklines change; reading faster than HWiNFO refreshes re-reads the same numbers. A new value waits up to one **Read every** before it shows, so a shorter setting shows it sooner. A longer one means fewer reads and less plugin CPU.
+> **Note:** HWiNFO updates its own sensors on a separate poll cycle (default **2 seconds**, set in HWiNFO's own settings). That cycle is the real ceiling on how fast values and sparklines change; reading faster than HWiNFO refreshes re-reads the same numbers. A new value waits up to one **Read every** before it shows, so a shorter setting shows it sooner. A longer one means fewer reads and less plugin CPU. With several hundred readings ticked for Gadget the reads are [further apart than this setting](#enabling-gadget-reporting).
 
 ## How this shows up elsewhere
 
@@ -222,7 +222,8 @@ instead**.
 
 - **How far it reaches.** The new reading shows wherever the old one was
   saved: every key, dial and strip, on every page, profile and deck. The panel
-  counts the keys and dials on screen now.
+  counts the keys and dials on screen now. It does not reach a key saved under
+  a linked Gadget name: pick that key's reading again.
 - **What stays.** No key, dial or strip is changed. The labels, colors,
   limits, units, decimals and detail lists you set for the old reading apply to
   the new one.

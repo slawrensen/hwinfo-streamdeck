@@ -523,6 +523,13 @@ describe("a source that has stopped says so in its own words, whole, wherever a 
 		}
 	});
 
+	it("beside the longer word on a page's one dial, a lane's name shortens by whole words and a Trend keeps its name", () => {
+		const drawn = (style: StripStyle, series: string[]): string[] => words(stopped(fixtureCase({ styles: [style], layout: "whole", encoders: 4, present: [false, true, false, false], background: "theme", accent: false, extras: [{ series }] }), GADGET)).map((p) => p.text);
+		assert.deepEqual(drawn("lanes", ["cpu", "gpu"]).slice(0, 4), ["Age unknown", "CPU Pkg", "Age unknown", "GPU"]);
+		const trend = drawn("trend", ["cpu"]);
+		assert.ok(trend.includes("Age unknown") && trend.includes("CPU"), trend.join(" | "));
+	});
+
 	it("Tiles, which prints no number then, says it in LIVE's place with no unit left standing; a live or paused strip keeps its own", () => {
 		const c = groupFixture({ n: 6, view: "tiles", encoders: 4 });
 		const bottom = (input: StripSceneInput): string[] => words(input).filter((p) => p.y === STRIP_ROWS.bottomBaseline && p.anchor === "end").map((p) => p.text);
@@ -577,9 +584,9 @@ describe("old data never looks alive: a line whose reading is not live draws hal
 		assert.equal(fillOf(withState(c, { state: "stale" })), half(fillOf(c.input), "outline"));
 	});
 
-	it("a Group's lines and Tiles stay dim when HWiNFO goes from stale to gone: they do not light up again", () => {
-		for (const view of ["auto", "rows", "now", "spread", "tiles"] as const) {
-			const c = groupFixture({ n: 6, view });
+	it("a Group's lines, Tiles and the range marks of Meters stay dim when HWiNFO goes from stale to gone: they do not light up again", () => {
+		const meters = fixtureCase({ styles: ["meters"], layout: "whole", encoders: 6, background: "theme", accent: false, extras: [{ series: ["cpu", "gpu", "hot"] }] });
+		for (const [view, c] of [...(["auto", "rows", "now", "spread", "tiles"] as const).map((v) => [v, groupFixture({ n: 6, view: v })] as const), ["meters", meters] as const]) {
 			const paints = (input: StripSceneInput): string[] => buildStripScene(input).prims.filter((p) => p.k !== "text" && p.k !== "words").map((p) => JSON.stringify(p));
 			assert.deepEqual(paints(withState(c, { state: "unavailable" })), paints(withState(c, { state: "stale" })), view);
 		}

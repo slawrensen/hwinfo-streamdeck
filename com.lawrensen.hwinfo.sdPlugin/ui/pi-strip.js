@@ -288,7 +288,7 @@
 
 	function readingOf(key) {
 		const entry = hw.pickers?.treeEntryOf(key) ?? null;
-		return entry === null ? { key, label: hw.model.unlistedName(hw.state.settings, key), unit: undefined, source: "", found: false } : { key, label: entry.reading.label, unit: entry.reading.unit ?? "", source: entry.group.name, found: true };
+		return entry === null ? { key, label: hw.model.lostName(hw.state.settings, key), unit: undefined, source: "", found: false } : { key, label: entry.reading.label, unit: entry.reading.unit ?? "", source: entry.group.name, found: true };
 	}
 
 	/** The units a pane's Scale from and Scale to speak for: each drawn

@@ -10,10 +10,12 @@ import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { gadgetReadingKey } from "../src/hwinfo/gadget-identity";
 import type { HwinfoUnavailableReason, SensorSnapshot } from "../src/hwinfo/types";
 import { buildPreview, buildSensorTree, type PreviewSettings, type PreviewStrip } from "../src/pi-protocol";
 import { parsePollInterval, type PollerStatus } from "../src/poller";
 import { rotationGroupsOf } from "../src/rotation";
+import { gadgetLabelOf } from "../src/strip/names";
 import { ART_LOOKS, ART_STARS, ART_TONES, artFits, drawnStars } from "../src/ui/deck-art";
 import { PANEL } from "../src/i18n-catalog";
 import { measureFor } from "../src/ui/reading-format";
@@ -76,6 +78,7 @@ type Model = {
 	offersOf(groups: unknown, options?: { gpu?: number; shown?: string[] }): { words: string; key: string; label: string; source: string }[];
 	gpuName(name: string): string;
 	standInsFor(groups: unknown, key: string, savedAs: unknown): { key: string; label: string; source: string }[];
+	lostName(settings: Settings, key: string): string;
 	savedAsWith(settings: Settings, key: string, reading: { label: string; unit: string } | null): Settings | undefined;
 	statusOf(input: { kind: "key" | "dial"; settings: Settings; preview: unknown; tree: unknown; source?: unknown; silent?: boolean }): Status;
 	searchText(group: unknown, reading: unknown, find: Map<string, string>): string;
@@ -797,6 +800,14 @@ describe("this PC's readings by role", () => {
 	});
 });
 
+describe("what a missing reading is called", () => {
+	it("a Gadget reading by the name its key holds, as the plugin reads it, in both spellings", () => {
+		const keys = [gadgetReadingKey("GPU [#0]: Example", "GPU Température"), gadgetReadingKey("Board", "Fan: rear"), "g:GPU:Hot Spot:Max", "g:Board:Fan~2", "g2:not-a-key", "g2:W10"];
+		assert.deepEqual(keys.slice(0, 4).map((key) => model.lostName({}, key)), ["GPU Température", "Fan: rear", "Max", "Fan"]);
+		for (const key of keys) assert.equal(model.lostName({}, key), gadgetLabelOf(key) || "a reading saved here", key);
+	});
+});
+
 describe("what can show in place of a missing reading", () => {
 	/** The readings offered for `label` of `before`, once the PC lists `after`. */
 	const instead = (before: readonly PanelGroup[], after: readonly PanelGroup[], label: string, unit: string, known = true): string[] => {
@@ -954,7 +965,7 @@ describe("what the panel says a key or dial needs next", () => {
 		["bridge failed", none("bridge-failed"), picked, {}, "no-data", "Bridge failed", /^The native HWiNFO bridge/, ["support", "retry"]],
 		["not Windows x64", none("unsupported-platform"), picked, {}, "no-data", "Needs x64 Windows", /^This plugin needs 64-bit/, ["support", "retry"]],
 		["sensor missing (gone, or listed twice and withheld)", live(), { readingKey: GONE }, {}, "missing", "Sensor missing", LOST, ["pick"]],
-		["a Gadget reading on Shared Memory", live(), { readingKey: "g:Board:Fan" }, {}, "missing", "Sensor missing", LOST.replace("temperature", "reading"), ["pair", "pick"]],
+		["a Gadget reading on Shared Memory", live(), { readingKey: "g:Board:Fan" }, {}, "missing", "Sensor missing", LOST.replace("a temperature saved here", "Fan"), ["pair", "pick"]],
 		["a deleted calculated reading", live(), { readingKey: "calc:AAAAAAAAAAAAAAAAAAAAAA" }, {}, "missing", "Sensor missing", /^The saved calculated reading is no longer defined/, ["pick", "calc"]],
 		["missing while not updating", stale("shared-memory"), { readingKey: GONE }, {}, "stale", "Not updating for 42 s", LOST, ["retry", "pick"]],
 		["a key's second reading gone", live(), { ...picked, secondaryReadingKey: GONE, keyLayout: "dual" } as PreviewSettings, {}, "missing", "Live · Shared Memory", LOST, ["pick"]],

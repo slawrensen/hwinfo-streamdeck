@@ -2960,7 +2960,7 @@ try {
 	const gadgetStale = JSON.parse((await evaluate(pickerState)).result?.value ?? "{}");
 	// Both hold: the face says its age is unknown, the status block and the
 	// picker that the reading is missing.
-	check("stale Gadget: the picker agrees with the missing live preview", gadgetStale.state === "Age unknown" && /^HWiNFO no longer lists a reading saved here\./.test(gadgetStale.status) && gadgetStale.placeholder === NOT_PRESENT && gadgetStale.missing === true, JSON.stringify(gadgetStale));
+	check("stale Gadget: the picker agrees with the missing live preview", gadgetStale.state === "Age unknown" && /^HWiNFO no longer lists Missing\./.test(gadgetStale.status) && gadgetStale.placeholder === NOT_PRESENT && gadgetStale.missing === true, JSON.stringify(gadgetStale));
 	check("stale Gadget: present chips stay valid and only the absent chip is marked", deepEqual(gadgetStale.chips, [false, false, true]), JSON.stringify(gadgetStale.chips));
 	// The plugin's freshness sentence was the hint line; the status block
 	// under the picker is where the panel says what is wrong with the data.

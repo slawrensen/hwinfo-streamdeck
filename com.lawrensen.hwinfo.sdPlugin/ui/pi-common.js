@@ -127,8 +127,8 @@
 	}
 
 	/** What a list calls a saved key: HWiNFO's label, or for a reading it does
-	 * not list the name it was picked under or its kind, never its number. */
-	const listNameOf = (key) => readingLabelOf(key) ?? model.unlistedName(hw.state.settings, key);
+	 * not list its last known name or its kind, never the key. */
+	const listNameOf = (key) => readingLabelOf(key) ?? model.lostName(hw.state.settings, key);
 
 	// The label a reading is picked under is saved with the pick, in one
 	// write: staged here, sent by the save of the setting that holds the key.

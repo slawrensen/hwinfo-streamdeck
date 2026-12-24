@@ -16,7 +16,7 @@ export function readingNameOf(s: { readonly name: string; readonly key: string }
 /** The label in a Gadget key (gadgetReadingKey), "" for any other key. The
  * oldest spelling, "g:<source>:<label>", can hold a colon in its source and
  * end in "~2" for a second row of the same names. */
-function gadgetLabelOf(key: string): string {
+export function gadgetLabelOf(key: string): string {
 	if (key.startsWith("g:")) return key.slice(key.lastIndexOf(":") + 1).replace(/~\d+$/, "").trim();
 	if (!key.startsWith("g2:")) return "";
 	try {

@@ -253,7 +253,7 @@ describe("a saved reading HWiNFO does not list", () => {
 
 	it("reads as Shared Memory off, on a key and a dial, while the plugin reads Gadget; a Gadget reading missing there stays missing", () => {
 		assert.deepEqual(key({ savedAs }, "gadget"), ["Shared Memory", "is off"]);
-		assert.deepEqual(key({ readingKey: "g:Board:Fan" }, "gadget"), ["Sensor missing", "pick again"]);
+		assert.deepEqual(key({ readingKey: "g:Board:Fan" }, "gadget"), ["Sensor missing", "Fan"], "its key holds its name");
 		const dial = (readingKey: string, source: "shared-memory" | "gadget"): string => words(composeDialSvg({ settings: { readingKey }, stats: new SessionStatsStore(), statMode: "current", overlay: null, pinned: false, cyclePaused: false }, on(source), () => [])).join(" / ");
 		assert.match(dial(GONE, "gadget"), /^Shared Memory off \/ enable in HWiNFO/);
 		assert.match(dial(GONE, "shared-memory"), /^Sensor missing \/ waiting/);

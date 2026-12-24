@@ -8,16 +8,17 @@
  */
 import { SHARED_MEMORY_KEY } from "./hwinfo/key-namespace";
 import type { Reading } from "./hwinfo/types";
+import { gadgetLabelOf } from "./strip/names";
 
 type Doc = Record<string, unknown>;
 
 const isDoc = (value: unknown): value is Doc => typeof value === "object" && value !== null && !Array.isArray(value);
 const entriesOf = (savedAs: unknown): [string, unknown][] => (isDoc(savedAs) ? Object.entries(savedAs) : []);
 
-/** The label `key` was picked under, "" when none was saved. */
+/** The label `key` was picked under, "" when there is none to tell. */
 export function savedLabelOf(savedAs: unknown, key: string): string {
 	const entry = entriesOf(savedAs).find(([k]) => k === key)?.[1];
-	return isDoc(entry) && typeof entry.label === "string" ? entry.label.trim() : "";
+	return (isDoc(entry) && typeof entry.label === "string" && entry.label.trim()) || gadgetLabelOf(key);
 }
 
 function withEntries(settings: Doc, entries: readonly (readonly [string, unknown])[]): Doc {

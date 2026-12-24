@@ -486,11 +486,24 @@ self.hwModel = (() => {
 
 	// --- another reading in place of a missing one -------------------------------
 
+	/** The label a Gadget key holds, "" for any other key (as the plugin
+	 * reads it: src/strip/names.ts gadgetLabelOf). */
+	function gadgetLabel(key) {
+		if (/^g:/.test(key)) return key.slice(key.lastIndexOf(":") + 1).replace(/~\d+$/, "").trim();
+		if (!/^g2:/.test(key)) return "";
+		try {
+			const bytes = Uint8Array.from(atob(key.slice(3).replaceAll("-", "+").replaceAll("_", "/")), (c) => c.charCodeAt(0));
+			const parts = JSON.parse(new TextDecoder().decode(bytes));
+			return Array.isArray(parts) && parts.length >= 2 && typeof parts.at(-1) === "string" ? parts.at(-1).trim() : "";
+		} catch {
+			return "";
+		}
+	}
 	/** The label and unit `key` was picked under (settings.savedAs,
-	 * src/saved-as.ts); the label is "" when none was saved. */
+	 * src/saved-as.ts); the label is "" when neither that nor the key has one. */
 	function savedUnder(savedAs, key) {
 		const { label, unit } = (isPlainObject(savedAs) && Object.hasOwn(savedAs, key) && savedAs[key]) || {};
-		return { label: typeof label === "string" ? label.trim() : "", unit };
+		return { label: (typeof label === "string" && label.trim()) || gadgetLabel(key), unit };
 	}
 	/** A Shared Memory key's parts. HWiNFO's type of reading is the reading
 	 * number's high byte. */
@@ -563,9 +576,6 @@ self.hwModel = (() => {
 		];
 		return (SHARED_MEMORY_KEY.test(key) && kinds[keyParts(key).type]) || T("pi.guide.lostReading", "a reading saved here");
 	}
-	/** The same in a list, where a Gadget or calculated reading's own key says
-	 * more than its kind. */
-	const unlistedName = (settings, key) => (SHARED_MEMORY_KEY.test(key) ? lostName(settings, key) : key);
 
 	/** The strip's graph or screen, as stored, draws `key`. Any part of it may
 	 * be junk the plugin reads past. */
@@ -1869,7 +1879,6 @@ self.hwModel = (() => {
 		statusOf,
 		standInsFor,
 		lostName,
-		unlistedName,
 		savedUnder,
 		paneHolds,
 		savedAsWith,

@@ -1,6 +1,6 @@
 /** Maps poller/selection states to key art and short dial texts. */
 import { t } from "../i18n";
-import type { PollerStatus } from "../poller";
+import type { PollerStatus, SourceMode } from "../poller";
 import { keyProducerOf } from "../hwinfo/key-namespace";
 import type { SnapshotSource } from "../hwinfo/provider";
 import type { StatusKeyOptions } from "./key-renderer";
@@ -52,9 +52,10 @@ export function noSelectionScreen(): StatusKeyOptions {
 }
 
 /** A Shared Memory reading while the plugin reads Gadget is not gone: its
- * source is off, as a stopped Shared Memory says. */
-export function readingSourceOff(key: string, source: SnapshotSource): boolean {
-	return source === "gadget" && keyProducerOf(key) === "shared-memory";
+ * source is off, as a stopped Shared Memory says. With Data source set to
+ * Gadget (`mode`) HWiNFO may well be sharing, so nothing is off there. */
+export function readingSourceOff(key: string, source: SnapshotSource, mode?: SourceMode): boolean {
+	return source === "gadget" && mode !== "gadget" && keyProducerOf(key) === "shared-memory";
 }
 
 /** A saved reading HWiNFO does not list, under the key's own `name` for it

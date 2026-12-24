@@ -194,6 +194,7 @@ const detailNavigator = new DetailNavigator({
 });
 const detailController = new DetailController(detailNavigator, {
 	getStatus: () => poller.getStatus(),
+	getSourceMode: () => poller.getSourceMode(),
 	log: detailLog,
 	// The Back tile stands for the key that opened the view: it shows that
 	// key's live alert, and repaints when it changes with time alone.

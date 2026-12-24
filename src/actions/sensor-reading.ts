@@ -953,7 +953,7 @@ function composeFace(settings: ReadingSettings, status: PollerStatus, returnMark
 	// layout, named by the key's own label for the first, else by the label
 	// it was picked under.
 	if (!referencedSlotKeys(settings).some((key) => key !== undefined && snapshot.byKey.has(key))) {
-		return renderStatusKey({ ...missingReadingScreen(keyLabel(settings.label, savedLabelOf(settings.savedAs, primaryKey)), readingSourceOff(primaryKey, source)), returnMark });
+		return renderStatusKey({ ...missingReadingScreen(keyLabel(settings.label, savedLabelOf(settings.savedAs, primaryKey)), readingSourceOff(primaryKey, source, poller.getSourceMode())), returnMark });
 	}
 	const view = alerts ?? immediateKeyView(settings, snapshot);
 	// The layout gate lives in drawnKeyLayout (shared with the settings

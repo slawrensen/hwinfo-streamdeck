@@ -1667,7 +1667,7 @@ function composeDialFace(state: DialRenderState, status: PollerStatus, historyOf
 		// Turns are ignored here on purpose (see advance): the saved selection
 		// survives a transient HWiNFO outage instead of being rotated away.
 		const palette = resolvePalette(config, themeId, null, "normal");
-		const words = readingSourceOff(settings.readingKey, source) ? { title: t("dial.disabled.title"), value: t("dial.disabled.value"), hint: "" } : { title: t("dial.missing.title"), value: t("dial.missing.value"), hint: t("dial.missing.hint") };
+		const words = readingSourceOff(settings.readingKey, source, poller.getSourceMode()) ? { title: t("dial.disabled.title"), value: t("dial.disabled.value"), hint: "" } : { title: t("dial.missing.title"), value: t("dial.missing.value"), hint: t("dial.missing.hint") };
 		return renderDial({ title: words.title, valueText: words.value, unitText: "", statsText: words.hint, fraction: NaN, palette, barColor: palette.accent, text: textOf(palette), background });
 	}
 

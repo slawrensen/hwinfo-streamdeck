@@ -11,7 +11,7 @@
  * inherit the opener's thresholds (a temperature limit is meaningless on
  * a power or clock reading), so they always render at the normal level.
  */
-import type { PollerStatus } from "../poller";
+import type { PollerStatus, SourceMode } from "../poller";
 import type { Reading } from "../hwinfo/types";
 import { t } from "../i18n";
 import { immediateLevel } from "../alerts/key-alerts";
@@ -39,6 +39,8 @@ export type DetailFaceContext = {
 	readonly config: ThemesConfig;
 	readonly deckThemeId: string;
 	readonly typeAccents: boolean;
+	/** The Data source setting (readingSourceOff). */
+	readonly sourceMode?: SourceMode | undefined;
 	/** The opener's measurement options (decimals, °F, deck data units). */
 	readonly measure: MeasureOptions;
 	/** The opener's effective Text setting (own override else deck-wide). */
@@ -85,7 +87,7 @@ export function composeBackFace(state: DeviceDetailState, status: PollerStatus, 
 	const reading = snapshot.byKey.get(state.primaryKey);
 	const p = state.presentation;
 	if (reading === undefined) {
-		return renderStatusKey({ ...missingReadingScreen(keyLabel(p.label, ""), readingSourceOff(state.primaryKey, source)), returnMark: true });
+		return renderStatusKey({ ...missingReadingScreen(keyLabel(p.label, ""), readingSourceOff(state.primaryKey, source, ctx.sourceMode)), returnMark: true });
 	}
 	const shown = ctx.openerAlert?.(alertIdentityOf(reading));
 	const level = shown?.level ?? immediateLevel(parseAlertConfig(p), reading, 0, ctx.measure.fahrenheit);

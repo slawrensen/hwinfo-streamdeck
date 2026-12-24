@@ -5,14 +5,14 @@
 // statusDialText to the same behavior.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { describe, it } from "node:test";
+import { describe, it, mock } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { composeDialSvg } from "../src/actions/sensor-dial";
 import { compose, type ReadingSettings } from "../src/actions/sensor-reading";
 import type { HwinfoUnavailableReason, SensorSnapshot } from "../src/hwinfo/types";
 import { EN } from "../src/i18n-catalog";
-import type { PollerStatus } from "../src/poller";
+import { poller, type PollerStatus } from "../src/poller";
 import { SessionStatsStore } from "../src/stats";
 import { setFaceFont } from "../src/ui/face-font";
 import { keyLabel, noSelectionScreen, statusDialText, statusScreen, statusSentence } from "../src/ui/state-screens";
@@ -257,6 +257,14 @@ describe("a saved reading HWiNFO does not list", () => {
 		const dial = (readingKey: string, source: "shared-memory" | "gadget"): string => words(composeDialSvg({ settings: { readingKey }, stats: new SessionStatsStore(), statMode: "current", overlay: null, pinned: false, cyclePaused: false }, on(source), () => [])).join(" / ");
 		assert.match(dial(GONE, "gadget"), /^Shared Memory off \/ enable in HWiNFO/);
 		assert.match(dial(GONE, "shared-memory"), /^Sensor missing \/ waiting/);
+		// Data source set to Gadget only: HWiNFO may well share, so no face says it does not.
+		const forced = mock.method(poller, "getSourceMode", () => "gadget");
+		try {
+			assert.deepEqual(key({ savedAs }, "gadget"), ["Sensor missing", "GPU Temperature"]);
+			assert.match(dial(GONE, "gadget"), /^Sensor missing \/ waiting/);
+		} finally {
+			forced.mock.restore();
+		}
 	});
 });
 

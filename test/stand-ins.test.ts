@@ -25,10 +25,11 @@ import { paneSeriesInputs } from "../src/strip/frame";
 import { stripConfigOf } from "../src/strip/settings";
 import { readingFormatEntryOf } from "../src/ui/reading-format";
 
-/** The old card's GPU Temperature and GPU Hot Spot, the new card's GPU
+/** The old card's GPU Temperature, GPU Hot Spot and fan, the new card's GPU
  * Temperature and fan, and a Gadget row of the new temperature. */
 const OLD_TEMP = "e0001000:0:1000000";
 const OLD_HOT = "e0001000:0:1000002";
+const OLD_FAN = "e0001000:0:3000000";
 const NEW_TEMP = "e0002000:0:1000000";
 const NEW_FAN = "e0002000:0:3000000";
 const THIRD = "e0003000:0:1000000";
@@ -141,10 +142,18 @@ describe("what a saved key resolves to", () => {
 	});
 
 	it("a reading shown that now reports another unit or type is not shown", () => {
-		assert.equal(applyStandIns(now, [row(OLD_TEMP, NEW_TEMP, "°F")]).byKey.has(OLD_TEMP), false);
+		assert.equal(applyStandIns(now, [row(OLD_TEMP, NEW_TEMP, "%")]).byKey.has(OLD_TEMP), false);
 		assert.equal(applyStandIns(now, [row(OLD_TEMP, NEW_TEMP, "°C", SensorType.Other)]).byKey.has(OLD_TEMP), false);
-		assert.deepEqual(resolveStandIn(now, row(OLD_TEMP, NEW_TEMP, "°F")), { state: "changed" });
+		assert.deepEqual(resolveStandIn(now, row(OLD_TEMP, NEW_TEMP, "%")), { state: "changed" });
 		assert.deepEqual(resolveStandIn(now, row(OLD_TEMP, THIRD)), { state: "waiting" });
+	});
+
+	it("HWiNFO switched between °C and °F after the press: the replacement still shows, in the unit HWiNFO reports now", () => {
+		const switched = snap(rd(NEW_TEMP, "GPU Temperature", 131, SensorType.Temperature, "°F"));
+		const entry = applyStandIns(switched, [row(OLD_TEMP, NEW_TEMP, "°C")]).byKey.get(OLD_TEMP);
+		assert.deepEqual([entry?.value, entry?.unit], [131, "°F"]);
+		// And back: a press made while HWiNFO reported °F.
+		assert.equal(applyStandIns(now, [row(OLD_TEMP, NEW_TEMP, "°F")]).byKey.get(OLD_TEMP)?.value, 44);
 	});
 
 	it("two missing readings on one reading each name only themselves: limits and formats stay apart", () => {
@@ -293,12 +302,12 @@ describe("history and sessions take the reading shown for a new measurement", ()
 
 describe("the row-scoped edit of a press", () => {
 	const listed = snap(rd(NEW_TEMP, "GPU Temperature", 44), rd(NEW_FAN, "GPU Fan", 1200, SensorType.Fan, "RPM"), rd(THIRD, "Board Temperature", 31));
-	const facts = (over: Partial<StandInFacts> = {}): StandInFacts => ({ view: listed, seen: () => undefined, ...over });
+	const facts = (over: Partial<StandInFacts> = {}): StandInFacts => ({ view: listed, unitSeen: () => undefined, ...over });
 	const set = (raw: unknown, from: string, to: string, live = facts()): ReturnType<typeof planStandInEdit> => planStandInEdit(raw, { op: "set", from, to }, live);
 
 	it("Set appends one row that carries the unit and type of the reading shown, and an absent list is an empty one", () => {
 		assert.deepEqual(set(undefined, OLD_TEMP, NEW_TEMP), { ok: true, next: [row(OLD_TEMP, NEW_TEMP)] });
-		assert.deepEqual(set([row(OLD_HOT, NEW_TEMP)], OLD_TEMP, NEW_FAN), { ok: true, next: [row(OLD_HOT, NEW_TEMP), row(OLD_TEMP, NEW_FAN, "RPM", SensorType.Fan)] });
+		assert.deepEqual(set([row(OLD_HOT, NEW_TEMP)], OLD_FAN, NEW_FAN), { ok: true, next: [row(OLD_HOT, NEW_TEMP), row(OLD_FAN, NEW_FAN, "RPM", SensorType.Fan)] });
 	});
 
 	it("Set on a missing reading that has a row replaces that row where it is, and keeps what the row and the others carry", () => {
@@ -326,19 +335,21 @@ describe("the row-scoped edit of a press", () => {
 		assert.equal(set([row(OLD_HOT, NEW_TEMP)], OLD_HOT, THIRD, facts({ view: chained })).ok, true);
 	});
 
-	it("Set is refused for a reading of another kind when this session saw the missing one", () => {
-		const sawTemp = facts({ seen: (key) => (key === OLD_TEMP ? { type: SensorType.Temperature, unit: "°C" } : undefined) });
-		assert.deepEqual(set([], OLD_TEMP, NEW_FAN, sawTemp), { ok: false, reason: "kind" });
-		assert.equal(set([], OLD_TEMP, NEW_TEMP, sawTemp).ok, true);
-		// Other and None name no kind: there the unit has to be the same.
-		const other = snap(rd(NEW_TEMP, "GPU Memory Used", 4096, SensorType.Other, "MB"));
-		const sawOther = (unit: string): StandInFacts => ({ view: other, seen: () => ({ type: SensorType.Other, unit }) });
-		assert.deepEqual(set([], OLD_TEMP, NEW_TEMP, sawOther("%")), { ok: false, reason: "kind" });
-		assert.equal(set([], OLD_TEMP, NEW_TEMP, sawOther("MB")).ok, true);
+	it("Set is refused for a reading of another kind, also when no session since the card was changed saw the missing one", () => {
+		assert.deepEqual(set([], OLD_TEMP, NEW_FAN), { ok: false, reason: "kind" });
+		assert.deepEqual(set([], OLD_FAN, NEW_TEMP), { ok: false, reason: "kind" });
+		assert.equal(set([], OLD_TEMP, NEW_TEMP).ok, true);
+		// Other and None name no kind: there the unit this session saw has to be the same.
+		const [OLD_USED, NEW_USED] = ["e0001000:0:8000000", "e0002000:0:8000000"] as const;
+		const other = snap(rd(NEW_USED, "GPU Memory Used", 4096, SensorType.Other, "MB"));
+		const sawOther = (unit: string): StandInFacts => ({ view: other, unitSeen: () => unit });
+		assert.deepEqual(set([], OLD_USED, NEW_USED, sawOther("%")), { ok: false, reason: "kind" });
+		assert.equal(set([], OLD_USED, NEW_USED, sawOther("MB")).ok, true);
+		assert.equal(set([], OLD_USED, NEW_USED, facts({ view: other })).ok, true, "never seen: the panel's own list held it to the saved unit");
 	});
 
 	it("the list holds 128 rows: a 129th press is refused, a press on a stored missing reading is not", () => {
-		const full = Array.from({ length: 128 }, (_unused, i) => row(`e0001000:0:${(0x2000000 + i).toString(16)}`, NEW_TEMP));
+		const full = Array.from({ length: 128 }, (_unused, i) => row(`e0001000:0:${(0x1000100 + i).toString(16)}`, NEW_TEMP));
 		assert.deepEqual(set(full, OLD_TEMP, NEW_TEMP), { ok: false, reason: "cap" });
 		const replaced = set(full, full[5]?.from as string, THIRD);
 		assert.ok(replaced.ok && replaced.next.length === 128);

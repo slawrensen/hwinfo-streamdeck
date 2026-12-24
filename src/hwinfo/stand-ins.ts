@@ -7,14 +7,17 @@
  * the same provider, one way. 1.8.x does not read the field and keeps it.
  *
  * Applied after the links, over the linked view, before the calculated
- * readings. A row applies while `from` is not listed and `to` is, in the
- * unit and type stored at the press. `from` back shows itself; a key saved
+ * readings. A row applies while `from` is not listed and `to` is, as the type
+ * stored at the press and in its unit (HWiNFO's own switch between °C and °F
+ * is the same quantity). `from` back shows itself; a key saved
  * under `to` never follows to `from`; a `to` that is itself missing is not
  * followed further (one hop). Nothing here writes an action: every key and
  * dial keeps the key it saved.
  */
 import type { JsonValue } from "@elgato/utils";
 
+import { unitsCompare } from "../alerts/rules";
+import { sensorTypeOfKey } from "./key-namespace";
 import { LINK_SHARED_MEMORY_KEY, READING_LINK_UNIT_MAX, liveKeyOf } from "./reading-links";
 import { SensorType, type Reading, type SensorSnapshot } from "./types";
 
@@ -92,7 +95,7 @@ export type StandInResolution =
 	| { readonly state: "resting" }
 	/** `to` is not listed either. */
 	| { readonly state: "waiting" }
-	/** `to` now reports another unit or HWiNFO type. */
+	/** `to` now reports another quantity or HWiNFO type. */
 	| { readonly state: "changed" };
 
 /**
@@ -106,7 +109,7 @@ export function resolveStandIn(view: Pick<SensorSnapshot, "byKey">, row: Reading
 	// The type is HWiNFO's own only on a reading Shared Memory lists. One
 	// that resolves through a link to a Gadget reading carries a type
 	// guessed from the unit, which is compared already.
-	return to.unit === row.unit && (to.aliasOf !== undefined || to.type === row.sensorType) ? { state: "in-force", to } : { state: "changed" };
+	return unitsCompare(row.unit, to.unit) && (to.aliasOf !== undefined || to.type === row.sensorType) ? { state: "in-force", to } : { state: "changed" };
 }
 
 /**
@@ -157,7 +160,8 @@ export type StandInRefusal =
 	| "listed"
 	/** HWiNFO does not list `to` itself. */
 	| "to-missing"
-	/** This session saw `from`, and it was another kind of reading. */
+	/** `from` is another kind of reading: by its key, or by the unit this
+	 * session saw it in. */
 	| "kind";
 
 export type StandInEdit = { readonly op: "set"; readonly from: string; readonly to: string } | { readonly op: "remove"; readonly from: string };
@@ -169,8 +173,8 @@ export interface StandInFacts {
 	/** The published view while Shared Memory is the source and its data is
 	 * live; null otherwise. */
 	readonly view: Pick<SensorSnapshot, "byKey"> | null;
-	/** What this plugin session saw a key report on Shared Memory. */
-	seen(key: string): { readonly type: SensorType; readonly unit: string } | undefined;
+	/** The unit this plugin session saw a key report in on Shared Memory. */
+	unitSeen(key: string): string | undefined;
 }
 
 /**
@@ -197,10 +201,12 @@ export function planStandInEdit(raw: unknown, edit: StandInEdit, facts: StandInF
 	const to = listed(facts.view, edit.to);
 	// Only a reading Shared Memory lists itself: never a link's alias.
 	if (to === undefined || to.aliasOf !== undefined || to.unit.length > READING_LINK_UNIT_MAX) return { ok: false, reason: "to-missing" };
-	const seen = facts.seen(edit.from);
-	// Other and None name no kind of quantity: there the unit must agree.
+	// The key itself tells the kind, also after a restart with another card,
+	// when no reading of the old one was ever seen. Other and None name no
+	// kind of quantity: there the unit this session saw must agree.
 	const named = to.type >= SensorType.Temperature && to.type <= SensorType.Usage;
-	if (seen !== undefined && (seen.type !== to.type || (!named && seen.unit !== to.unit))) return { ok: false, reason: "kind" };
+	const unit = facts.unitSeen(edit.from);
+	if (sensorTypeOfKey(edit.from) !== to.type || (!named && unit !== undefined && unit !== to.unit)) return { ok: false, reason: "kind" };
 	const row: ReadingStandIn = { from: edit.from, to: edit.to, unit: to.unit, sensorType: to.type };
 	if (at < 0) return { ok: true, next: [...rows, row] as JsonValue[] };
 	// Rows that repeat this `from` voided each other: the press leaves one.

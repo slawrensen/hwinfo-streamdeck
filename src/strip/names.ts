@@ -5,7 +5,7 @@
  * takes what its key does tell. A Gadget key carries the reading's label; a
  * Shared Memory reading id carries HWiNFO's sensor type in its high byte.
  */
-import { SHARED_MEMORY_KEY } from "../hwinfo/key-namespace";
+import { sensorTypeOfKey } from "../hwinfo/key-namespace";
 import { SensorType } from "../hwinfo/types";
 import { t } from "../i18n";
 
@@ -29,8 +29,7 @@ export function gadgetLabelOf(key: string): string {
 }
 
 function kindOf(key: string): string {
-	const id = SHARED_MEMORY_KEY.test(key) ? parseInt(key.slice(key.lastIndexOf(":") + 1), 16) : 0;
-	switch (id >>> 24) {
+	switch (sensorTypeOfKey(key)) {
 		case SensorType.Temperature:
 			return t("strip.kind.temperature");
 		case SensorType.Voltage:

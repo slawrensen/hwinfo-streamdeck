@@ -194,6 +194,10 @@ describe("alerts on the key face, stepped by ticks", () => {
 		}
 		f.settings({ readingKey: "a", warnValue: "80", alertDwellMs: "10000", label: "CPU" } as ReadingSettings);
 		assert.equal(amber(), false, "11 s since the first reading, 4 s of them read");
+		f.action.onWillDisappear({ action: f.handle } as never);
+		mono += 1000;
+		f.appear();
+		assert.equal(amber(), false, "a page flip away and back during the hold reads nothing either");
 		holding = false;
 		assert.equal(read(10), false, "the reads are back: the wait started again with the first of them");
 		assert.equal(read(1), true);

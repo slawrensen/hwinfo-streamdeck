@@ -7322,6 +7322,7 @@
 			// the old five-second window, so a screen reader user missed it.
 			let armedAt = 0;
 			let armedValue = ""; // the document the arm was for
+			let writing = false; // a confirmed Replace is still to be written
 			// Leaving the button or editing the well disarms, and the note
 			// then says nothing happened, so no stale "press again" stays
 			// behind (round 3, R09).
@@ -7337,6 +7338,7 @@
 			button?.addEventListener("blur", () => disarm());
 			el.addEventListener("input", () => disarm());
 			return async (ev) => {
+				if (writing) return;
 				const detail = ev.detail;
 				const pressedAt = performance.now();
 				if (!dirty.has(el)) await fillWell(el);
@@ -7373,9 +7375,16 @@
 				// Names come off here, whether this build wrote them or a person
 				// typed them: what lands in settings is keys alone. A document
 				// that never carried a name passes through unchanged.
-				write(mapReadingKeys(doc, bareKey));
-				say(`Replaced the ${what} settings; reloading the panel.`);
-				setTimeout(() => window.location.reload(), 350);
+				// The write waits for the shared settings when they have not arrived
+				// (below), so Replaced and the reload wait for the write: a reload
+				// before it would drop it.
+				writing = true;
+				say(`Replacing the ${what} settings.`);
+				write(mapReadingKeys(doc, bareKey)).then(() => {
+					writing = false;
+					say(`Replaced the ${what} settings; reloading the panel.`);
+					setTimeout(() => window.location.reload(), 350);
+				});
 			};
 		};
 		document.getElementById("config-key-copy")?.addEventListener("click", copy(configKeyEl));

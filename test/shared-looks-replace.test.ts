@@ -7,7 +7,9 @@
  * reset made here" and drops the stamp. A Replace pressed in that window
  * must wait for the shared settings, as "Replace shared settings" does, or
  * a pasted look chosen after this PC's last Use it everywhere is dropped on
- * the action's next appear.
+ * the action's next appear. And it must say Replaced, and reload, only once
+ * the write is made: the reload would drop a write still waiting, after the
+ * panel had said it was done.
  *
  * The config section is sliced out of the shipped ui/pi-common.js and run
  * in a node vm over stubs, as test/pi-shared-settings.test.mjs does.
@@ -59,6 +61,10 @@ function panelBeforeGlobals(kind: LooksKind, settings: Record<string, unknown>) 
 	const ids = ["config-key", "config-deck", "config-note", "config-key-copy", "config-key-apply", "config-deck-copy", "config-deck-apply"];
 	const els = new Map(ids.map((id) => [id, new FakeElement(id)]));
 	const writes: Record<string, unknown>[] = [];
+	const sharedWrites: Record<string, unknown>[] = [];
+	/** The reloads set off so far, and a person's clock for the two presses. */
+	const reloads: number[] = [];
+	let now = 1000;
 	let heard: () => void = () => {};
 	const hw = {
 		kind,
@@ -75,7 +81,10 @@ function panelBeforeGlobals(kind: LooksKind, settings: Record<string, unknown>) 
 				writes.push(plain(doc));
 				return Promise.resolve();
 			},
-			setGlobalSettings: () => Promise.resolve()
+			setGlobalSettings: (doc: unknown) => {
+				sharedWrites.push(plain(doc));
+				return Promise.resolve();
+			}
 		},
 		hw,
 		model: modelScope.hwModel,
@@ -83,8 +92,8 @@ function panelBeforeGlobals(kind: LooksKind, settings: Record<string, unknown>) 
 		namedKey: (v: unknown) => v,
 		bareKey: (v: unknown) => v,
 		navigator: { clipboard: { writeText: async () => {} } },
-		performance: { now: () => 0 },
-		setTimeout: () => 0,
+		performance: { now: () => now },
+		setTimeout: (_fn: () => void, ms: number) => reloads.push(ms),
 		window: { location: { reload() {} } }
 	});
 	vm.runInContext(slice("\t// --- config export and apply", "\t// --- section summaries"), context);
@@ -94,13 +103,27 @@ function panelBeforeGlobals(kind: LooksKind, settings: Record<string, unknown>) 
 		assert.ok(found !== undefined, `#${id}`);
 		return found;
 	};
+	/** Types a document into a well. */
+	const type = async (well: "config-key" | "config-deck", doc: Record<string, unknown>): Promise<void> => {
+		el(well).value = JSON.stringify(doc);
+		await el(well).fire("input");
+	};
+	/** One press of its Replace, a second after the last. */
+	const press = async (well: "config-key" | "config-deck"): Promise<void> => {
+		now += 1000;
+		await el(`${well}-apply`).fire("click", { detail: 1 });
+		await settle();
+	};
 	return {
 		writes,
+		sharedWrites,
+		reloads,
+		type,
+		press,
+		note: (): string => el("config-note").textContent,
 		replace: async (doc: Record<string, unknown>): Promise<void> => {
-			el("config-key").value = JSON.stringify(doc);
-			await el("config-key").fire("input");
-			await el("config-key-apply").fire("click", { detail: 1 });
-			await settle();
+			await type("config-key", doc);
+			await press("config-key");
 		},
 		hearGlobals: async (globals: Record<string, unknown>): Promise<void> => {
 			hw.state.globals = globals;
@@ -135,4 +158,40 @@ describe("Replace pressed before the panel hears the shared settings", () => {
 		assert.equal(written.looksGen, 1, "another PC's higher stamp comes down to this PC's generation");
 		assert.notEqual(staleLooksReset(written, "key", 2), undefined, "the next press here drops it");
 	});
+});
+
+describe("Replace says Replaced, and reloads, only after its write", () => {
+	const cases = [
+		{ what: "key", kind: "key", well: "config-key", presses: 1 },
+		{ what: "dial", kind: "dial", well: "config-key", presses: 1 },
+		{ what: "shared", kind: "key", well: "config-deck", presses: 2 }
+	] as const;
+	for (const { what, kind, well, presses } of cases) {
+		it(`${what}: pressed before the shared settings arrive, it waits, and more presses do nothing`, async () => {
+			const panel = panelBeforeGlobals(kind, { readingKey: "r1" });
+			const made = well === "config-key" ? panel.writes : panel.sharedWrites;
+			await panel.type(well, { label: "Restored" });
+			for (let i = 0; i < presses; i++) await panel.press(well);
+			assert.deepEqual([made.length, panel.reloads.length], [0, 0]);
+			assert.equal(panel.note(), `Replacing the ${what} settings.`, "nothing is replaced yet");
+			// Pressed again, and on another document, while it waits.
+			await panel.press(well);
+			await panel.type(well, { label: "Typed meanwhile" });
+			for (let i = 0; i < presses; i++) await panel.press(well);
+			await panel.hearGlobals({ theme: "void" });
+			assert.deepEqual(made, [{ label: "Restored" }], "one write, of the document that was confirmed");
+			assert.equal(panel.note(), `Replaced the ${what} settings; reloading the panel.`);
+			assert.deepEqual(panel.reloads, [350], "one reload, after the write");
+		});
+
+		it(`${what}: with the shared settings there, the write, the line and the reload follow the press`, async () => {
+			const panel = panelBeforeGlobals(kind, { readingKey: "r1" });
+			await panel.hearGlobals({ theme: "void" });
+			await panel.type(well, { label: "Restored" });
+			for (let i = 0; i < presses; i++) await panel.press(well);
+			assert.deepEqual(well === "config-key" ? panel.writes : panel.sharedWrites, [{ label: "Restored" }]);
+			assert.equal(panel.note(), `Replaced the ${what} settings; reloading the panel.`);
+			assert.deepEqual(panel.reloads, [350]);
+		});
+	}
 });

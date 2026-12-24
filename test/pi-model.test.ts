@@ -21,7 +21,7 @@ import { missingReadingScreen, statusDialText } from "../src/ui/state-screens";
 import { CATALOGS, type PanelGroup, type PanelReading } from "./panel-catalogs";
 
 type Settings = Record<string, unknown>;
-type Status = { id: string; head: { text: string; tone: string; room?: string[] }; tone: string; lines: (string | string[])[]; actions: [string, string, string?][]; pickAt?: string; offer?: { from: string; rows: { key: string; label: string; source: string }[]; lines: [string, string]; pick: string } };
+type Status = { id: string; head: { text: string; tone: string; room?: string[] }; tone: string; lines: (string | string[])[]; actions: [string, string, string?][]; pickAt?: string; offer?: { from: string; rows: { key: string; label: string; source: string }[]; title: string; notes: string[]; pick: string } };
 type Model = {
 	readingSummary(kind: string, settings: Settings, preview: unknown, labelOf: (key: string) => string | null): string;
 	displaySummary(kind: string, settings: Settings, globals: Settings, preview: unknown): string;
@@ -1000,16 +1000,17 @@ describe("what the panel says a key or dial needs next", () => {
 		assert.deepEqual(said.actions, [], "the way to pick another is under the offer");
 		assert.equal(said.offer?.from, GONE);
 		assert.deepEqual(said.offer?.rows.map(({ key, label, source }) => [key, label, source]), [[NEW.key, "GPU Temperature", "CPU [#0]: Example"]]);
-		assert.deepEqual(said.offer?.lines, ["Show another in its place, on every page.", "Labels, colors and alerts stay."]);
+		assert.equal(said.offer?.title, "Show another in its place, on every page.");
+		assert.deepEqual(said.offer?.notes, ["Labels, colors and alerts stay.", ""], "no count from a plugin that has none");
 		assert.equal(said.offer?.pick, "Pick another for this key only");
 	});
 
 	it("says how many keys and dials on screen the press reaches, and how many more readings this key, dial or strip lacks", () => {
 		const reach = (keys: number, dials: number): string | undefined => {
 			const settings = { readingKey: GONE };
-			return model.statusOf({ kind: "key", settings, preview: { ...buildPreview(changed, settings, true, { kind: "key" }), uses: { keys, dials } }, tree: buildSensorTree(changed) }).offer?.lines[1];
+			return model.statusOf({ kind: "key", settings, preview: { ...buildPreview(changed, settings, true, { kind: "key" }), uses: { keys, dials } }, tree: buildSensorTree(changed) }).offer?.notes[1];
 		};
-		assert.deepEqual([reach(4, 1), reach(1, 0), reach(0, 3)], ["Labels, colors and alerts stay. On screen now: 4 keys and 1 dial.", "Labels, colors and alerts stay. On screen now: 1 key.", "Labels, colors and alerts stay. On screen now: 3 dials."]);
+		assert.deepEqual([reach(4, 1), reach(1, 0), reach(0, 3)], ["On screen now: 4 keys and 1 dial.", "On screen now: 1 key.", "On screen now: 3 dials."]);
 		const more = Array.from({ length: 12 }, (_, i) => `e0002000:0:10000${(16 + i).toString(16)}`);
 		assert.match(box(says(changed, { readingKey: GONE, secondaryReadingKey: more[0], keyLayout: "dual" })), / This key misses 1 more\.$/);
 		assert.match(box(says(changed, { readingKey: GONE, rotationKeys: more }, { kind: "dial" })), / This dial misses 12 more\.$/);

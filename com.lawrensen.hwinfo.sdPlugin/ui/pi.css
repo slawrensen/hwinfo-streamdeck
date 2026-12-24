@@ -639,8 +639,8 @@ body[data-kind="control"] > .hw-lede {
 	color: var(--hw-muted);
 }
 
-.hw-guide-title + p {
-	text-wrap: balance;
+.hw-guide-notes > span {
+	display: inline-block;
 }
 
 .hw-guide-foot {

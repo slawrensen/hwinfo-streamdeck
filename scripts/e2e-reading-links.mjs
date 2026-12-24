@@ -232,6 +232,8 @@ async function standInLeg() {
 		check(face(id, mark).includes(value), `in place: ${id}, saved under the same missing reading, shows it too`);
 	}
 	const shown = previewSince(mark, (p) => Array.isArray(p.standIn));
+	const place = (has) => traffic.findIndex((msg, i) => i >= mark && msg.event === "sendToPropertyInspector" && has(msg.payload));
+	check(place((p) => Array.isArray(p?.standIn)) < place((p) => p?.event === "standInEdited" && p.opId === "op-2"), "in place: the panel sees the change before the answer to its press");
 	check(JSON.stringify(shown?.standIn) === JSON.stringify([{ from: GONE, to: SHOWN }]) && shown.missing === false && shown.reading?.label === "Test Volt", "in place: the preview names the pair in force for this key");
 	const treeMark = traffic.length;
 	send({ event: "sendToPlugin", action: "com.lawrensen.hwinfo.reading", context, payload: { event: "getSensorTree" } });

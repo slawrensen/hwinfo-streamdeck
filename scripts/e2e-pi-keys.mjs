@@ -793,6 +793,29 @@ try {
 		await b.click(PRESS);
 		await until("the plugin's silence", async () => (await lost()).done === "No answer from the plugin.");
 		check("a second press meanwhile sent nothing more, and nothing was stored", presses().length === 1 && stored() === null && untouched(one));
+		// The plugin draws the change before it answers: until the answer the
+		// pressed button stands where it is, with its focus.
+		await openLost(one);
+		sim.muteFill = true;
+		await b.evaluate(`document.querySelector(${JSON.stringify(PRESS)}).focus()`);
+		await b.key("Enter");
+		await until("the press", () => presses().length === 1);
+		sim.globals = { readingStandIns: [TEMP_PAIR] };
+		sim.pushPreview();
+		await sleep(150);
+		l = await lost();
+		check("the change drawn before its answer takes nothing from under the press", l.state === "Live · Shared Memory" && l.title !== null && l.focus === "Show this instead", JSON.stringify(l));
+		sim.sendToPi({ event: "standInEdited", requestId: presses()[0].requestId, opId: presses()[0].opId, ok: true, reasonText: "", op: "set", field: "readingStandIns", previous: null, previousPresent: false, next: [TEMP_PAIR], signature: "of-the-new-list", standIns: { signature: "of-the-new-list", rows: [] } });
+		await sleep(150);
+		l = await lost();
+		check("and with the answer Undo takes its place, and the focus", l.title === null && l.undo && l.focus === "Undo", JSON.stringify(l));
+		// Remove, refused, from further down the panel.
+		await openLost(one, { globals: { readingStandIns: [TEMP_PAIR] } });
+		sim.globals = { readingStandIns: [] };
+		await b.evaluate(`document.getElementById("reading-standin").scrollIntoView({ block: "end" })`);
+		await b.click("#reading-standin button");
+		await sleep(200);
+		check("a refused Remove is answered where the person can see it", await b.evaluate(`(() => { const r = document.querySelector(".hw-guide-done").getBoundingClientRect(); return r.height > 0 && r.top >= document.getElementById("hw-head").getBoundingClientRect().bottom - 1 && r.bottom <= innerHeight; })()`), JSON.stringify(await lost()));
 
 		// Reading 2 of a pair, both cards' loads on offer; then both missing.
 		const dual = { readingKey: cpu, secondaryReadingKey: LOAD, keyLayout: "dual", savedAs: { [LOAD]: label[LOAD] } };

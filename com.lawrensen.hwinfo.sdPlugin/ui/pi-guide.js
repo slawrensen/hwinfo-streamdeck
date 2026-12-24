@@ -61,7 +61,9 @@
 	offer.setAttribute("aria-labelledby", "offer-title");
 	const offerTitle = add(offer, "p", "hw-guide-title");
 	offerTitle.id = "offer-title";
-	const offerReach = add(offer, "p", "");
+	// Each sentence keeps to its own line where both do not fit one.
+	const offerNotes = add(offer, "p", "hw-guide-notes");
+	const offerNote = [add(offerNotes, "span", ""), (offerNotes.append(" "), add(offerNotes, "span", ""))];
 	const picks = add(offer, "div", "");
 	const pickOther = add(offer, "button", "hw-link");
 	pickOther.dataset.statusAction = "pick";
@@ -318,9 +320,9 @@
 		return row;
 	}
 	let offeredNow = "";
-	function renderOffer({ from, rows, lines, pick }) {
-		setText(offerTitle, lines[0]);
-		setText(offerReach, lines[1]);
+	function renderOffer({ from, rows, title, notes, pick }) {
+		setText(offerTitle, title);
+		for (const [i, note] of offerNote.entries()) setText(note, notes[i]);
 		setText(pickOther, pick);
 		const now = JSON.stringify([from, rows]);
 		if (now === offeredNow) return;

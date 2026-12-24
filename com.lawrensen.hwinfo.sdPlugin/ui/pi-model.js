@@ -696,7 +696,7 @@ self.hwModel = (() => {
 			const rows = p.state === "ok" && p.holding !== true && p.source === "shared-memory" && listed > 0 ? standInsFor(tree.groups, lostAt.key, settings.savedAs) : [];
 			// A Reading link carries a Gadget reading over to Shared Memory.
 			if (/^g2?:/.test(lostAt.key) && p.source === "shared-memory") lost.actions.push(["pair", "Link it to a Shared Memory reading"]);
-			if (rows.length > 0) lost.offer = { from: lostAt.key, rows, pick, lines: [T("pi.guide.showAnother", "Show another in its place, on every page."), `${T("pi.guide.looksStay", "Labels, colors and alerts stay.")} ${reachText(p.uses)}`.trim()] };
+			if (rows.length > 0) lost.offer = { from: lostAt.key, rows, pick, title: T("pi.guide.showAnother", "Show another in its place, on every page."), notes: [T("pi.guide.looksStay", "Labels, colors and alerts stay."), reachText(p.uses)] };
 			else lost.actions.push(listed === 0 ? steps : ["pick", pick, "link"]);
 		}
 

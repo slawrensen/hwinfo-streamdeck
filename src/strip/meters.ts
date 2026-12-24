@@ -301,7 +301,7 @@ export function metersStyle(b: SceneBuilder, f: PaneFrame, draws: readonly Serie
 		if (e !== null) {
 			const x0 = xOf(e.lo);
 			const x1 = Math.max(x0 + 1, xOf(e.hi));
-			const range = d.input.state === "stale" ? mixToward(t0.label, b.look.surface, 0.6) : mixToward(t0.label, b.look.surface, 0.3);
+			const range = mixToward(t0.label, b.look.surface, d.input.state === "ok" ? 0.3 : 0.6);
 			if (clear) backs.add(`fill="${b.look.palette.track}"`, x0 - 1, METER_RANGE_Y - 4, x1 - x0 + 2, 9);
 			bars.add(fillOf(range), x0, METER_RANGE_Y, x1 - x0, 2);
 			bars.add(fillOf(range), x0, METER_RANGE_Y - 3, 1, 8);

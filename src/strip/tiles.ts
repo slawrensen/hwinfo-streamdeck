@@ -734,7 +734,7 @@ export function tilesPane(b: SceneBuilder, f: PaneFrame, draws: readonly SeriesD
 			const map = mapOf(t);
 			const grad = `tg${f.index}${t.slots}`;
 			b.localDef(grad, rampPaint(grad, t.slots));
-			const stale = d.input.state === "stale";
+			const stale = d.input.state !== "ok";
 			const key = `${t.slots}${stale ? "s" : ""}`;
 			const plot = tilePlotOf(t, buckets);
 			const fill = fills.get(key) ?? { runs: [], bases: [], grad, stale };

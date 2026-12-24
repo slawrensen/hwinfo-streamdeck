@@ -532,6 +532,59 @@ describe("a source that has stopped says so in its own words, whole, wherever a 
 	});
 });
 
+describe("old data never looks alive: a line whose reading is not live draws halfway to the background", () => {
+	const states = [["stale", { state: "stale" }], ["the source gone", { state: "unavailable" }], ["Gadget, its age unknown", { state: "stale", ageUnknown: true }]] as const;
+	const withState = (c: FixtureCase, patch: Partial<StripSeriesInput>, which: (k: number) => boolean = () => true): StripSceneInput => ({ ...c.input, panes: c.input.panes.map((p) => ({ ...p, series: p.series.map((s, k) => (which(k) ? ({ ...s, current: undefined, ...patch } as StripSeriesInput) : s)) })) });
+	/** Half of the way to the look's surface, where the strip's Group lines and Tiles already go. */
+	const half = (color: string, background: DialBackground): string => mixToward(color, dialTextPalette(lookOn(background, palette), palette).bg, 0.5);
+	const strokes = (input: StripSceneInput): string[] => lines(buildStripScene(input).prims).map((l) => l.stroke);
+	const FACES: readonly { readonly site: string; readonly style: StripStyle; readonly series: string[]; readonly readout?: "left" | "only" }[] = [
+		{ site: "Trend of two", style: "trend", series: ["cpu", "gpu"] },
+		{ site: "Area", style: "area", series: ["hot"] },
+		{ site: "Compare of three", style: "compare", series: ["cpu", "gpu", "power"] },
+		{ site: "Lanes", style: "lanes", series: ["hot", "load", "power"] },
+		{ site: "Trend beside large values", style: "trend", series: ["cpu", "gpu"], readout: "left" },
+		{ site: "Large values only", style: "trend", series: ["cpu", "gpu"], readout: "only" },
+		{ site: "Meters, the line beside the number", style: "meters", series: ["cpu", "gpu"] }
+	];
+	for (const face of FACES) {
+		it(`${face.site}: every line, stale, with the source gone or on Gadget; the live one keeps its color`, () => {
+			for (const background of ["theme", "glass", "outline", "clear"] as const) {
+				const c = fixtureCase({ styles: [face.style], layout: "whole", encoders: 6, background, accent: false, extras: [{ series: face.series, ...(face.readout === undefined ? {} : { readout: face.readout }) }] });
+				const live = strokes(c.input);
+				assert.ok(live.length > 0);
+				for (const [name, patch] of states) assert.deepEqual(strokes(withState(c, patch)), live.map((s) => half(s, background)), `${background}, ${name}`);
+				// A strip can hold one reading that stopped beside one that runs.
+				const own = lines(buildStripScene(c.input).prims);
+				const mixed = strokes(withState(c, { state: "stale" }, (k) => k === 0));
+				assert.equal(mixed.length, own.length);
+				if (face.series.length > 1) assert.ok(mixed.some((s) => live.includes(s)) && mixed.some((s) => !live.includes(s)), `${background}: ${mixed.join(" ")}`);
+			}
+		});
+	}
+
+	it("the window's marked extremes go with their line", () => {
+		const c = fixtureCase({ styles: ["trend"], layout: "whole", encoders: 6, background: "theme", accent: false, extras: [{ series: ["cpu"], axes: true }] });
+		const marks = (input: StripSceneInput): string[] => buildStripScene(input).prims.filter((p) => p.k === "rect" && p.w === 4 && p.h === 4).map((p) => /#[0-9A-F]{6}/i.exec((p as { paint: string }).paint)?.[0] ?? "");
+		assert.equal(marks(c.input).length, 2);
+		assert.deepEqual(marks(withState(c, { state: "stale" })), marks(c.input).map((s) => half(s, "theme")));
+	});
+
+	it("Area's fill fades with its line where the fill holds the line's color", () => {
+		const fillOf = (input: StripSceneInput): string => /id="a0"[^>]*><stop[^>]*stop-color="(#[0-9A-Fa-f]{6})"/.exec(buildStripScene(input).paints)?.[1] ?? "none";
+		const c = fixtureCase({ styles: ["area"], layout: "whole", encoders: 6, background: "outline", accent: false });
+		assert.equal(fillOf(withState(c, { state: "stale" })), half(fillOf(c.input), "outline"));
+	});
+
+	it("a Group's lines and Tiles stay dim when HWiNFO goes from stale to gone: they do not light up again", () => {
+		for (const view of ["auto", "rows", "now", "spread", "tiles"] as const) {
+			const c = groupFixture({ n: 6, view });
+			const paints = (input: StripSceneInput): string[] => buildStripScene(input).prims.filter((p) => p.k !== "text" && p.k !== "words").map((p) => JSON.stringify(p));
+			assert.deepEqual(paints(withState(c, { state: "unavailable" })), paints(withState(c, { state: "stale" })), view);
+		}
+	});
+});
+
 describe("looks", () => {
 	it("one square panel per pane: Theme opaque, Glass and Tint translucent, Outline and Clear none", () => {
 		const panelOf = (background: string): string[] => {

@@ -1428,7 +1428,7 @@ export class SceneBuilder {
 			const x = Math.round(bucketX(f.plot, d.bins.j[at] as number));
 			const y = Math.round(yOf(map, value));
 			if (x < f.left || x >= f.right) continue;
-			this.rect("marks", x - 2, y - 2, 4, 4, `fill="${d.color}"`);
+			this.rect("marks", x - 2, y - 2, 4, 4, `fill="${this.dimUnlessLive(d, d.color)}"`);
 			if (!labelled) continue;
 			const text = `${kind} ${this.statOf(d, value)} in ${WINDOW_LABEL[f.window]}`;
 			const baseline = Math.min(PLOT_BOTTOM - 1, Math.max(map.top + 9, y + 4));
@@ -1700,7 +1700,7 @@ export class SceneBuilder {
 		const scale = scaleOf(extentOf(d.bins), {}, d.unit, this.measure.fahrenheit);
 		if (scale === null || !(at.x1 > at.x0)) return;
 		const k = (at.x1 - at.x0) / (f.plot.x1 - f.plot.x0);
-		for (const line of linePrims(d.runs, f.plot, { lo: scale.lo, hi: scale.hi, top: at.y0, bottom: at.y1 }, d.color, 1.5, "marks", this.backing(1.5))) {
+		for (const line of linePrims(d.runs, f.plot, { lo: scale.lo, hi: scale.hi, top: at.y0, bottom: at.y1 }, this.dimUnlessLive(d, d.color), 1.5, "marks", this.backing(1.5), (ink) => this.dimUnlessLive(d, ink))) {
 			this.prims.push({ ...line, pts: line.pts.map((v, i) => (i % 2 === 0 ? snap(at.x0 + (v - f.plot.x0) * k) : v)) });
 		}
 	}
@@ -1839,7 +1839,7 @@ export class SceneBuilder {
 		const { bucketPx } = f.plot;
 		const buckets = Math.max(1, Math.floor((at.x1 - at.x0) / bucketPx));
 		const plot: PanePlot = { x0: at.x0, x1: at.x0 + buckets * bucketPx, bucketPx, buckets };
-		this.prims.push(...linePrims(lineRunsOf(binView(history, buckets, this.scratch), history, gapMode), plot, map, d.color, 1.5, "marks", this.backing(1.5)));
+		this.prims.push(...linePrims(lineRunsOf(binView(history, buckets, this.scratch), history, gapMode), plot, map, this.dimUnlessLive(d, d.color), 1.5, "marks", this.backing(1.5), (ink) => this.dimUnlessLive(d, ink)));
 	}
 
 	/**
@@ -1902,7 +1902,7 @@ export class SceneBuilder {
 		if (hiMap !== null && highlightDraw !== undefined) {
 			if (style === "area") {
 				// One fill paint per pane: each pane's area takes its own color.
-				const paint = this.look.halo ? this.paint(`a${f.index}`, highlightDraw.color, 0.3) : this.look.structure;
+				const paint = this.look.halo ? this.paint(`a${f.index}`, this.dimUnlessLive(highlightDraw, highlightDraw.color), 0.3) : this.look.structure;
 				this.prims.push(...areaPrims(highlightDraw.runs, f.plot, hiMap, paint));
 			}
 		}
@@ -1917,8 +1917,8 @@ export class SceneBuilder {
 			for (const d of [...b.draws.filter((x) => x !== main), ...(main === undefined ? [] : [main])]) {
 				const strong = style === "compare" || d === main;
 				const width = strong ? 2 : 1.5;
-				const color = strong ? d.color : mixToward(d.color, this.look.surface, 0.45);
-				this.prims.push(...linePrims(d.runs, f.plot, b.map, color, width, "marks", this.backing(width)));
+				const color = this.dimUnlessLive(d, strong ? d.color : mixToward(d.color, this.look.surface, 0.45));
+				this.prims.push(...linePrims(d.runs, f.plot, b.map, color, width, "marks", this.backing(width), (ink) => this.dimUnlessLive(d, ink)));
 			}
 		}
 		const base = drawable[0];
@@ -2185,7 +2185,7 @@ export class SceneBuilder {
 				const map: YMap = { lo: scale.held.lo, hi: scale.held.hi, top: plotTop, bottom: plotBottom };
 				if (ticks !== null) this.laneGrid(f, map, ticks);
 				this.bands(f, d, map);
-				this.prims.push(...linePrims(d.runs, f.plot, map, d.color, 2, "marks", this.backing(2)));
+				this.prims.push(...linePrims(d.runs, f.plot, map, this.dimUnlessLive(d, d.color), 2, "marks", this.backing(2), (ink) => this.dimUnlessLive(d, ink)));
 				this.hiddenTicks(f, d, plotBottom);
 			}
 			const headerY = laneTop + Math.ceil(TEXT_ASCENT * headerSize) + 1;
@@ -2440,9 +2440,11 @@ export class SceneBuilder {
 		return mixToward(this.look.text.label, this.look.surface, 0.6);
 	}
 
-	/** A stale reading draws dimmer than a live one. */
-	dimIfStale(d: SeriesDraw, color: string): string {
-		return d.input.state === "stale" ? mixToward(color, this.look.surface, 0.5) : color;
+	/** What a reading's history draws in: halfway to the background unless the
+	 * reading is live, so old data never looks alive, nor lights up again when
+	 * HWiNFO goes from stale to gone. */
+	dimUnlessLive(d: SeriesDraw, color: string): string {
+		return d.input.state === "ok" ? color : mixToward(color, this.look.surface, 0.5);
 	}
 
 	/**
@@ -2640,11 +2642,11 @@ export class SceneBuilder {
 		for (const d of ordered) {
 			const main = d.index === lead;
 			const width = named || main ? 2 : 1;
-			const color = this.dimIfStale(d, named ? d.color : main ? highlight : d.color);
+			const color = this.dimUnlessLive(d, named ? d.color : main ? highlight : d.color);
 			// Muted lines stay out of the edge filter (base): on Outline and Tint
 			// a ringed hairline reads as a dark stroke, not as context.
 			const context = !named && !main;
-			this.prims.push(...linePrims(d.runs, f.plot, map, color, width, context ? "base" : "marks", context ? undefined : this.backing(width), (ink) => this.dimIfStale(d, ink)));
+			this.prims.push(...linePrims(d.runs, f.plot, map, color, width, context ? "base" : "marks", context ? undefined : this.backing(width), (ink) => this.dimUnlessLive(d, ink)));
 		}
 		this.cursorLine(f, top, GROUP_BOTTOM);
 		if (named && f.pane.overlays.legend) this.legend(f, draws, lead, f.right - PAD);
@@ -2688,15 +2690,15 @@ export class SceneBuilder {
 		const cellW = f.plot.bucketPx;
 		const testers = draws.map((d) => this.levelTester(f, d));
 		const levelAt = (d: SeriesDraw, v: number): "warn" | "crit" | null => (testers[d.index] as (value: number) => "warn" | "crit" | null)(v);
-		// One paint string per ramp step and alert level, stale or not. A
-		// stale row's ramp cells draw dimmer, never its alert cells: a dimmed
-		// alert color falls toward the ramp and the series colors.
+		// One paint string per ramp step and alert level, live or not. A row
+		// that is not live draws its ramp cells dimmer, never its alert cells:
+		// a dimmed alert color falls toward the ramp and the series colors.
 		const paints = new Map<string, string>();
 		const paintOf = (d: SeriesDraw, base: string, alert: boolean): string => {
-			const id = d.input.state === "stale" && !alert ? `s${base}` : base;
+			const id = d.input.state !== "ok" && !alert ? `s${base}` : base;
 			let p = paints.get(id);
 			if (p === undefined) {
-				p = `fill="${alert ? base : this.dimIfStale(d, base)}"`;
+				p = `fill="${alert ? base : this.dimUnlessLive(d, base)}"`;
 				paints.set(id, p);
 			}
 			return p;
@@ -2895,14 +2897,14 @@ export class SceneBuilder {
 			const e = extentOf(d.bins);
 			if (e !== null && w >= 3) {
 				const yTop = yOf(map, e.hi);
-				add(`fill="${this.dimIfStale(d, whisker)}"`, Math.round((col.x0 + col.x1) / 2) - 0.5, yTop, 1, Math.max(1, yOf(map, e.lo) - yTop));
+				add(`fill="${this.dimUnlessLive(d, whisker)}"`, Math.round((col.x0 + col.x1) / 2) - 0.5, yTop, 1, Math.max(1, yOf(map, e.lo) - yTop));
 			}
 			if (v === undefined) return;
 			const level = this.levelOf(f, d, v);
 			const k = Math.round(Math.min(1, Math.max(0, (v - scale.lo) / (scale.hi - scale.lo))) * (ramp.length - 1));
 			const color = level !== null ? this.alertColors[level] : i === lead ? highlight : (ramp[k] as string);
 			const y = yOf(map, v);
-			add(`fill="${this.dimIfStale(d, color)}" fill-opacity="${GROUP_BAR_OPACITY}"`, col.x0, y, w, Math.max(1, GROUP_BOTTOM - y));
+			add(`fill="${this.dimUnlessLive(d, color)}" fill-opacity="${GROUP_BAR_OPACITY}"`, col.x0, y, w, Math.max(1, GROUP_BOTTOM - y));
 		});
 		for (const [paint, rects] of fills) this.prims.push({ k: "cells", layer: "base", rects, paint });
 		const leadCol = cols[lead];
@@ -2932,7 +2934,7 @@ export class SceneBuilder {
 			const y = Math.max(GROUP_TOP + 9, Math.round(yOf(map, v)) - 3);
 			const label = { x, y, anchor: "middle" as const, size: SMALL_SIZE, weight: 700 as const, text };
 			if (!this.clearOfText(label, paneStart, 1)) return;
-			this.inkText(x, y, "middle", SMALL_SIZE, 700, i === lead ? highlight : this.dimIfStale(d, t0.label), text);
+			this.inkText(x, y, "middle", SMALL_SIZE, 700, i === lead ? highlight : this.dimUnlessLive(d, t0.label), text);
 		});
 		// The scale's labels in the gutter, the unit once above them.
 		if (ticks !== null) {
@@ -3055,7 +3057,7 @@ export class SceneBuilder {
 			run.median.push(x, yOf(map, m));
 		}
 		flush();
-		if (leadDraw !== undefined) this.prims.push(...linePrims(leadDraw.runs, f.plot, map, this.dimIfStale(leadDraw, highlight), 2, "marks", this.backing(2), (ink) => this.dimIfStale(leadDraw, ink)));
+		if (leadDraw !== undefined) this.prims.push(...linePrims(leadDraw.runs, f.plot, map, this.dimUnlessLive(leadDraw, highlight), 2, "marks", this.backing(2), (ink) => this.dimUnlessLive(leadDraw, ink)));
 		this.cursorLine(f, top, GROUP_BOTTOM);
 	}
 }

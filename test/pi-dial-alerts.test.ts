@@ -171,6 +171,25 @@ describe("the dial's Alerts summary", () => {
 		assert.deepEqual(lines({ warnValue: "80", critValue: "90", alertUnit: "°C" }), both("Warn ≥ 80 °C · critical ≥ 90 °C · °C readings only"));
 		assert.deepEqual(lines({ warnValue: "250", alertUnit: "W", fahrenheit: true }), both("Warn ≥ 250 W · W readings only"));
 	});
+
+	it("keeps those words on every reading of the rotation once HWiNFO itself switched between °C and °F, and never promises alerts that no reading can raise", () => {
+		const at = (unit: string, value: number): PollerStatus => {
+			const temp: Reading = { key: "t:0:1", type: SensorType.Temperature, sensorIndex: 0, id: 1, label: "GPU Temperature", unit, value, valueMin: value, valueMax: value, valueAvg: value };
+			const fan: Reading = { ...temp, key: "f:0:2", type: SensorType.Fan, id: 2, label: "GPU Fan", unit: "RPM", value: 1180, valueMin: 1180, valueMax: 1180, valueAvg: 1180 };
+			return { state: "ok", source: "shared-memory", snapshot: { pollTime: 1, valueRevision: 1, version: 1, revision: 1, sensors: [{ index: 0, id: 0, instance: 0, name: "GPU" }], readings: [fan, temp], byKey: new Map([fan, temp].map((r) => [r.key, r])) } };
+		};
+		const lines = (settings: Settings, status: PollerStatus): string[] => ["t:0:1", "f:0:2"].map((readingKey) => model.alertsSummary("dial", settings, buildPreview(status, { ...settings, readingKey } as PreviewSettings, false, { kind: "dial" })));
+		const both = (line: string): string[] => [line, line];
+		const inC = { warnValue: "80", critValue: "95", alertUnit: "°C" };
+		const inF = { warnValue: "176", critValue: "203", alertUnit: "°F" };
+		const typed = (settings: { warnValue: string; critValue: string; alertUnit: string }): Settings => ({ ...settings, alertDisplayUnit: settings.alertUnit, alertDisplayUnitFor: { warn: settings.warnValue, crit: settings.critValue } });
+		assert.deepEqual(lines(typed(inC), at("°F", 140)), both("Warn ≥ 80 °C · critical ≥ 95 °C · °F readings only"));
+		assert.deepEqual(lines(typed(inF), at("°C", 60)), both("Warn ≥ 176 °F · critical ≥ 203 °F · °C readings only"));
+		assert.deepEqual(lines({ ...typed(inF), fahrenheit: true }, at("°C", 60)), both("Warn ≥ 176 °F · critical ≥ 203 °F · °F readings only"), "with °F on the dial shows them in °F again");
+		// Saved before 1.8, no unit on record: they judge readings HWiNFO reports in °C, and it now reports none.
+		assert.deepEqual(lines(inC, at("°F", 194)), both("Warn ≥ 80 °C · critical ≥ 95 °C · °C readings only"));
+		assert.deepEqual(lines({ ...inC, warnValue: "176", critValue: "203", fahrenheit: true }, at("°F", 194)), both("Warn ≥ 176 °F · critical ≥ 203 °F · °C readings only"), "typed with °F on, so the numbers stay °F");
+	});
 });
 
 describe("snooze command names", () => {

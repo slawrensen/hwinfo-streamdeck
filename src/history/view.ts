@@ -5,12 +5,16 @@
  * - x maps the WHOLE window: x = (t - (now - windowMs)) * widthPx / windowMs,
  *   whatever the amount of data. Short history sits on the right; nothing
  *   is stretched to fill the width.
- * - The newest identity (the open segment, else the last closed one) sets
- *   the scale. Older segments in the same unit and type, of the same
- *   measurement or of one the current reading is linked to (a confirmed
- *   source flip), are drawn on that scale with a pen-up between them.
- *   Segments of another unit, type or binding are left out and reported as
- *   `hidden` boundaries; values are never converted or mixed across units.
+ * - What the saved key stands for sets the scale: the open segment; with
+ *   none open, what the last snapshot published for the key (the store's
+ *   Series.stands); before any snapshot said, the last closed segment.
+ *   Segments in the same unit and type, of the same measurement or of one
+ *   the current reading is linked to (a confirmed source flip), are drawn
+ *   on that scale with a pen-up between them. Segments of another unit,
+ *   type or binding are left out and reported as `hidden` boundaries;
+ *   values are never converted or mixed across units. So a key that was
+ *   just re-paired draws nothing of the reading it stood for before, from
+ *   the first frame and not only from its next sample.
  * - Each bucket entry lands in the column of its observed midpoint, and
  *   entries of one segment in one column merge: first of the earliest, last
  *   of the latest, min of mins, max of maxes (M4, Jugel et al., PVLDB 2014).
@@ -29,7 +33,7 @@
  * paused display is still holding.
  */
 import { SensorType } from "../hwinfo/types";
-import type { BucketRing, Segment } from "./store";
+import type { BucketRing, Segment, Standing } from "./store";
 import type { HistoryColumns, HistoryView, HistoryViewSegment } from "./types";
 
 export interface ViewSource {
@@ -37,6 +41,9 @@ export interface ViewSource {
 	readonly windowMs: number;
 	readonly open: Segment | null;
 	readonly closed: readonly Segment[];
+	/** With no segment open: what the saved key stands for now, once a
+	 * snapshot has said. */
+	readonly stands?: Standing;
 	readonly revision: number;
 }
 
@@ -85,7 +92,9 @@ export function buildView(src: ViewSource, widthPx: number, now: number, linkedK
 	const scale = widthPx / windowMs;
 	const xOf = (t: number): number => (t - winStart) * scale;
 	const known = src.open === null ? src.closed : [...src.closed, src.open];
-	const newest = known[known.length - 1];
+	const current: Standing | undefined = src.open ?? src.stands ?? known[known.length - 1];
+	/** The newest segment of what the key stands for, in the window or not. */
+	let newest: Segment | undefined;
 
 	const segments: HistoryViewSegment[] = [];
 	const hidden: { x: number; reason: "unit" | "type" | "binding" }[] = [];
@@ -93,13 +102,15 @@ export function buildView(src: ViewSource, widthPx: number, now: number, linkedK
 	const included = new Map<number, number>();
 	/** When the earliest drawn run began recording in this tier. */
 	let began: number | null = null;
-	if (newest !== undefined) {
+	if (current !== undefined) {
 		const sameMeasurement = new Set(linkedKeys ?? []);
-		sameMeasurement.add(newest.identity);
+		sameMeasurement.add(current.identity);
 		for (const seg of known) {
+			const own = seg.unit === current.unit && seg.type === current.type && sameMeasurement.has(seg.identity);
+			if (own) newest = seg;
 			const start = Math.max(seg.startAt, ring.createdAt);
 			if (seg.lastSampleAt < winStart || seg.lastSampleAt < ring.createdAt || start > now) continue;
-			if (seg.unit === newest.unit && seg.type === newest.type && sameMeasurement.has(seg.identity)) {
+			if (own) {
 				included.set(seg.ordinal & 0xffff, segments.length);
 				began ??= start;
 				segments.push(Object.freeze({
@@ -112,7 +123,7 @@ export function buildView(src: ViewSource, widthPx: number, now: number, linkedK
 					...(seg.brief === true ? { brief: true as const } : {})
 				}));
 			} else {
-				hidden.push(Object.freeze({ x: Math.min(widthPx, Math.max(0, xOf(seg.lastSampleAt))), reason: seg.unit !== newest.unit ? "unit" : seg.type !== newest.type ? "type" : "binding" }));
+				hidden.push(Object.freeze({ x: Math.min(widthPx, Math.max(0, xOf(seg.lastSampleAt))), reason: seg.unit !== current.unit ? "unit" : seg.type !== current.type ? "type" : "binding" }));
 			}
 		}
 	}
@@ -165,8 +176,8 @@ export function buildView(src: ViewSource, widthPx: number, now: number, linkedK
 		windowMs,
 		widthPx,
 		now,
-		unit: newest?.unit ?? "",
-		type: newest?.type ?? SensorType.None,
+		unit: current?.unit ?? "",
+		type: current?.type ?? SensorType.None,
 		cols: columnsOf(n),
 		segments: Object.freeze(segments),
 		hidden: Object.freeze(hidden),

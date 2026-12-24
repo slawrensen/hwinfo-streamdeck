@@ -6,12 +6,18 @@
  * Sources (see provider.ts): shared memory is preferred; in "auto" mode the
  * Gadget registry is the fallback (free HWiNFO disables shared memory after
  * 12 h — gadget reporting never expires), with periodic probes to upgrade
- * back to shared memory when it returns.
+ * back to shared memory when it returns. Shared memory is read on every
+ * tick. A Gadget scan holds the plugin's one thread for longer the more
+ * readings are ticked, so the timer leaves Gadget alone until ten times the
+ * last open or scan has passed (GADGET_REST_FACTOR), 10 s at most.
  *
  * State machine:
  *   ok ──(pollTime frozen > 15 s)──▶ stale ──(backend gone)──▶ unavailable
  *    ▲                                 │ (probe re-open every 5 s)
  *    └────────(pollTime advances)──────┘
+ * A HWiNFO whose own scan period is longer than 6 s goes stale after 2.5 of
+ * those periods instead (staleAfterMs). The re-open probe still starts at
+ * 15 s, while the status is ok, so its exit is noticed no later.
  * `unavailable` re-attempts a full open every tick (cheap: one failing
  * OpenFileMappingW / RegOpenKeyExW), so recovery is automatic. The one
  * exception is a present-but-empty Gadget key: it opens, and the bounded VSB
@@ -41,7 +47,7 @@ import streamDeck from "@elgato/streamdeck";
 import { EventEmitter } from "node:events";
 
 import { monotonicNow } from "./clock";
-import { HistoryStore, type HistoryTick } from "./history/store";
+import { briefGapLimitMs, HistoryStore, type HistoryTick } from "./history/store";
 import { calculatedReadingsSignature, measurementIdentityOf, NO_CALCULATED_READINGS, parseCalculatedReadings, withCalculatedReadings, type CalculatedPlan } from "./hwinfo/calculated";
 import { GadgetRegistryProvider } from "./hwinfo/gadget-registry";
 import { ReadingCatalog } from "./hwinfo/link-pairing";
@@ -75,6 +81,46 @@ const MAX_INTERVAL_MS = 60_000;
 // stale/unavailable transitions in seconds instead of minutes.
 /** pollTime frozen for longer than this ⇒ HWiNFO stopped sharing. */
 const STALE_AFTER_MS = Number(process.env.HWINFO_STALE_AFTER_MS ?? "") || 15_000;
+/**
+ * A HWiNFO set to scan less often than that window allows is still on
+ * schedule between two scans, so it gets this many of its own scan periods
+ * instead (its header says what the period is): one scan that comes late is
+ * not a stop. At the usual 2 s, and up to 6 s, this is no more than
+ * STALE_AFTER_MS and nothing changes.
+ */
+const STALE_AFTER_SCANS = 2.5;
+/**
+ * The longest scan period that stretches the window. The reader believes a
+ * header up to an hour, which would let a HWiNFO that hung read as live for
+ * two and a half hours. The limit is the slowest Read every this plugin
+ * accepts, 60 s: after 2.5 minutes without a stamp the deck says so,
+ * whatever the header claims. Scans further apart than that read "Not
+ * updating" toward the end of each cycle, as anything slower than 15 s did
+ * before.
+ */
+const MAX_STALE_PERIOD_MS = MAX_INTERVAL_MS;
+/**
+ * A Gadget open or scan runs on the plugin's one thread, and its cost grows
+ * with the square of the ticked list (PERF.md 2026-09-20: about 5 ms at 39
+ * readings, 150 ms at 554, 380 ms at 1,000). The next one starts no sooner
+ * than this many times what the last one took, whether it returned or
+ * threw, so reading keeps to about a tenth of the thread and a dial turn is
+ * not left waiting behind back-to-back scans. A scan under a tenth of Read
+ * every (39 or 200 readings at the default 1 s) never notices.
+ */
+const GADGET_REST_FACTOR = 10;
+/**
+ * The longest rest. What an attempt took is read off a clock that keeps
+ * running while the PC sleeps or the thread is held up, and nothing judges
+ * the values inside a rest: one scan caught by a night's sleep would leave
+ * the deck on old values that read as live for days. 10 s is under the 15 s
+ * after which Gadget values nobody rewrote are called not updating, and
+ * above what a real list needs: the key holds 1,024 readings at most, and
+ * 1,000 scanned in 380 ms (PERF.md 2026-09-20), a rest of 3.8 s. A scan
+ * slower than 1 s rests less than ten times its length; one that outlasted
+ * the limit is followed by a read on the next tick.
+ */
+const MAX_GADGET_REST_MS = 10_000;
 /** While stale, probe a fresh open at most this often. */
 const REOPEN_PROBE_MS = Number(process.env.HWINFO_REOPEN_PROBE_MS ?? "") || 5_000;
 /** While on the gadget fallback in auto mode, probe shared memory this often. */
@@ -118,6 +164,10 @@ class HwinfoPoller extends EventEmitter {
 	private revisionProvider: SnapshotProvider | null = null;
 	private lastFreshnessRevision: number | undefined;
 	private seriesSource: SnapshotSource | undefined;
+	/** The tick time of the last read that gave the rings a sample, and
+	 * whether a read was skipped since (see the ring feed in tick). */
+	private seriesFedAt = 0;
+	private seriesSkipped = false;
 	/** Per subscribed key: the measurement identity (live key, type, unit)
 	 * its ring currently describes. A change ends the segment in place. */
 	private readonly seriesIdentity = new Map<string, string>();
@@ -143,6 +193,13 @@ class HwinfoPoller extends EventEmitter {
 	/** Freshness surviving a stale probe whose reopen threw (see probeReopen). */
 	private heldFreshness: { source: SnapshotSource; pollTime: number; advanceAt: number; heldAt: number; valueRevision?: number; freshnessRevision?: number; gadget?: GadgetRegistryProvider } | null = null;
 	private lastUpgradeProbeAt = 0;
+	/** Monotonic time before which the timer leaves a Gadget source alone
+	 * (see GADGET_REST_FACTOR); 0 until a Gadget open or scan has run. */
+	private gadgetRestUntil = 0;
+	/** How long the rest the last Gadget attempt set is, from that attempt's
+	 * start. The next read comes on the first tick after it, so Gadget reads
+	 * are scheduled up to Read every plus this apart (gadgetRestOf). */
+	private gadgetRestMs = 0;
 	/** Nonzero while a transient failure is being ridden out on held values. */
 	private holdingSince = 0;
 	/** The provider's own observation behind the published status and its
@@ -486,7 +543,7 @@ class HwinfoPoller extends EventEmitter {
 			return SharedMemoryProvider.open();
 		}
 		if (this.mode === "gadget") {
-			return GadgetRegistryProvider.open();
+			return this.gadgetAttempt(() => GadgetRegistryProvider.open());
 		}
 		try {
 			return SharedMemoryProvider.open();
@@ -500,7 +557,7 @@ class HwinfoPoller extends EventEmitter {
 				throw primary;
 			}
 			try {
-				return GadgetRegistryProvider.open();
+				return this.gadgetAttempt(() => GadgetRegistryProvider.open());
 			} catch (fallback) {
 				// A present-but-empty gadget key means the user is set up for
 				// Gadget reporting and just needs to tick sensors — that beats
@@ -523,6 +580,61 @@ class HwinfoPoller extends EventEmitter {
 		}
 	}
 
+	/**
+	 * How long the held observation may go without new evidence before it
+	 * reads as not updating. The period is the one its own header gave, so
+	 * Gadget (which has none) and an older header keep STALE_AFTER_MS, and
+	 * so does anything that is not a positive number of milliseconds.
+	 */
+	private staleAfterMs(): number {
+		const period = this.lastRaw?.snapshot.producerPeriodMs;
+		return period !== undefined && period > 0 ? Math.max(STALE_AFTER_MS, STALE_AFTER_SCANS * Math.min(period, MAX_STALE_PERIOD_MS)) : STALE_AFTER_MS;
+	}
+
+	/** Runs one Gadget open or scan and sets when the next may start, from
+	 * how long this one held the thread, failed or not, and never later than
+	 * MAX_GADGET_REST_MS after it began. */
+	private gadgetAttempt<T>(attempt: () => T): T {
+		const startedAt = monotonicNow();
+		try {
+			return attempt();
+		} finally {
+			this.gadgetRestMs = Math.min(MAX_GADGET_REST_MS, GADGET_REST_FACTOR * (monotonicNow() - startedAt));
+			this.gadgetRestUntil = startedAt + this.gadgetRestMs;
+		}
+	}
+
+	/** The rest that spaces this source's reads beyond Read every: the last
+	 * attempt's on Gadget, none on Shared Memory. What a skipped read cost
+	 * is judged against the spacing the reads really have (the brief-gap
+	 * limit, for the rings here and for the history store alike). */
+	private gadgetRestOf(provider: SnapshotProvider): number {
+		return provider.source === "gadget" ? this.gadgetRestMs : 0;
+	}
+
+	/** One read of the open source. Only a Gadget scan is timed: a Shared
+	 * Memory read is a guarded copy of microseconds and is never rested. */
+	private readSource(provider: SnapshotProvider): SensorSnapshot | null {
+		return provider.source === "gadget" ? this.gadgetAttempt(() => provider.read()) : provider.read();
+	}
+
+	/** Whether a timer tick at `at` falls inside a Gadget rest. With no
+	 * source open the last attempt failed, and the retry would be Gadget's
+	 * unless the mode is Shared Memory only. */
+	private gadgetResting(at: number): boolean {
+		if (at >= this.gadgetRestUntil) return false;
+		return this.provider === null ? this.mode !== "shared-memory" : this.provider.source === "gadget";
+	}
+
+	/** Isolated: a history fault must never cost a tick its status. */
+	private feedHistory(tick: HistoryTick): void {
+		try {
+			this.history.ingest(tick);
+		} catch (err) {
+			this.logger.error("History ingest failed", err);
+		}
+	}
+
 	private clearBusyRetry(): void {
 		if (this.busyTimer !== null) clearTimeout(this.busyTimer);
 		this.busyTimer = null;
@@ -537,6 +649,19 @@ class HwinfoPoller extends EventEmitter {
 		}
 		// One acquisition time per tick places every history sample.
 		const tickAt = monotonicNow();
+		if (polling && this.gadgetResting(tickAt)) {
+			// Nothing is opened or read, so nothing new is known and the
+			// status stands. Consumers still get their tick (alert waits and
+			// faces step by it), and history hears one without evidence, so
+			// an open run stays open and the next scan is not taken for a
+			// wake from sleep. Whether the values went stale is judged by
+			// the next scan. A direct tick (a page return, a source change)
+			// never rests: its caller reads the status right after it.
+			const status = this.status;
+			if (status.state === "ok") this.feedHistory({ kind: "ok", at: tickAt, snapshot: status.snapshot, source: status.source, evidence: false, stampAdvanced: false, evidenceAgeMs: 0 });
+			this.emit("tick", status);
+			return;
+		}
 		let historyTick: HistoryTick = { kind: "skipped", at: tickAt };
 		try {
 			if (this.provider === null) {
@@ -551,7 +676,7 @@ class HwinfoPoller extends EventEmitter {
 			let historyStampAdvanced = false;
 			let historyEvidenceAgeMs = 0;
 			try {
-				snapshot = this.provider.read();
+				snapshot = this.readSource(this.provider);
 			} catch (err) {
 				if (!(err instanceof HwinfoError) || err.reason !== "invalid") {
 					throw err;
@@ -564,7 +689,7 @@ class HwinfoPoller extends EventEmitter {
 				this.dropProvider();
 				this.provider = this.openProvider();
 				this.restoreFreshness();
-				snapshot = this.provider.read();
+				snapshot = this.readSource(this.provider);
 				// Auto mode can come back on the other source (the free
 				// version's expiry does exactly that): a provider change is
 				// logged as one, never as an in-place reopen.
@@ -650,7 +775,10 @@ class HwinfoPoller extends EventEmitter {
 			// With no accepted observation yet there is nothing to be stale:
 			// the source stays open and the read is simply retried next tick.
 			const staleForMs = monotonicNow() - this.lastAdvanceAt;
-			const stale = this.lastAdvanceAt !== 0 && staleForMs > STALE_AFTER_MS;
+			// Past the usual window. For a slow producer that is not stale
+			// yet, but it is when the re-open probe starts (below).
+			const overdue = this.lastAdvanceAt !== 0 && staleForMs > STALE_AFTER_MS;
+			const stale = overdue && staleForMs > this.staleAfterMs();
 			snapshot = raw === null ? null : this.derive({ snapshot: raw, source: this.provider.source });
 			if (snapshot !== null) {
 				// Feed every tracked ring, on-screen or not, but only on a
@@ -661,6 +789,20 @@ class HwinfoPoller extends EventEmitter {
 				// measurement in one unit: when the saved key comes to stand
 				// for another (a re-paired link) or the unit is rewritten, the
 				// segment ends in place.
+				if (evidenceChanged) {
+					// A read was skipped since the last sample (HWiNFO's lock
+					// outlasted the retries, or a Gadget scan was torn). It
+					// said nothing about any reading, so the rings kept their
+					// samples; whether the line carries on is decided here,
+					// by the limit a Trend window uses for the same miss.
+					// Past it, too much may have gone unseen: start again.
+					// Nothing is ever added for the read that missed.
+					if (this.seriesSkipped && tickAt - this.seriesFedAt > briefGapLimitMs(snapshot.producerPeriodMs, this.intervalMs + this.gadgetRestOf(this.provider))) {
+						for (const ring of this.series.values()) ring.length = 0;
+					}
+					this.seriesSkipped = false;
+					this.seriesFedAt = tickAt;
+				}
 				for (const [key, ring] of this.series) {
 					const reading = this.alignRing(key, ring, snapshot);
 					if (reading === undefined) continue;
@@ -669,13 +811,14 @@ class HwinfoPoller extends EventEmitter {
 					}
 				}
 			} else {
-				for (const ring of this.series.values()) ring.length = 0;
+				this.seriesSkipped = true;
 			}
 			if (stale) {
 				for (const ring of this.series.values()) ring.length = 0;
 				// A tick judged stale records nothing; history segments end at
 				// their last sample (an unavailable probe below overrides).
-				historyTick = { kind: "stale", at: tickAt };
+				// What it read still says what each saved key stands for.
+				historyTick = { kind: "stale", at: tickAt, ...(snapshot !== null ? { snapshot } : {}) };
 				// The data is frozen. If HWiNFO exited we would never notice through
 				// our held handles — probe a fresh open. What gets published is
 				// the snapshot's own provenance: a fresh read names the provider
@@ -697,8 +840,15 @@ class HwinfoPoller extends EventEmitter {
 					? { state: "stale", snapshot, source: "gadget", staleForMs }
 					: { state: "ok", snapshot, source: this.provider.source };
 				historyTick = this.status.state === "ok"
-					? { kind: "ok", at: tickAt, snapshot, source: this.status.source, evidence: historyEvidence, stampAdvanced: historyStampAdvanced, evidenceAgeMs: historyEvidenceAgeMs }
-					: { kind: "stale", at: tickAt };
+					? { kind: "ok", at: tickAt, snapshot, source: this.status.source, evidence: historyEvidence, stampAdvanced: historyStampAdvanced, evidenceAgeMs: historyEvidenceAgeMs, restMs: this.gadgetRestOf(this.provider) }
+					: { kind: "stale", at: tickAt, snapshot };
+				// Between two scans of a slow producer only a fresh open can
+				// tell that HWiNFO exited: our own handle keeps its section
+				// alive. Same probe, same moment and same pace as while
+				// stale, so an exit shows as soon as it does at a 2 s scan.
+				// Only a Shared Memory header gives a period, so a Gadget
+				// read is never overdue here without being stale above.
+				if (overdue) this.probeReopen();
 			}
 			// Otherwise (skipped read, still fresh): keep the previous status.
 		} catch (err) {
@@ -719,7 +869,12 @@ class HwinfoPoller extends EventEmitter {
 				// none yet (a cold Gadget key held at Age unknown) is bounded
 				// by its last accepted read instead, never by process uptime.
 				const heldSince = this.lastAdvanceAt !== 0 ? this.lastAdvanceAt : this.lastAcceptedAt;
-				if (transient && this.status.state !== "unavailable" && monotonicNow() - heldSince <= STALE_AFTER_MS) {
+				// A busy mutex proves HWiNFO is there, so that hold lasts as
+				// long as the observation stays fresh: the probe above meets
+				// one now and then between a slow producer's scans. A source
+				// that is gone or unreadable still surfaces at the usual 15 s.
+				const holdMs = err.reason === "busy" ? this.staleAfterMs() : STALE_AFTER_MS;
+				if (transient && this.status.state !== "unavailable" && monotonicNow() - heldSince <= holdMs) {
 					if (this.holdingSince === 0) {
 						this.holdingSince = monotonicNow();
 						this.logger.info(`Holding last values while the data source reopens [${err.reason}]: ${err.message}`);
@@ -739,12 +894,7 @@ class HwinfoPoller extends EventEmitter {
 				this.lastRaw = null;
 			}
 		}
-		// Isolated: a history fault must never cost a tick its status.
-		try {
-			this.history.ingest(historyTick);
-		} catch (err) {
-			this.logger.error("History ingest failed", err);
-		}
+		this.feedHistory(historyTick);
 		this.emit("tick", this.status);
 	}
 

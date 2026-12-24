@@ -10,7 +10,7 @@
  */
 import { composeDialSvg, type DialSettings } from "../src/actions/sensor-dial";
 import { compose, type ReadingSettings } from "../src/actions/sensor-reading";
-import { SensorType, type Reading, type SensorSnapshot } from "../src/hwinfo/types";
+import { HwinfoError, SensorType, type Reading, type SensorSnapshot } from "../src/hwinfo/types";
 import { poller } from "../src/poller";
 import { SessionStatsStore } from "../src/stats";
 
@@ -51,8 +51,14 @@ export const DIAL_CASES: Readonly<Record<string, Record<string, unknown>>> = {
 	"two rows on Glass, window 1M": { dialView: "tworow", readingKey: K2, rotationKeys: ROWS, dialBackground: "glass", dialHistoryWindow: "1M" }
 };
 
-function frame(tick: number): SensorSnapshot | null {
-	if (tick === 20) return null; // a skipped read: every 1.7.1 ring empties
+function frame(tick: number): SensorSnapshot {
+	// One read fails in passing (HWiNFO's lock is taken as the source
+	// reopens): every ring empties and the values are held, in 1.7.1 and
+	// now. Until 1.9 this tick was a skipped read, which emptied the rings
+	// too. A skipped read now keeps them (test/poller-series.test.ts), so it
+	// is no longer something the two versions draw alike, and the recorded
+	// sequence breaks the rings the way both still do.
+	if (tick === 20) throw new HwinfoError("busy", "recorded: HWiNFO's lock was taken at this read");
 	const readings: Reading[] = [
 		{ key: K1, type: SensorType.Temperature, sensorIndex: 0, id: 1, label: "CPU Package", unit: "°C", value: 40 + ((tick * 7) % 23) + tick / 10, valueMin: 38, valueMax: 70, valueAvg: 50 },
 		{ key: K2, type: SensorType.Fan, sensorIndex: 0, id: 2, label: "CPU Fan", unit: "RPM", value: 1200 + ((tick * 37) % 300), valueMin: 1100, valueMax: 1600, valueAvg: 1300 },

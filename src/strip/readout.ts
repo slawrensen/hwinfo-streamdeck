@@ -142,6 +142,16 @@ export function unitSizeFor(size: number): number {
 	return Math.max(11, Math.min(24, Math.round(size * 0.34)));
 }
 
+/** The largest size from `max` down at which a status word fits `room`, the
+ * smallest a strip draws when none does: "Age unknown" is three times as wide
+ * as "stale" and stands where a number stood. */
+export function wordSizeFor(word: string, max: number, room: number): number {
+	let size = max;
+	while (size > WORD_MIN_SIZE && inkWidth(word, size, 700) > room) size--;
+	return size;
+}
+const WORD_MIN_SIZE = 11;
+
 function barWidthFor(size: number): number {
 	return size >= 40 ? 5 : size >= 24 ? 4 : 3;
 }
@@ -270,7 +280,9 @@ export function planReadout(items: readonly ReadoutItem[], box: ReadoutBox, opti
 		const left = cell.x0 + PAD_X;
 		const right = cell.x1 - PAD_X;
 		const unitRoom = item.unit === "" || a.unitPlace === "under" ? 0 : UNIT_GAP + unitW;
-		const valueSize = item.numeric ? size : Math.max(12, Math.min(22, Math.round(size * 0.4)));
+		// A word beside its name takes no more room than the number did, so the
+		// name stays.
+		const valueSize = item.numeric ? size : wordSizeFor(item.text, Math.max(12, Math.min(22, Math.round(size * 0.4))), a.namePlace === "beside" ? digitsWidth(item, size) : right - left - barW - barGap);
 		const fits = (text: string): boolean => barW + barGap + (a.namePlace === "beside" ? NAME_BESIDE_MIN + NAME_GAP : 0) + inkWidth(text, valueSize, 700) + unitRoom + widthMargin(valueSize) <= right - left;
 		const text = item.numeric && best === undefined && !fits(item.text) ? overflowText(item, fits) : item.text;
 		const inkW = inkWidth(text, valueSize, 700);
@@ -392,9 +404,9 @@ export function planSpread(items: readonly SpreadItem[], cells: readonly SpreadC
 		const inkEnd = left + barW + barGap + setupWidth(item, size);
 		// A value past its setup steps down; a status word takes its own size.
 		let text = item.text;
-		let valueSize = item.numeric ? size : Math.max(12, Math.min(22, Math.round(size * 0.4)));
+		const room = cell.slotX1 - SPREAD_PAD - left - barW - barGap - widthMargin(size);
+		let valueSize = item.numeric ? size : wordSizeFor(item.text, Math.max(12, Math.min(22, Math.round(size * 0.4))), room);
 		if (item.numeric) {
-			const room = cell.slotX1 - SPREAD_PAD - left - barW - barGap - widthMargin(size);
 			while (valueSize > READOUT_MIN_SIZE && inkWidth(text, valueSize, 700) > room) valueSize--;
 			if (inkWidth(text, valueSize, 700) > room) text = overflowText(item, (t) => inkWidth(t, READOUT_MIN_SIZE, 700) <= room);
 			if (text !== item.text && item.fallback !== undefined) {

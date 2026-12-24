@@ -581,7 +581,12 @@ describe("a brief boundary counts as watched, with no setting", () => {
 	describe("a stale graph dims its marks with its lines", () => {
 		const staleOf = (input: StripSceneInput): StripSceneInput => ({ ...input, panes: input.panes.map((p) => ({ ...p, series: p.series.map((s) => ({ ...s, state: "stale" as const })) })) });
 		const many = traced(1, { n: 4, unit: "%", pool: "group", value: (i, at) => 40 + 20 * Math.sin(at / 9000 + i) });
+		const two = traced(1, { n: 2 });
 		for (const [name, on, pane] of [
+			["Trend", two, tracePane(two, "trend", "mark")],
+			["Compare", two, tracePane(two, "compare", "mark")],
+			["Lanes", two, tracePane(two, "lanes", "mark")],
+			["Large values only", two, { ...tracePane(two, "trend", "mark"), readout: "only" }],
 			["Group lines", many, traceGroup(many, "auto", "mark")],
 			["the Spread lead line", many, traceGroup(many, "spread", "mark")]
 		] as const) {

@@ -8,24 +8,25 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { bucketsOf, fixtureCase, groupFixture, makeView, STRIP_STYLES_ALL, type FixtureCase } from "../scripts/lib/strip-fixtures";
+import { ambientFixture, bucketsOf, fixtureCase, groupFixture, makeView, STRIP_STYLES_ALL, type FixtureCase } from "../scripts/lib/strip-fixtures";
 import { busyCpu, threadLabels, tilesFixture, tilesSamples } from "../scripts/lib/tiles-fixtures";
 import type { HistoryView } from "../src/history/types";
-import { SensorType } from "../src/hwinfo/types";
+import { SensorType, type SensorSnapshot } from "../src/hwinfo/types";
+import type { PollerStatus } from "../src/poller";
 import { estimateKeyTextWidth } from "../src/ui/format";
 import { setFaceFont } from "../src/ui/face-font";
 import { alertValueColor, loadThemes, resolvePalette } from "../src/ui/themes";
 import { cursorAgoMs, laneHeight, LANES_TOP, paneExtents, panePlot, plotFor } from "../src/strip/geometry";
 import { binView, heatCells, observedSpans, scaleOf, valueAt, yOf } from "../src/strip/graph";
 import type { LinePrim, Prim, TextPrim } from "../src/strip/prims";
-import { stripLookOf } from "../src/strip/frame";
+import { frameInput, freshView, stripLookOf } from "../src/strip/frame";
 import { eventRows } from "../src/strip/events";
 import { GROUP_BAND_OPACITY, GROUP_BAR_OPACITY, GROUP_BOTTOM, GROUP_TOP, groupRows, ICE_RAMP } from "../src/strip/group";
-import { alignedNow, blendOver, buildStripScene, historyWidthFor, renderLogical, ROW_SURFACE_OPACITY, STRIP_ROWS, STRIP_SERIES_COLORS, stripBandsFor, stripMessageFace, unitBands, type StripPaneInput, type StripSceneInput, type StripSeriesInput } from "../src/strip/scene";
+import { alignedNow, blendOver, buildStripScene, historyWidthFor, renderLogical, ROW_SURFACE_OPACITY, STRIP_ROWS, STRIP_SERIES_COLORS, stripBandsFor, stripMessageFace, textInkBox, unitBands, type StripPaneInput, type StripSceneInput, type StripSeriesInput } from "../src/strip/scene";
 import { ciede2000, hexToLab } from "../src/ui/color-difference";
 import { DIAL_BACKGROUNDS, dialTextColors, dialTextPalette, lookOn, type DialBackground } from "../src/ui/dial-background";
 import { GLASS_INK_OPACITY, GLASS_OPACITY, TINT_OPACITY } from "../src/ui/glass";
-import { contrastRatio, luminance, mixToward, noDimmerThan, readableColor, readableValueColor } from "../src/ui/text-colors";
+import { contrastRatio, luminance, mixToward, noDimmerThan, readableColor, readableColorAtHue, readableValueColor } from "../src/ui/text-colors";
 import { stripConfigOf, stripPaneOf, type StripConfigV1, type StripPaneV1, type StripStyle } from "../src/strip/settings";
 import { CORE_DIM, TILE_VEIL, tileRampAt } from "../src/strip/tiles";
 import { sliceStrip } from "../src/strip/slicer";
@@ -338,6 +339,333 @@ describe("overlays, badges and values", () => {
 		assert.ok(textsOf(scene({ style: "trend", series: [] }).prims).includes("Choose readings in the dial settings"));
 		assert.ok(textsOf(scene({ style: "compare", series: flat() }).prims).includes("Compare needs a second reading"));
 		assert.ok(textsOf(scene({ style: "lanes", series: flat() }).prims).includes("Lanes needs a second reading"));
+	});
+});
+
+describe("a value past its own limit now takes the alert color, on every graph", () => {
+	/** The alert colors scene() passes, as Meters, Events and the bands draw
+	 * them. A row's word may be a hair lighter; 3 dE00 is still that color. */
+	const ALERT = { warn: "#FFB000", crit: "#FF3B30" };
+	const reads = (fill: string): string => (ciede2000(fill, ALERT.crit) < 3 ? "crit" : ciede2000(fill, ALERT.warn) < 3 ? "warn" : "calm");
+	const wave = (at: (f: number) => number, unit = "°C") => ({ windowMs: 300_000, widthPx: WIDTH, unit, value: at });
+	// The hot reading rose from 50 to 96; the other one stays at 41.
+	const hot = (now = 96): StripSeriesInput => series("hot", "°C", wave((f) => 50 + (now - 50) * f), { name: "Hot Spot", current: now });
+	const cool = series("cool", "°C", wave(() => 41), { name: "Board", current: 41 });
+	const BANDS = (warn: number, crit: number, below = false): unknown[] => [{ key: "hot", warn, crit, below }];
+	/** The color of the text that prints `value`, alone or after its unit or name. */
+	const fillOf = (prims: readonly Prim[], value: string): string => {
+		const found = prims.filter((p): p is TextPrim => p.k === "text" && p.layer === "rows" && new RegExp(`(^| )${value.replace(".", "\\.")}( °C)?$`).test(p.text));
+		assert.equal(found.length, 1, `one text prints ${value}: ${textsOf(prims).join(" | ")}`);
+		return (found[0] as TextPrim).fill;
+	};
+	const STYLES = ["trend", "area", "compare", "lanes", "heat"] as const;
+	const drawn = (style: (typeof STYLES)[number], bands: unknown[], first = hot(), opts: { cursor?: number; highlight?: number } = {}): readonly Prim[] => {
+		const { input } = scene({ style, series: style === "heat" || style === "area" ? [first] : [first, cool], bands, encoders: 6, ...(opts.cursor === undefined ? {} : { cursor: opts.cursor }) });
+		return buildStripScene({ ...input, panes: [{ ...(input.panes[0] as StripPaneInput), highlight: opts.highlight ?? 0 }] }).prims;
+	};
+
+	for (const style of STYLES) {
+		it(`${style}: warn and critical color the value, and only the reading they belong to`, () => {
+			const calm = fillOf(drawn(style, BANDS(97, 99)), "96.0");
+			assert.equal(reads(calm), "calm");
+			for (const [level, bands] of [["warn", BANDS(90, 99)], ["crit", BANDS(80, 90)]] as const) {
+				const prims = drawn(style, bands);
+				assert.equal(reads(fillOf(prims, "96.0")), level);
+				if (style !== "area" && style !== "heat") assert.equal(fillOf(prims, "41.0"), fillOf(drawn(style, BANDS(97, 99)), "41.0"), "the other reading keeps its color");
+			}
+		});
+
+		it(`${style}: a limit passed earlier in the window, or a lower limit not reached, colors nothing; a lower limit reached does`, () => {
+			const cooled = series("hot", "°C", wave((f) => (f < 0.5 ? 96 : 52)), { name: "Hot Spot", current: 52 });
+			assert.equal(fillOf(drawn(style, BANDS(80, 90), cooled), "52.0"), fillOf(drawn(style, [], cooled), "52.0"));
+			assert.equal(fillOf(drawn(style, BANDS(40, 30, true), cooled), "52.0"), fillOf(drawn(style, [], cooled), "52.0"));
+			assert.equal(reads(fillOf(drawn(style, BANDS(60, 55, true), cooled), "52.0")), "crit");
+		});
+
+		it(`${style}: a status word is never an alert`, () => {
+			const stopped = { ...hot(), state: "stale" as const, current: undefined };
+			for (const p of drawn(style, BANDS(80, 90), stopped)) if (p.k === "text" && p.text.includes("stale")) assert.equal(reads(p.fill), "calm");
+		});
+	}
+
+	it("inspecting, the value at the cursor is judged, not the one now", () => {
+		// 100 buckets back of 600 is five sixths of the way: 50 + 46 * 5 / 6 = 88.
+		const at = (bands: unknown[]): string => {
+			const prims = drawn("trend", bands, hot(), { cursor: 100 });
+			const value = textsOf(prims).find((t) => /^8[78]\.\d$/.test(t)) as string;
+			return fillOf(prims, value);
+		};
+		assert.equal(reads(at(BANDS(80, 95))), "warn", "88 at the cursor is past warn, 96 now is past critical");
+		assert.equal(reads(at(BANDS(90, 95))), "calm");
+	});
+
+	it("in the names row a value past its limit stands in the alert color after a name that keeps its own", () => {
+		// The cool reading is highlighted, so the hot one's value is in the row.
+		const prims = drawn("trend", BANDS(80, 90), hot(), { highlight: 1 });
+		assert.equal(reads(fillOf(prims, "96.0")), "crit");
+		const name = prims.find((p): p is TextPrim => p.k === "text" && p.text === "Hot Spot");
+		assert.ok(name !== undefined && reads(name.fill) === "calm", "the name keeps its word color");
+		const compare = drawn("compare", BANDS(80, 90));
+		assert.ok(textsOf(compare).includes("Hot Spot") && textsOf(compare).includes("Board 41.0"), textsOf(compare).join(" | "));
+	});
+});
+
+describe("a source that has stopped says so in its own words, whole, wherever a number stood", () => {
+	// Gadget gives no producer time, so keys and dials say "Age unknown" where
+	// Shared Memory, whose age is measured, has gone stale. The strip says the same.
+	const stopped = (c: FixtureCase, patch: Partial<StripSeriesInput>): StripSceneInput => ({ ...c.input, panes: c.input.panes.map((p) => ({ ...p, series: p.series.map((s) => ({ ...s, current: undefined, ...patch }) as StripSeriesInput) })) });
+	const GADGET = { state: "stale", ageUnknown: true } as const;
+	const words = (input: StripSceneInput): TextPrim[] => buildStripScene(input).prims.filter((p): p is TextPrim => p.k === "text");
+	const GRAPHS = ["trend", "area", "compare", "lanes", "heat", "meters", "events"] as const;
+	/** Every style, Meters' three looks, every Group view and Ambient. */
+	const faces = (encoders: 4 | 6, layout: "whole" | "split", present?: boolean[]): { site: string; c: FixtureCase }[] => {
+		const at = { layout, encoders, ...(present === undefined ? {} : { present }) };
+		const out: { site: string; c: FixtureCase }[] = [];
+		for (const style of GRAPHS) {
+			for (const readout of [undefined, "left", "only"] as const) {
+				for (const list of [["cpu", "gpu"], ["cpu", "gpu", "hot"], ["cpu", "gpu", "hot", "load"], ["cpu", "gpu", "hot", "load", "power", "fan"]]) {
+					if (readout !== undefined && (style === "meters" || style === "events")) continue;
+					const extras = { series: style === "heat" ? list.slice(0, 1) : list, ...(readout === undefined ? {} : { readout }) };
+					const c = fixtureCase({ styles: [style, style], ...at, background: "theme", accent: false, extras: [extras, extras] });
+					out.push({ site: `${style} ${readout ?? "graph"}`, c });
+					if (style === "meters") for (const meterLook of ["full", "liquid"] as const) out.push({ site: `meters ${meterLook}`, c: { ...c, input: { ...c.input, config: { ...c.input.config, panes: [{ ...c.input.config.panes[0], meterLook }, { ...c.input.config.panes[1], meterLook }] } } } });
+				}
+			}
+		}
+		for (const view of ["auto", "rows", "now", "spread", "tiles"] as const) for (const n of [3, 16]) out.push({ site: `group ${view}`, c: groupFixture({ n, view, ...at }) });
+		out.push({ site: "ambient", c: ambientFixture({ n: 8, ...at }) });
+		return out;
+	};
+
+	it("the frame says Age unknown for Gadget and stale for Shared Memory, on every graph", () => {
+		const reading = { key: "g:GPU:Hot Spot", type: SensorType.Temperature, sensorIndex: 0, id: 1, label: "Hot Spot", unit: "°C", value: 60, valueMin: 60, valueMax: 60, valueAvg: 60 };
+		const other = { ...reading, key: "g:GPU:Core", id: 2, label: "Core" };
+		const snapshot = { pollTime: 0, version: 1, revision: 1, sensors: [{ index: 0, id: 1, instance: 0, name: "GPU" }], readings: [reading, other], byKey: new Map([[reading.key, reading], [other.key, other]]) } as SensorSnapshot;
+		const view = makeView({ windowMs: 300_000, widthPx: 200, unit: "°C", value: () => 60 });
+		for (const pane of [...GRAPHS.map((style) => ({ style, series: [{ key: reading.key }, { key: other.key }] })), ...["auto", "rows", "now", "spread", "tiles"].map((v) => ({ style: "group", group: { from: "unit", unit: "°C", keys: [], view: v } })), { style: "ambient" }]) {
+			for (const [source, says, never] of [["gadget", "Age unknown", "stale"], ["shared-memory", "stale", "Age unknown"]] as const) {
+				const config = stripConfigOf({ layout: "whole", encoders: 6, panes: [pane] });
+				const input = frameInput({ config, encoders: 6, view: freshView(), sources: { status: { state: "stale", snapshot, source, staleForMs: 20_000 }, history: { view: () => view, refused: () => false }, now: 60_000 } });
+				const said = words(input).map((p) => p.text);
+				assert.ok(said.includes(says), `${JSON.stringify(pane)} on ${source}: ${said.join(" | ")}`);
+				assert.ok(!said.some((t) => t.includes(never)), `${JSON.stringify(pane)} on ${source}: ${said.join(" | ")}`);
+			}
+		}
+	});
+
+	it("the longer word fits every graph, Meters look, readout and Group view, whole and split, one dial or all, in both face fonts", () => {
+		const misses: string[] = [];
+		let seen = 0;
+		try {
+			for (const font of ["tahoma", "segoe-ui"] as const) {
+				setFaceFont(font);
+				for (const encoders of [4, 6] as const) {
+					for (const layout of ["whole", "split"] as const) {
+						for (const present of [undefined, Array.from({ length: encoders }, (_, c) => c === 1), Array.from({ length: encoders }, (_, c) => c % 3 !== 1)]) {
+							for (const { site, c } of faces(encoders, layout, present)) {
+								const where = `${font} ${encoders} ${layout} ${present === undefined ? "all" : present.map((p) => (p ? "x" : "-")).join("")} ${site} of ${c.input.panes[0]?.series.length}`;
+								const all = words(stopped(c, GADGET));
+								const said = all.filter((p) => p.text.includes("Age"));
+								// (A page without the dial that holds the large values shows none, live or not.)
+								if (said.length === 0 && present === undefined) misses.push(`${where}: not said`);
+								for (const p of said) {
+									seen++;
+									const box = textInkBox(p);
+									if (!p.text.endsWith("Age unknown")) misses.push(`${where}: "${p.text}"`);
+									if (p.size < 11) misses.push(`${where}: ${p.size} px`);
+									// Inside dials on the page; in one dial's slot where a number stood.
+									const slots = [Math.floor((box.x0 + 1) / 200), Math.floor((box.x1 - 1) / 200)] as const;
+									if (box.x0 < 0 || slots.some((s) => c.input.present?.[s] === false)) misses.push(`${where}: ${box.x0.toFixed(0)} to ${box.x1.toFixed(0)}`);
+									if (p.layer === "marks" && slots[0] !== slots[1]) misses.push(`${where}: across a seam, ${box.x0.toFixed(0)} to ${box.x1.toFixed(0)}`);
+									for (const q of all) {
+										// Ambient's word stands on its own shadow; Events with one dial puts its count under its names, whatever they say.
+										if (q === p || q.text === p.text || (site.startsWith("events") && present !== undefined)) continue;
+										const o = textInkBox(q);
+										if (box.x0 < o.x1 - 0.5 && o.x0 < box.x1 - 0.5 && box.y0 < o.y1 - 1 && o.y0 < box.y1 - 1) misses.push(`${where}: over "${q.text}"`);
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+		} finally {
+			setFaceFont("tahoma");
+		}
+		assert.ok(seen > 2000, String(seen));
+		assert.deepEqual(misses.slice(0, 20), [], `${misses.length} misses`);
+	});
+
+	it("large values keep the names they had beside their numbers", () => {
+		const isName = (p: TextPrim): boolean => /CPU|GPU|Pump|Hot|Fan/.test(p.text);
+		for (const encoders of [4, 6] as const) {
+			for (const layout of ["whole", "split"] as const) {
+				for (const { site, c } of faces(encoders, layout).filter((f) => /left|only|meters/.test(f.site))) {
+					const count = (input: StripSceneInput): number => words(input).filter((p) => p.layer === "marks" && isName(p)).length;
+					assert.ok(count(stopped(c, GADGET)) >= count(c.input), `${encoders} ${layout} ${site} of ${c.input.panes[0]?.series.length}: ${words(stopped(c, GADGET)).map((p) => p.text).join(" | ")}`);
+				}
+			}
+		}
+		const events = fixtureCase({ styles: ["events"], layout: "whole", encoders: 6, background: "theme", accent: false, extras: [{ series: ["cpu", "hot"] }] });
+		assert.deepEqual(words(stopped(events, GADGET)).filter((p) => p.layer === "marks" && isName(p)).map((p) => p.text), ["CPU Pkg", "Hot Spot"], "Events: a name that still says which reading");
+	});
+
+	it("a Trend, Area or Compare says it once for all its readings, and a reading that is gone still says so itself", () => {
+		for (const style of ["trend", "area", "compare"] as const) {
+			const c = fixtureCase({ styles: [style, style], layout: "split", encoders: 4, background: "theme", accent: false, extras: [{ series: ["cpu", "gpu", "hot"] }, { series: ["cpu", "gpu", "hot"] }] });
+			const said = words(stopped(c, GADGET)).filter((p) => p.x < 400).map((p) => p.text);
+			assert.equal(said.filter((t) => t.includes("Age unknown")).length, 1, said.join(" | "));
+			assert.equal(said.filter((t) => /^(CPU|GPU|Hot)/.test(t) && !/(warn|crit)/.test(t)).length, 3, `${style}: every reading named in ${said.join(" | ")}`);
+			const [first] = stopped(c, GADGET).panes as [StripPaneInput];
+			const gone = { ...first, series: first.series.map((s, i) => (i === 1 ? { key: s.key, name: s.name, unit: "", state: "missing" as const } : s)) };
+			const half = words({ ...stopped(c, GADGET), panes: [gone, gone] }).filter((p) => p.x < 400).map((p) => p.text);
+			assert.ok(half.some((t) => t.endsWith("not found")) && half.includes("Age unknown"), half.join(" | "));
+		}
+	});
+
+	it("beside the longer word on a page's one dial, a lane's name shortens by whole words and a Trend keeps its name", () => {
+		const drawn = (style: StripStyle, series: string[]): string[] => words(stopped(fixtureCase({ styles: [style], layout: "whole", encoders: 4, present: [false, true, false, false], background: "theme", accent: false, extras: [{ series }] }), GADGET)).map((p) => p.text);
+		assert.deepEqual(drawn("lanes", ["cpu", "gpu"]).slice(0, 4), ["Age unknown", "CPU Pkg", "Age unknown", "GPU"]);
+		const trend = drawn("trend", ["cpu"]);
+		assert.ok(trend.includes("Age unknown") && trend.includes("CPU"), trend.join(" | "));
+	});
+
+	it("Tiles, which prints no number then, says it in LIVE's place with no unit left standing; a live or paused strip keeps its own", () => {
+		const c = groupFixture({ n: 6, view: "tiles", encoders: 4 });
+		const bottom = (input: StripSceneInput): string[] => words(input).filter((p) => p.y === STRIP_ROWS.bottomBaseline && p.anchor === "end").map((p) => p.text);
+		assert.deepEqual(bottom(c.input).sort(), ["LIVE", "°C"]);
+		assert.deepEqual(bottom(stopped(c, GADGET)), ["Age unknown"]);
+		assert.deepEqual(bottom(stopped(c, { state: "stale" })), ["stale"]);
+		assert.deepEqual(bottom(stopped(groupFixture({ n: 6, view: "tiles", encoders: 4, paused: true }), GADGET)), ["PAUSED 14:02:51"]);
+	});
+});
+
+describe("old data never looks alive: a line whose reading is not live draws halfway to the background", () => {
+	const states = [["stale", { state: "stale" }], ["the source gone", { state: "unavailable" }], ["Gadget, its age unknown", { state: "stale", ageUnknown: true }]] as const;
+	const withState = (c: FixtureCase, patch: Partial<StripSeriesInput>, which: (k: number) => boolean = () => true): StripSceneInput => ({ ...c.input, panes: c.input.panes.map((p) => ({ ...p, series: p.series.map((s, k) => (which(k) ? ({ ...s, current: undefined, ...patch } as StripSeriesInput) : s)) })) });
+	/** Half of the way to the look's surface, where the strip's Group lines and Tiles already go. */
+	const half = (color: string, background: DialBackground): string => mixToward(color, dialTextPalette(lookOn(background, palette), palette).bg, 0.5);
+	const strokes = (input: StripSceneInput): string[] => lines(buildStripScene(input).prims).map((l) => l.stroke);
+	const FACES: readonly { readonly site: string; readonly style: StripStyle; readonly series: string[]; readonly readout?: "left" | "only" }[] = [
+		{ site: "Trend of two", style: "trend", series: ["cpu", "gpu"] },
+		{ site: "Area", style: "area", series: ["hot"] },
+		{ site: "Compare of three", style: "compare", series: ["cpu", "gpu", "power"] },
+		{ site: "Lanes", style: "lanes", series: ["hot", "load", "power"] },
+		{ site: "Trend beside large values", style: "trend", series: ["cpu", "gpu"], readout: "left" },
+		{ site: "Large values only", style: "trend", series: ["cpu", "gpu"], readout: "only" },
+		{ site: "Meters, the line beside the number", style: "meters", series: ["cpu", "gpu"] }
+	];
+	for (const face of FACES) {
+		it(`${face.site}: every line, stale, with the source gone or on Gadget; the live one keeps its color`, () => {
+			for (const background of ["theme", "glass", "outline", "clear"] as const) {
+				const c = fixtureCase({ styles: [face.style], layout: "whole", encoders: 6, background, accent: false, extras: [{ series: face.series, ...(face.readout === undefined ? {} : { readout: face.readout }) }] });
+				const live = strokes(c.input);
+				assert.ok(live.length > 0);
+				for (const [name, patch] of states) assert.deepEqual(strokes(withState(c, patch)), live.map((s) => half(s, background)), `${background}, ${name}`);
+				// A strip can hold one reading that stopped beside one that runs.
+				const own = lines(buildStripScene(c.input).prims);
+				const mixed = strokes(withState(c, { state: "stale" }, (k) => k === 0));
+				assert.equal(mixed.length, own.length);
+				if (face.series.length > 1) assert.ok(mixed.some((s) => live.includes(s)) && mixed.some((s) => !live.includes(s)), `${background}: ${mixed.join(" ")}`);
+			}
+		});
+	}
+
+	it("the window's marked extremes go with their line", () => {
+		const c = fixtureCase({ styles: ["trend"], layout: "whole", encoders: 6, background: "theme", accent: false, extras: [{ series: ["cpu"], axes: true }] });
+		const marks = (input: StripSceneInput): string[] => buildStripScene(input).prims.filter((p) => p.k === "rect" && p.w === 4 && p.h === 4).map((p) => /#[0-9A-F]{6}/i.exec((p as { paint: string }).paint)?.[0] ?? "");
+		assert.equal(marks(c.input).length, 2);
+		assert.deepEqual(marks(withState(c, { state: "stale" })), marks(c.input).map((s) => half(s, "theme")));
+	});
+
+	it("Area's fill fades with its line where the fill holds the line's color", () => {
+		const fillOf = (input: StripSceneInput): string => /id="a0"[^>]*><stop[^>]*stop-color="(#[0-9A-Fa-f]{6})"/.exec(buildStripScene(input).paints)?.[1] ?? "none";
+		const c = fixtureCase({ styles: ["area"], layout: "whole", encoders: 6, background: "outline", accent: false });
+		assert.equal(fillOf(withState(c, { state: "stale" })), half(fillOf(c.input), "outline"));
+	});
+
+	it("a Group's lines, Tiles and the range marks of Meters stay dim when HWiNFO goes from stale to gone: they do not light up again", () => {
+		const meters = fixtureCase({ styles: ["meters"], layout: "whole", encoders: 6, background: "theme", accent: false, extras: [{ series: ["cpu", "gpu", "hot"] }] });
+		for (const [view, c] of [...(["auto", "rows", "now", "spread", "tiles"] as const).map((v) => [v, groupFixture({ n: 6, view: v })] as const), ["meters", meters] as const]) {
+			const paints = (input: StripSceneInput): string[] => buildStripScene(input).prims.filter((p) => p.k !== "text" && p.k !== "words").map((p) => JSON.stringify(p));
+			assert.deepEqual(paints(withState(c, { state: "unavailable" })), paints(withState(c, { state: "stale" })), view);
+		}
+	});
+});
+
+describe("a reading HWiNFO does not list is named in words, never by its saved key", () => {
+	const SM = "e0002000:0:1000000";
+	const calculated = "calc:AbCdEfGhIjKlMnOpQrStUv";
+	const g2 = (parts: unknown): string => `g2:${Buffer.from(JSON.stringify(parts)).toString("base64url")}`;
+	/** What a strip after a restart draws for keys HWiNFO does not list. */
+	const drawn = (pane: Record<string, unknown>, seen: Readonly<Record<string, string>> = {}, state: "ok" | "unavailable" = "ok"): string[] => {
+		const config = stripConfigOf({ layout: "whole", encoders: 6, panes: [pane] });
+		const snapshot = { pollTime: 1, version: 1, revision: 1, sensors: [], readings: [], byKey: new Map() } as unknown as SensorSnapshot;
+		const status: PollerStatus = state === "ok" ? { state: "ok", snapshot, source: "shared-memory" } : { state: "unavailable", reason: "not-running", message: "" };
+		const input = frameInput({ config, encoders: 6, view: freshView(), sources: { status, history: { view: () => undefined, refused: () => false }, now: 60_000, labelOf: (key) => seen[key] } });
+		return buildStripScene(input).prims.flatMap((p) => (p.k === "text" ? [p.text] : p.k === "words" ? p.words.map((w) => w.text) : []));
+	};
+	const heat = (key: string, name?: string): Record<string, unknown> => ({ style: "heat", series: [{ key, ...(name === undefined ? {} : { name }) }] });
+	const KEY = /[0-9a-f]{2,}:\d+:[0-9a-f]|g2?:|calc:/i;
+
+	it("its kind, from the high byte of a Shared Memory reading id (HWiNFO's sensor type)", () => {
+		for (const [id, word] of [["1000000", "Temperature"], ["2000003", "Voltage"], ["300000a", "Fan"], ["4000001", "Current"], ["5000002", "Power"], ["6000010", "Clock"], ["7000001", "Usage"], ["8000005", "Reading"], ["5", "Reading"]] as const) {
+			const words = drawn(heat(`e0002000:0:${id}`));
+			assert.ok(words.includes(word) && words.includes("not found"), `${id}: ${words.join(" | ")}`);
+		}
+	});
+
+	it("the label a Gadget key carries, in each spelling it can have; else plain Reading", () => {
+		for (const [key, word] of [
+			["g:Board:Pump", "Pump"],
+			["g:GPU [#0]: NVIDIA GeForce RTX 5090:GPU Temperature", "GPU Temperature"],
+			["g:Board:Pump~2", "Pump"],
+			[g2(["CPU [#0]: AMD Ryzen", "Core 5 Clock"]), "Core 5 Clock"],
+			[g2(["named", "Board", "Reading 7"]), "Reading 7"],
+			["g2:not-json", "Reading"],
+			[g2(["Board"]), "Reading"],
+			[g2(["Board", 7]), "Reading"],
+			["g:", "Reading"],
+			[calculated, "Reading"],
+			["anything else", "Reading"]
+		] as const) {
+			const words = drawn(heat(key));
+			assert.ok(words.includes(word), `${key}: ${words.join(" | ")}`);
+			assert.ok(!words.some((w) => KEY.test(w)), `${key}: ${words.join(" | ")}`);
+		}
+	});
+
+	it("the strip's own name for it first, then the label it was last seen with, then what the key says", () => {
+		assert.ok(drawn(heat("g:Board:Pump", "Loop pump"), { "g:Board:Pump": "AIO Pump" }).includes("Loop pump"));
+		assert.ok(drawn(heat("g:Board:Pump"), { "g:Board:Pump": "AIO Pump" }).includes("AIO Pump"));
+		assert.ok(drawn(heat("g:Board:Pump")).includes("Pump"));
+	});
+
+	it("no graph, readout, limit or Group view prints a key, with HWiNFO running or not", () => {
+		const keys = [SM, "e0002000:0:6000001", g2(["CPU [#0]: AMD Ryzen", "Core 5 Clock"]), calculated];
+		const series = keys.map((key) => ({ key }));
+		const bands = [{ key: SM, warn: 60, crit: 80, unit: "°C" }];
+		const panes: Record<string, unknown>[] = [
+			...(["trend", "area", "compare", "lanes"] as const).flatMap((style) => [undefined, "left", "only"].map((readout) => ({ style, series, bands, ...(readout === undefined ? {} : { readout }) }))),
+			{ style: "heat", series: series.slice(0, 1), bands },
+			...[undefined, "full", "liquid"].map((meterLook) => ({ style: "meters", series, bands, ...(meterLook === undefined ? {} : { meterLook }) })),
+			{ style: "events", series, bands },
+			...["auto", "rows", "now", "spread", "tiles"].map((view) => ({ style: "group", series: [], group: { from: "list", keys, view } })),
+			{ style: "ambient", series: [], group: { from: "list", keys, view: "auto" } }
+		];
+		for (const state of ["ok", "unavailable"] as const) {
+			for (const pane of panes) {
+				const words = drawn(pane, {}, state);
+				assert.ok(words.length > 0);
+				assert.ok(!words.some((w) => KEY.test(w)), `${JSON.stringify(pane).slice(0, 80)} ${state}: ${words.join(" | ")}`);
+			}
+		}
+	});
+
+	it("a reading that is listed keeps its label, and an empty label is not replaced by its key", () => {
+		const live = series("f0:0:1000001", "°C", { windowMs: 300_000, widthPx: WIDTH, unit: "°C", value: () => 50 }, { name: "CPU Package", current: 50 });
+		assert.ok(textsOf(scene({ style: "heat", series: [live] }).prims).includes("CPU Package"));
+		assert.ok(textsOf(scene({ style: "heat", series: [{ ...live, name: "" }] }).prims).includes("Temperature"));
 	});
 });
 
@@ -928,12 +1256,16 @@ function pastLimits(c: FixtureCase, level: "warn" | "crit"): FixtureCase {
 	return { id: `${c.id}-${level}`, input: { ...c.input, config: next, panes: c.input.panes.map((p, i) => ({ ...p, bands: stripBandsFor(next.panes[i as 0 | 1], p.series, { fahrenheit: next.fahrenheit, decimals: next.decimals }) })) } };
 }
 /** The surfaces a look's words sit on: the look's (Glass's hardest panel,
- * the art's ceiling, else the theme background) and the one the words on
- * the rows over a graph are lifted on (RowText.surface). */
-function surfacesOf(theme: string, background: DialBackground): { look: string; rows: string } {
+ * the art's ceiling, else the theme background), the one the words on the
+ * rows over a graph are lifted on (RowText.surface), and the weakest pixel
+ * the rows' edge can lay beside a letter, which an alert color there is held
+ * to: 7/8 of the edge over pure white, or pure black for Paper's dark words
+ * (test/strip-overlay-text.test.ts holds every row word to it). */
+function surfacesOf(theme: string, background: DialBackground): { look: string; rows: string; beside: string } {
 	const palette = resolvePalette(themes, theme, null, "normal");
 	const light = luminance(palette.value) > luminance(palette.bg);
-	return { look: dialTextPalette(lookOn(background, palette), palette).bg, rows: blendOver(palette.bg, ROW_SURFACE_OPACITY, light ? "#FFFFFF" : "#000000") };
+	const under = light ? "#FFFFFF" : "#000000";
+	return { look: dialTextPalette(lookOn(background, palette), palette).bg, rows: blendOver(palette.bg, ROW_SURFACE_OPACITY, under), beside: blendOver(light ? "#000000" : palette.bg, 7 / 8, under) };
 }
 
 describe("alert colors read on the surface they sit on", () => {
@@ -942,8 +1274,9 @@ describe("alert colors read on the surface they sit on", () => {
 	// Meters and Events. Each frame is drawn twice, the second
 	// time with other alert colors, and the words whose fill moved are the
 	// alert-colored ones. A word on the rows over the graph is held to the
-	// surface the rows lift on; every other word sits on the look's surface
-	// (Glass's hardest panel, the art's ceiling, else the theme background).
+	// worst pixel of the edge it stands in; every other word sits on the
+	// look's surface (Glass's hardest panel, the art's ceiling, else the
+	// theme background).
 	const ALL = ALERT_THEMES;
 	const LOOKS = ALERT_LOOKS;
 	const STYLES = ALERT_STYLES;
@@ -958,13 +1291,13 @@ describe("alert colors read on the surface they sit on", () => {
 		...(["auto", "rows", "now", "spread"] as const).map((view) => ({ site: "group", c: groupFixture({ n: 16, view, background, theme, limits: { warn: 60, crit: 75 } }) }))
 	];
 	/** A frame's alert-colored words, each with the surface it sits on. */
-	const alertWords = (input: StripSceneInput, surfaces: { look: string; rows: string }): { p: TextPrim; surface: string }[] => {
+	const alertWords = (input: StripSceneInput, surfaces: { look: string; beside: string }): { p: TextPrim; surface: string }[] => {
 		const drawn = buildStripScene(input).prims;
 		const other = buildStripScene({ ...input, alertColors: OTHER }).prims;
 		assert.equal(other.length, drawn.length, "the alert colors move no primitive");
 		return drawn.flatMap((p, i) => {
 			const q = other[i];
-			return p.k === "text" && q?.k === "text" && p.fill !== q.fill ? [{ p, surface: p.layer === "rows" ? surfaces.rows : surfaces.look }] : [];
+			return p.k === "text" && q?.k === "text" && p.fill !== q.fill ? [{ p, surface: p.layer === "rows" ? surfaces.beside : surfaces.look }] : [];
 		});
 	};
 
@@ -1143,15 +1476,15 @@ describe("an alert color never reads as another color the strip draws", () => {
 		return { alert, other, washes };
 	};
 	/** The forms an alert color takes on a look, by name: the color itself,
-	 * lifted for a row's word, and a Group Now
-	 * column (78 %). */
+	 * the same held to the floor on the edge for a row's word, and a Group
+	 * Now column (78 %). */
 	const alertFormsOf = (theme: string, background: DialBackground): Map<string, string> => {
-		const { look, rows } = surfacesOf(theme, background);
+		const { look, beside } = surfacesOf(theme, background);
 		const colors = stripLookOf(stripConfigOf({ theme, background })).alertColors;
 		const out = new Map<string, string>();
 		for (const level of ["warn", "crit"] as const) {
 			const c = colors[level];
-			for (const [name, color] of [[`${level} column`, over(c, GROUP_BAR_OPACITY, look)], [`${level} on the rows`, readableValueColor(c, rows)], [level, c]] as const) out.set(color, name);
+			for (const [name, color] of [[`${level} column`, over(c, GROUP_BAR_OPACITY, look)], [`${level} on the rows`, readableColorAtHue(c, beside, 4.5)], [level, c]] as const) out.set(color, name);
 		}
 		return out;
 	};
@@ -1255,9 +1588,10 @@ describe("an alert color never reads as another color the strip draws", () => {
 			// Paper's warn #915C08 is 16.1 dE00 from the lifted yellow on the
 			// theme background (as before this test); on Glass's Paper panel no
 			// dark amber at 4.5:1 stands 20 from the olive yellow, Paper's dark
-			// words and crit at once.
+			// words and crit at once; darkened to 4.5:1 on the rows' edge it is
+			// 19 from Paper's brown unit words.
 			why: "on Paper the lifted yellow and Paper's dark words are olive and brown, as dark as warn must be",
-			holds: (p) => p.theme === "paper" && p.alert.startsWith("warn") && (sourceOf(p.other) === "yellow" || (p.background === "glass" && /^(accent|value|label|unit|badge|rows unit|rows label|rows value|muted|whisker|median|theme background|track)$/.test(sourceOf(p.other))))
+			holds: (p) => p.theme === "paper" && p.alert.startsWith("warn") && (sourceOf(p.other) === "yellow" || ((p.background === "glass" || p.alert === "warn on the rows") && /^(accent|value|label|unit|badge|rows unit|rows label|rows value|muted|whisker|median|theme background|track)$/.test(sourceOf(p.other))))
 		},
 		{
 			// tiles.ts TILE_RAMP: the Tiles lines and fills take one fixed ramp
@@ -1600,6 +1934,7 @@ describe("the Y scale: calm Auto, typed ends kept as typed, the unit stamp", () 
 		const past = scene({ style: "trend", encoders: 6, scale: stamp({ min: 30, max: 35 }, "°C"), series: [reading("gpu", "°C", () => 36)] });
 		assert.equal(ends(past.prims)[0]?.fill, readableValueColor(palette.accent, surface));
 		const alert = scene({ style: "trend", encoders: 6, scale: stamp({ min: 30, max: 35 }, "°C"), bands: [{ key: "gpu", crit: 35.5 }], series: [reading("gpu", "°C", () => 36)] });
-		assert.equal(ends(alert.prims)[0]?.fill, readableValueColor("#FF3B30", surface));
+		const fill = ends(alert.prims)[0]?.fill as string;
+		assert.ok(ciede2000(fill, "#FF3B30") < 3, `${fill} reads as the alert color, as the value beside it does`);
 	});
 });

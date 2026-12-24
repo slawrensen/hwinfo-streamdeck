@@ -465,7 +465,9 @@ describe("seams: large values and labels stay in one slice", () => {
  * pane, when the stored Graph stopped mattering there: a first reading takes
  * the series' first hue in place of the accent. Regenerated the same day for
  * every Large values only scene, when the readings spread across the pane
- * (planSpread); no other scene moved. */
+ * (planSpread); no other scene moved. Regenerated on 2026-12-24 for the 48
+ * Area and Heat scenes with Scale and grid alone, whose value stands past its
+ * warn limit and took the alert color (its fill, nothing else). */
 const GOLDEN = new URL("./golden/strip-readout-slices.json", import.meta.url);
 
 describe("readout goldens: every mode x style x look x geometry", () => {

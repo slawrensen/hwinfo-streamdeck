@@ -153,11 +153,13 @@ export function paneSeriesInputs(config: StripConfigV1, encoders: StripEncoders,
 		const value = reading?.value;
 		return {
 			key: s.key,
+			...(reading?.linkedKeys === undefined ? {} : { linkedKeys: reading.linkedKeys }),
 			name: names[i] as string,
 			unit: reading?.unit ?? history?.unit ?? "",
 			state,
 			...(history === undefined ? {} : { history }),
 			...(noRoom ? { noRoom: true as const } : {}),
+			...(state === "stale" && status.state === "stale" && status.source === "gadget" ? { ageUnknown: true as const } : {}),
 			...(state === "ok" && typeof value === "number" && Number.isFinite(value) ? { current: value } : {})
 		};
 	});

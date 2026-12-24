@@ -115,6 +115,18 @@ export const EN = {
 			matchesNothing: "Matches nothing in HWiNFO's list right now",
 			listEmpty: "Tick readings for this graph in the dial settings"
 		},
+		/** A reading HWiNFO does not list and the strip has no name for: its
+		 * kind, from its saved key (src/strip/names.ts). */
+		kind: {
+			temperature: "Temperature",
+			voltage: "Voltage",
+			fan: "Fan",
+			current: "Current",
+			power: "Power",
+			clock: "Clock",
+			usage: "Usage",
+			reading: "Reading"
+		},
 		/** The Ambient style's words, bottom left of its first slot. */
 		ambient: {
 			mark: "{window}",

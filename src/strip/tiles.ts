@@ -57,10 +57,17 @@
  * tile, the labels, the seams and the widest text the held scale prints,
  * never on a value within that scale, and never on whether a value shows (a
  * word can move once, when the held scale steps up).
- * The bottom row (window, a highlighted thread's label, notes, the unit when
- * it is not %, LIVE or PAUSED) is the Group's own (groupBottomRow), drawn
- * over the bottom tiles, so a stack of four, whose bottom tile would reach
- * it, takes smaller words higher in its tiles (baselineOf).
+ * A byte amount or a transfer rate on Auto prints its unit beside its number
+ * (unitPerValue); there a tile takes a longer form of its own, or the small
+ * value, before its name is one another reading could be called. Where one
+ * line still costs a tile its number or its name, the names and numbers stand
+ * as bare numbers let them and every unit goes on a line of its own under
+ * its number.
+ * The bottom row (window, a highlighted thread's label, notes, the one unit
+ * the numbers share when it is not %, LIVE or PAUSED) is the Group's own
+ * (groupBottomRow), drawn over the bottom tiles, so a stack of four, whose
+ * bottom tile would reach it, takes smaller words higher in its tiles
+ * (baselineOf).
  *
  * Bytes: the lines and fills go through the slicer's ladder like every
  * graph (tileBucketPx), their points on whole pixels and without the inner
@@ -84,10 +91,12 @@
  */
 import { faceFont } from "../ui/face-font";
 import { inkEdges, inkSpan, type InkSpan } from "../ui/format";
-import { formatMeasurement, type MeasureOptions, type Measurement } from "../ui/measure";
+import { formatMeasurement, isDataUnit, type MeasureOptions, type Measurement } from "../ui/measure";
 import { luminance, mixToward } from "../ui/text-colors";
+import { everyReadingStopped } from "./ambient";
 import { SLICE_W, type PaneExtent, type PanePlot } from "./geometry";
 import { bucketX, MARK_INKS, markInkOf, markPoints, runPoints, type YMap } from "./graph";
+import { readingNameOf } from "./names";
 import { snap, type AreasPrim, type CellsPrim, type SkeinPrim, type Word, type WordsPrim } from "./prims";
 import { nameRungs } from "./readout";
 import type { GroupPaneInfo, PaneFrame, SceneBuilder, SeriesDraw } from "./scene";
@@ -443,6 +452,12 @@ export const TILE_BAR = { warn: 3, crit: 6 } as const;
 const CORE_SIZE = 11;
 const VALUE_SIZE = 13;
 const VALUE_SMALL = 11;
+/** A unit on its own line: how far under its number (3 px and more between
+ * their inks; a stack of two has the rows, and no per-thread reading, which
+ * stacks higher, is a byte amount), and its size, with the one a tile that a
+ * seam cuts may need. */
+const UNIT_DROP = 12;
+const UNIT_SIZES = [11, 10] as const;
 /** A word's baseline in its tile. A stack of four's tiles are 21 or 22 px
  * tall and its bottom one starts at row 75, so its words sit higher, at the
  * small size: there they end just above the ink of the Group's bottom row
@@ -577,8 +592,8 @@ export type ValueInk = { readonly w: number; readonly lead: number; readonly tai
 /** The ink of `forms` at `size`: each place at its widest glyph, the
  * first and the last place at every glyph they may take (the advances
  * add up, and a text's ink starts at its first glyph and ends at its last). */
-export function valueInkOf(forms: readonly ValueForm[], size: number): ValueInk {
-	const span = (text: string): InkSpan => inkSpan([{ text, fontSize: size, fontWeight: 700 }]);
+export function valueInkOf(forms: readonly ValueForm[], size: number, weight: 600 | 700 = 700): ValueInk {
+	const span = (text: string): InkSpan => inkSpan([{ text, fontSize: size, fontWeight: weight }]);
 	let w = 0;
 	let lead = 0;
 	let reach = 0;
@@ -643,12 +658,17 @@ type ValuePlace = { readonly x: number; readonly anchor: Word["anchor"]; readonl
  * seam and each box's gap from every box in `avoid`, on the half pixel the
  * words snap to. First beside a seam it cuts, the ink growing away from
  * the seam (its side nearer `home` first), else end anchored nearest
- * `home`; null when nothing holds it.
+ * `home`; null when nothing holds it. `first`: a place to take before any
+ * of those where the ink holds there (a unit, under its number).
  */
-function inkSlot(v: ValueSlot, home: number, lo: number, hi: number, seams: readonly number[], avoid: readonly Clear[]): ValuePlace | null {
+function inkSlot(v: ValueSlot, home: number, lo: number, hi: number, seams: readonly number[], avoid: readonly Clear[], first?: ValuePlace): ValuePlace | null {
 	const ok = (a: number, c: number): boolean => a >= lo - EPS && c <= hi + EPS && seams.every((s) => c <= s - SEAM_INK + EPS || a >= s + SEAM_INK - EPS) && avoid.every((k) => c <= k.x0 - k.gap + EPS || a >= k.x1 + k.gap - EPS);
 	const start = (x: number): ValuePlace => ({ x, anchor: "start", box: [x + v.head, x + v.reach] });
 	const end = (r: number): ValuePlace => ({ x: r, anchor: "end", box: [r - v.lead, r - v.tail] });
+	if (first !== undefined) {
+		const p: ValuePlace = first.anchor === "start" ? start(first.x) : first.anchor === "end" ? end(first.x) : { x: first.x, anchor: "middle", box: [first.x - v.w / 2, first.x + v.w / 2] };
+		if (ok(p.box[0], p.box[1])) return p;
+	}
 	const beside = seams
 		.flatMap((s) => [start(Math.ceil((s + SEAM_INK - v.head) * 2) / 2), end(Math.floor((s - SEAM_INK + v.tail) * 2) / 2)])
 		.filter((p) => ok(p.box[0], p.box[1]))
@@ -729,7 +749,7 @@ export function tilesPane(b: SceneBuilder, f: PaneFrame, draws: readonly SeriesD
 			const map = mapOf(t);
 			const grad = `tg${f.index}${t.slots}`;
 			b.localDef(grad, rampPaint(grad, t.slots));
-			const stale = d.input.state === "stale";
+			const stale = d.input.state !== "ok";
 			const key = `${t.slots}${stale ? "s" : ""}`;
 			const plot = tilePlotOf(t, buckets);
 			const fill = fills.get(key) ?? { runs: [], bases: [], grad, stale };
@@ -799,18 +819,36 @@ export function tilesPane(b: SceneBuilder, f: PaneFrame, draws: readonly SeriesD
 
 	tileWords(b, f, draws, tiles, shape, values, levels, highlighted, scale === null ? null : { lo, hi });
 	// The bottom row: the Group's own, and the unit before LIVE (a
-	// percentage needs none).
+	// percentage needs none, and numbers that carry their own have no one word).
 	const d0 = draws.find((d) => d.input.state !== "missing");
-	const unit = d0 === undefined || !f.pane.overlays.unit ? "" : formatMeasurement(hi, d0.unit, tileMeasure(b, d0)).unitText;
+	// While every reading has stopped no tile prints a number, so no unit
+	// stands there, and why stands in LIVE's place.
+	const stopped = f.pane.overlays.current && everyReadingStopped(draws.map((d) => d.input));
+	const unit = d0 === undefined || stopped || !f.pane.overlays.unit || unitPerValue(b, f, draws) ? "" : formatMeasurement(hi, d0.unit, tileMeasure(b, d0)).unitText;
 	// Under Names, a highlighted thread by the label HWiNFO gives it: its tile
 	// prints only the core's number.
 	const thread = lit === undefined || (shape.cores[lit.column] ?? null) === null || !f.pane.overlays.legend ? undefined : threadPlaceOf(draws[lit.index]?.input.name ?? "");
-	b.groupBottomRow(f, info, draws, unit === "" || unit === "%" ? [] : [[{ kind: "text", text: unit, fill: b.rowColors.unit, gap: 0 }]], thread);
+	b.groupBottomRow(stopped && d0 !== undefined ? { ...f, stopped: b.statusOf(d0) } : f, info, draws, unit === "" || unit === "%" ? [] : [[{ kind: "text", text: unit, fill: b.rowColors.unit, gap: 0 }]], thread);
 }
 
-/** A value as its tile prints it, "" for none. */
-function tileText(b: SceneBuilder, d: SeriesDraw, v: number | undefined): string {
-	return v === undefined ? "" : formatMeasurement(v, d.unit, tileMeasure(b, d)).valueText;
+/**
+ * Whether each number of a Tiles or Now pane prints its unit beside it. A
+ * byte amount or a transfer rate on Auto picks its own size step (453 MB
+ * beside 14.9 GB), so no one word is true of them all; readings all fixed to
+ * one unit by their own formats keep the one word. Decided by the kind and
+ * the settings alone, never by a value, so nothing moves as a reading
+ * crosses a step; one HWiNFO stops listing still counts, in the Group's unit.
+ */
+export function unitPerValue(b: SceneBuilder, f: PaneFrame, draws: readonly SeriesDraw[]): boolean {
+	const unit = f.pane.overlays.unit ? draws.find((d) => isDataUnit(d.unit))?.unit : undefined;
+	if (unit === undefined) return false;
+	const fixed = new Set(draws.map((d) => b.measureOf({ input: d.input, unit: d.unit === "" ? unit : d.unit }).fixedUnit));
+	return fixed.size > 1 || fixed.has(undefined);
+}
+
+/** A measurement as Tiles and Now print it: `own`, its unit beside it. */
+export function valueWithUnit(m: Measurement, own: boolean): string {
+	return own && m.unitText !== "" ? `${m.valueText} ${m.unitText}` : m.valueText;
 }
 
 /** Each way the readings print (a unit and a measure), once, by a key. */
@@ -828,11 +866,62 @@ function formsKeyOf(b: SceneBuilder, draws: readonly SeriesDraw[], scale: { read
 	return `${scale.lo}|${scale.hi}|${[...printingsOf(b, draws).keys()].sort().join("/")}`;
 }
 
-/** Every form a tile of these readings prints a value in on the scale. */
-function printedForms(b: SceneBuilder, draws: readonly SeriesDraw[], scale: { readonly lo: number; readonly hi: number }): ValueForm[] {
+/** What a word of a tile prints: a number, a number with its unit beside it,
+ * or a unit on its own line. */
+type Printed = "number" | "beside" | "unit";
+
+/** Every form a word of these readings takes on the scale. */
+function printedForms(b: SceneBuilder, draws: readonly SeriesDraw[], scale: { readonly lo: number; readonly hi: number }, printed: Printed): ValueForm[] {
 	const out: ValueForm[] = [];
-	for (const [key, p] of printingsOf(b, draws)) out.push(...memo(formsMemo, `${scale.lo}|${scale.hi}|${key}`, () => valueForms((v) => formatMeasurement(v, p.unit, p.measure), scale.lo, scale.hi)));
+	for (const [key, p] of printingsOf(b, draws)) {
+		const print = (v: number): Measurement => {
+			const m = formatMeasurement(v, p.unit, p.measure);
+			return { valueText: printed === "unit" ? m.unitText : valueWithUnit(m, printed === "beside"), unitText: m.unitText };
+		};
+		out.push(...memo(formsMemo, `${printed}|${scale.lo}|${scale.hi}|${key}`, () => valueForms(print, scale.lo, scale.hi)));
+	}
 	return out;
+}
+
+/** The widest number these readings print anywhere on the scale, its unit
+ * beside it, at `size`: what Now asks of its columns, so whether every
+ * column says its number never follows a value. */
+export function widestWithUnit(b: SceneBuilder, draws: readonly SeriesDraw[], scale: { readonly lo: number; readonly hi: number }, size: number): number {
+	return memo(inkMemo, `now|${faceFont().id}|${size}|${formsKeyOf(b, draws, scale)}`, () => valueInkOf(printedForms(b, draws, scale, "beside"), size)).w;
+}
+
+/** Where a byte amount's or a rate's unit goes: none printed (any other
+ * kind, one word at the bottom), beside its number, or under it. */
+type UnitPlace = "none" | "beside" | "under";
+/** A word's ink in its tile, left to right. */
+type Side = readonly [number, number];
+type ValueAt = ValuePlace & { readonly v: ValueSlot; readonly under?: ValuePlace & { readonly size: number } };
+/** One tile's words, each in its place whether it prints now or not: its name
+ * or core number, its value, and a core number's own place where the value
+ * leaves it none (it prints there while the value does not). */
+type TileWords = { readonly t: Tile; readonly y: number; readonly name: string; readonly nameAt: Side | null; readonly value: ValueAt | null; readonly number: string; readonly alone: Side | null };
+/** Every tile's words, and how many tiles hold a number, a name no other
+ * reading could be called, and any name. */
+type WordPlan = { readonly unit: UnitPlace; readonly words: readonly TileWords[]; readonly numbers: number; readonly told: number; readonly named: number };
+/** The names of one frame: a tile's shortened forms, longest first, and those
+ * of them that no other tile's reading could be called. */
+type TileNames = { readonly rungs: (t: Tile) => readonly string[]; readonly telling: (t: Tile) => readonly string[] };
+type Scale = { readonly lo: number; readonly hi: number };
+
+function tileNamesOf(draws: readonly SeriesDraw[], named: readonly Tile[]): TileNames {
+	const peers = draws.map((d) => readingNameOf(d.input));
+	// Once a frame for each tile: telling names apart asks for every other
+	// tile's forms.
+	const ladders = new Map<number, readonly string[]>();
+	const rungs = (t: Tile): readonly string[] => {
+		let own = ladders.get(t.index);
+		if (own === undefined) {
+			own = nameRungs(readingNameOf((draws[t.index] as SeriesDraw).input), peers);
+			ladders.set(t.index, own);
+		}
+		return own;
+	};
+	return { rungs, telling: (t) => rungs(t).filter((word) => named.every((other) => other === t || !rungs(other).includes(word))) };
 }
 
 /** The words of every tile, in slots fixed by the geometry (see the module
@@ -841,58 +930,107 @@ function printedForms(b: SceneBuilder, draws: readonly SeriesDraw[], scale: { re
  * its tile's bar and outline tell an alert and no word reads as one. A core
  * column's values print only when asked for, and every slot is placed either
  * way, so what shows never decides where anything goes. */
-function tileWords(b: SceneBuilder, f: PaneFrame, draws: readonly SeriesDraw[], tiles: readonly Tile[], shape: TileShape, values: readonly (number | undefined)[], levels: readonly ("warn" | "crit" | null)[], highlighted: number, scale: { readonly lo: number; readonly hi: number } | null): void {
+function tileWords(b: SceneBuilder, f: PaneFrame, draws: readonly SeriesDraw[], tiles: readonly Tile[], shape: TileShape, values: readonly (number | undefined)[], levels: readonly ("warn" | "crit" | null)[], highlighted: number, scale: Scale | null): void {
 	const showValue = f.pane.overlays.current;
 	const showName = f.pane.overlays.legend;
 	if ((!showValue && !showName) || tiles.length === 0) return;
 	if (draws.length === 0) return;
+	const own = showValue && unitPerValue(b, f, draws);
+	const named = showName ? tiles.filter((t) => shape.cores[t.column] === null) : [];
+	const names = tileNamesOf(draws, named);
+	let plan = placeWords(b, f, draws, tiles, shape, scale, names, own ? "beside" : "none");
+	// Where one line costs a tile its number or its name, every unit takes a
+	// line of its own if that keeps more numbers, else more names. A strip
+	// whose slices grew too long to send for it keeps to one line, held like
+	// the slots, so its words never come and go with the graph's detail.
+	const oneLine = own && b.slot("tiles:one-line", b.oneLineUnits ? 1 : 0, () => 0) > 0;
+	if (own && !oneLine && (plan.numbers < tiles.length || plan.told < named.length)) {
+		const under = placeWords(b, f, draws, tiles, shape, scale, names, "under");
+		if ((under.numbers - plan.numbers || under.told - plan.told || under.named - plan.named) > 0) plan = under;
+	}
+
+	const t0 = b.rowColors;
+	// The core numbers a step dimmer than an idle value, on the dark tiles.
+	const coreFill = luminance(b.look.surface) > 0.5 ? t0.unit : mixToward(t0.unit, TILE_VEIL, CORE_DIM);
+	const highlight = b.onRows(b.groupHighlightColor());
+	const inspecting = f.input.view.mode === "paused";
+	const bold: Word[] = [];
+	const plain: Word[] = [];
+	const put = (into: Word[], x: number, y: number, anchor: Word["anchor"], size: number, weight: 600 | 700, fill: string, text: string): void => {
+		if (text !== "") into.push(wordOf(x, y, anchor, size, weight, fill, text));
+	};
+	for (const { t, y, name, nameAt, value: at, number, alone } of plan.words) {
+		const d = draws[t.index] as SeriesDraw;
+		const lit = t.index === highlighted;
+		const v = values[t.index];
+		const share = scale === null || v === undefined ? 0 : (v - scale.lo) / (scale.hi - scale.lo);
+		const limited = f.input.bands.some((band) => band.readingKey === d.input.key);
+		const valueFill = lit ? highlight : d.input.state !== "ok" || share < IDLE_SHARE ? t0.unit : limited ? t0.value : b.onRows(tileRampAt(share));
+		// A core column's value waits to be asked for: highlighted, past a limit
+		// or inspected. Its slot is placed either way.
+		const asked = (shape.cores[t.column] ?? null) === null || lit || inspecting || (levels[t.index] ?? null) !== null;
+		const m = showValue && asked && v !== undefined ? formatMeasurement(v, d.unit, tileMeasure(b, d)) : null;
+		const text = m === null ? "" : valueWithUnit(m, plan.unit === "beside");
+		const fill = lit ? highlight : coreFill;
+		if (at !== null) {
+			put(bold, at.x, y, at.anchor, at.v.size, 700, valueFill, text);
+			if (m !== null && at.under !== undefined) put(plain, at.under.x, y + UNIT_DROP, at.under.anchor, at.under.size, 600, t0.unit, m.unitText);
+		}
+		if (nameAt !== null) put(plain, nameAt[0], y, "start", CORE_SIZE, 600, fill, name);
+		// A value that prints takes the tile from a number with no room beside it.
+		if (alone !== null && (at === null || text === "")) put(plain, alone[0], y, "start", CORE_SIZE, 600, fill, number);
+	}
+	if (plain.length > 0) b.prims.push({ k: "words", layer: "rows", weight: 600, words: plain } satisfies WordsPrim);
+	if (bold.length > 0) b.prims.push({ k: "words", layer: "rows", weight: 700, words: bold } satisfies WordsPrim);
+}
+
+/** Every tile's words placed with the unit at `unit`: the labels, the
+ * geometry and the held scale decide it all, never a value. */
+function placeWords(b: SceneBuilder, f: PaneFrame, draws: readonly SeriesDraw[], tiles: readonly Tile[], shape: TileShape, scale: Scale | null, names: TileNames, unit: UnitPlace): WordPlan {
+	const showValue = f.pane.overlays.current;
+	const showName = f.pane.overlays.legend;
 	// The value slot holds the widest text any reading prints anywhere on
 	// the scale (valueForms), held for the setup.
 	const formsKey = scale === null ? "100" : formsKeyOf(b, draws, scale);
 	const short = inkShort();
-	const inkAt = (size: number): ValueInk =>
-		memo(inkMemo, `${faceFont().id}|${size}|${formsKey}`, () => {
-			const ink = valueInkOf(scale === null ? HUNDRED : printedForms(b, draws, scale), size);
+	const inkAt = (size: number, printed: Printed = unit === "beside" ? "beside" : "number"): ValueInk =>
+		memo(inkMemo, `${faceFont().id}|${size}|${printed}|${formsKey}`, () => {
+			const ink = valueInkOf(scale === null ? HUNDRED : printedForms(b, draws, scale, printed), size, printed === "unit" ? 600 : 700);
 			return { ...ink, w: ink.w + short, lead: ink.lead + short, reach: ink.reach + short };
 		});
 	const widest = (size: number): number => Math.ceil(inkAt(size).w * 10) / 10;
 	const nameW = (name: string): number => b.widthOf(name, CORE_SIZE, 600) + short;
-	const wideW = b.slot("tiles:value", widest(VALUE_SIZE), () => widest(VALUE_SIZE));
-	const smallW = b.slot("tiles:small", widest(VALUE_SMALL), () => widest(VALUE_SMALL));
+	const slots = unit === "under" ? "tiles:under" : "tiles";
+	const wideW = b.slot(`${slots}:value`, widest(VALUE_SIZE), () => widest(VALUE_SIZE));
+	const smallW = b.slot(`${slots}:small`, widest(VALUE_SMALL), () => widest(VALUE_SMALL));
 	const coreW = Math.max(0, ...shape.cores.map((c) => (c === null ? 0 : nameW(String(c)))));
 	const narrowest = Math.min(...tiles.map((t) => t.x1 - t.x0));
 	const wide = narrowest >= INSET + (showName ? coreW + LABEL_GAP : 0) + (showValue ? wideW : 0) + INSET;
 	const medium = !wide && showValue && narrowest >= smallW + 6;
 	const numbered = showName && shape.cores.some((c) => c !== null);
-	if (!wide && !medium && !numbered) return;
+	if (!wide && !medium && !numbered) return { unit, words: [], numbers: 0, told: 0, named: 0 };
 	const seams: number[] = [];
 	for (let s = (Math.floor(f.extent.x0 / SLICE_W) + 1) * SLICE_W; s < f.extent.x1; s += SLICE_W) seams.push(s);
 	// The value's two sizes, the full one first.
-	const full = valueSlotOf(b, "tiles:ink", inkAt(VALUE_SIZE), VALUE_SIZE, wideW);
-	const small = valueSlotOf(b, "tiles:ink-small", inkAt(VALUE_SMALL), VALUE_SMALL, smallW);
+	const full = valueSlotOf(b, `${slots}:ink`, inkAt(VALUE_SIZE), VALUE_SIZE, wideW);
+	const small = valueSlotOf(b, `${slots}:ink-small`, inkAt(VALUE_SMALL), VALUE_SMALL, smallW);
 	const sizes = showValue ? [full, small] : [];
-	const t0 = b.rowColors;
-	// The core numbers a step dimmer than an idle value, on the dark tiles.
-	const coreFill = luminance(b.look.surface) > 0.5 ? t0.unit : mixToward(t0.unit, TILE_VEIL, CORE_DIM);
-	const highlight = b.onRows(b.groupHighlightColor());
-	const peers = draws.map((d) => d.input.name || d.input.key);
+	const unitSlots = unit !== "under" ? [] : UNIT_SIZES.map((size) => valueSlotOf(b, `${slots}:unit${size}`, inkAt(size, "unit"), size, inkAt(size, "unit").w));
 
 	// Every slot placed so far, by its baseline: a later tile's words keep
 	// NEAR_GAP from them (a word in the gap between two columns is the one
 	// a neighbour's can reach).
 	const placed: { readonly y: number; readonly size: number; readonly x0: number; readonly x1: number }[] = [];
 	const nearOf = (y: number, size: number): Clear[] => placed.filter((p) => p.y - 0.75 * p.size < y && y - 0.75 * size < p.y).map((p) => ({ x0: p.x0, x1: p.x1, gap: NEAR_GAP }));
-	type Side = readonly [number, number];
 	const FREE: Side = [Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY];
-	type ValueAt = { readonly v: ValueSlot; readonly x: number; readonly anchor: Word["anchor"]; readonly box: Side };
 	type Choice = { readonly name: string; readonly nameAt: Side | null; readonly value: ValueAt | null };
 
-	/** A value's place in tile t at slot v, inside `side`: at home (the
+	/** A number's place in tile t at slot v, inside `side`: at home (the
 	 * top right; centered on a medium tile), else the nearest place in the
 	 * tile clear of the seams and LABEL_GAP from the name, else NEAR_GAP
 	 * from it, else its slot reaching OVERHANG past the tile, else where its
 	 * ink alone keeps within OVERHANG of the tile; null where none holds. */
-	const valueAt = (t: Tile, v: ValueSlot, nameAt: Side | null, side: Side, centered: boolean): ValueAt | null => {
+	const numberAt = (t: Tile, v: ValueSlot, nameAt: Side | null, side: Side, centered: boolean): ValueAt | null => {
 		const lo = Math.max(t.x0 + INSET - 1, side[0]);
 		const hi = Math.min(t.x1 - INSET + 1, side[1]);
 		const reachLo = Math.max(t.x0 - OVERHANG, side[0]);
@@ -911,6 +1049,39 @@ function tileWords(b: SceneBuilder, f: PaneFrame, draws: readonly SeriesDraw[], 
 		}
 		const ink = inkSlot(v, home, reachLo, reachHi, seams, own(NEAR_GAP));
 		return ink === null ? null : { v, ...ink };
+	};
+
+	/** The side of each seam through tile t that `box` stands on. */
+	const sideOf = (t: Tile, box: Side): Side => {
+		let lo = Number.NEGATIVE_INFINITY;
+		let hi = Number.POSITIVE_INFINITY;
+		for (const s of seams) {
+			if (s <= t.x0 || s >= t.x1) continue;
+			if (box[1] <= s + EPS) hi = Math.min(hi, s - SEAM_INK);
+			else lo = Math.max(lo, s + SEAM_INK);
+		}
+		return [lo, hi];
+	};
+
+	/** A value's place: its number's and, with the unit on the line under it,
+	 * the unit's too, lined up with the number, else on the number's side of
+	 * a seam, else both on the side that holds the unit. A number whose unit
+	 * has no place has none either. */
+	const valueAt = (t: Tile, v: ValueSlot, nameAt: Side | null, side: Side, centered: boolean): ValueAt | null => {
+		const home = numberAt(t, v, nameAt, side, centered);
+		if (home === null || unit !== "under") return home;
+		const withUnit = (at: ValueAt, on: Side): ValueAt | null => {
+			for (const u of unitSlots) {
+				const under = inkSlot(u, at.box[1], Math.max(t.x0 - OVERHANG, on[0]), Math.min(t.x1 + OVERHANG, on[1]), seams, [], at);
+				if (under !== null) return { ...at, under: { ...under, size: u.size } };
+			}
+			return null;
+		};
+		const beneath = withUnit(home, sideOf(t, home.box));
+		if (beneath !== null) return beneath;
+		const across = withUnit(home, side)?.under;
+		const moved = across === undefined ? null : numberAt(t, v, nameAt, sideOf(t, across.box), centered);
+		return moved === null ? null : withUnit(moved, sideOf(t, moved.box));
 	};
 
 	/** A name from `rungs` and the value of slot v beside it (none: the name
@@ -970,10 +1141,7 @@ function tileWords(b: SceneBuilder, f: PaneFrame, draws: readonly SeriesDraw[], 
 	// the longest that every tile with room for one beside the full value
 	// holds; where no tile has room for one there, beside the small value
 	// (-1 where none has room at either size: each takes its own).
-	const rungsOf = (t: Tile): readonly string[] => {
-		const d = draws[t.index] as SeriesDraw;
-		return nameRungs(d.input.name || d.input.key, peers);
-	};
+	const { rungs: rungsOf, telling } = names;
 	const rungAt = (t: Tile, k: number): string => {
 		const rungs = rungsOf(t);
 		return rungs[Math.min(k, rungs.length - 1)] ?? "";
@@ -989,41 +1157,29 @@ function tileWords(b: SceneBuilder, f: PaneFrame, draws: readonly SeriesDraw[], 
 			break;
 		}
 	}
+	let formsOf = (t: Tile): readonly string[] => (level < 0 ? rungsOf(t) : [rungAt(t, level)]);
+	let namedFrom = 0;
+	if (unit !== "none") {
+		// A unit beside each number leaves a name less room. Where the shared
+		// form would call two readings the same ("Mem Available"), each tile
+		// takes its longest form that no other reading here could be called,
+		// beside the full value or, where that names more tiles, the small one.
+		const told = (forms: (t: Tile) => readonly string[], from: number): number => named.filter((t) => telling(t).includes(choose(t, forms(t), FREE, from).name)).length;
+		const shared = told(formsOf, 0);
+		if (shared < named.length) {
+			const apart = (t: Tile): readonly string[] => [...telling(t), ...rungsOf(t)];
+			const [beside, small] = [told(apart, 0), told(apart, 1)];
+			if (Math.max(beside, small) > shared) [formsOf, namedFrom] = [apart, small > beside ? 1 : 0];
+		}
+	}
 
 	// A core column's later tiles keep their values on the side of each seam
 	// through it that its first tile's value took, and at its size or less.
 	const sides = new Map<number, Side>();
 	const sizeFrom = new Map<number, number>();
-	const sideOf = (t: Tile, box: Side): Side => {
-		let lo = Number.NEGATIVE_INFINITY;
-		let hi = Number.POSITIVE_INFINITY;
-		for (const s of seams) {
-			if (s <= t.x0 || s >= t.x1) continue;
-			if (box[1] <= s + EPS) hi = Math.min(hi, s - SEAM_INK);
-			else lo = Math.max(lo, s + SEAM_INK);
-		}
-		return [lo, hi];
-	};
-
-	const inspecting = f.input.view.mode === "paused";
-	const bold: Word[] = [];
-	const plain: Word[] = [];
-	const put = (into: Word[], x: number, y: number, anchor: Word["anchor"], size: number, weight: 600 | 700, fill: string, text: string): void => {
-		if (text !== "") into.push(wordOf(x, y, anchor, size, weight, fill, text));
-	};
+	const words: TileWords[] = [];
 	for (const t of tiles) {
-		const d = draws[t.index] as SeriesDraw;
-		const lit = t.index === highlighted;
-		const v = values[t.index];
-		const share = scale === null || v === undefined ? 0 : (v - scale.lo) / (scale.hi - scale.lo);
-		const limited = f.input.bands.some((band) => band.readingKey === d.input.key);
-		const valueFill = lit ? highlight : d.input.state !== "ok" || share < IDLE_SHARE ? t0.unit : limited ? t0.value : b.onRows(tileRampAt(share));
 		const cored = shape.cores[t.column] ?? null;
-		// A core column's value waits to be asked for: highlighted, past a limit
-		// or inspected. Its slot is placed below either way.
-		const asked = cored === null || lit || inspecting || (levels[t.index] ?? null) !== null;
-		const text = showValue && asked ? tileText(b, d, v) : "";
-		const fill = lit ? highlight : coreFill;
 		const side = sides.get(t.column) ?? FREE;
 		let choice: Choice;
 		if (medium) {
@@ -1034,35 +1190,28 @@ function tileWords(b: SceneBuilder, f: PaneFrame, draws: readonly SeriesDraw[], 
 		} else {
 			// The name: the core's number as HWiNFO prints it on every tile of
 			// its column, else the reading's own name on each tile, shortened.
-			const rungs = !showName ? [] : cored !== null ? [String(cored)] : level < 0 ? rungsOf(t) : [rungAt(t, level)];
-			const from = sizeFrom.get(t.column) ?? (t.slots >= STACK_OF_FOUR ? 1 : 0);
+			const rungs = !showName ? [] : cored !== null ? [String(cored)] : formsOf(t);
+			const from = sizeFrom.get(t.column) ?? (t.slots >= STACK_OF_FOUR ? 1 : cored === null ? namedFrom : 0);
 			choice = choose(t, rungs, side, from);
 			if (choice.value === null && side !== FREE) choice = choose(t, rungs, FREE, from);
 		}
 		const y = baselineOf(t, medium);
 		const at = choice.value;
 		// No room beside the value: the number alone (placed before the value's
-		// slot goes down, they never show together), and a value that prints
-		// takes the tile from it.
+		// slot goes down, they never show together).
 		const number = cored !== null && showName && choice.nameAt === null ? String(cored) : "";
 		const alone = number === "" ? null : numberAlone(t, y, number);
 		if (at !== null) {
-			put(bold, at.x, y, at.anchor, at.v.size, 700, valueFill, text);
 			placed.push({ y, size: at.v.size, x0: at.box[0], x1: at.box[1] });
 			if (cored !== null && !sides.has(t.column)) {
 				sides.set(t.column, sideOf(t, at.box));
 				sizeFrom.set(t.column, Math.max(0, sizes.indexOf(at.v)));
 			}
 		}
-		if (choice.nameAt !== null) {
-			put(plain, choice.nameAt[0], y, "start", CORE_SIZE, 600, fill, choice.name);
-			placed.push({ y, size: CORE_SIZE, x0: choice.nameAt[0], x1: choice.nameAt[1] });
-		}
-		if (alone !== null) {
-			if (at === null || text === "") put(plain, alone[0], y, "start", CORE_SIZE, 600, fill, number);
-			placed.push({ y, size: CORE_SIZE, x0: alone[0], x1: alone[1] });
-		}
+		if (choice.nameAt !== null) placed.push({ y, size: CORE_SIZE, x0: choice.nameAt[0], x1: choice.nameAt[1] });
+		if (alone !== null) placed.push({ y, size: CORE_SIZE, x0: alone[0], x1: alone[1] });
+		words.push({ t, y, name: choice.name, nameAt: choice.nameAt, value: at, number, alone });
 	}
-	if (plain.length > 0) b.prims.push({ k: "words", layer: "rows", weight: 600, words: plain } satisfies WordsPrim);
-	if (bold.length > 0) b.prims.push({ k: "words", layer: "rows", weight: 700, words: bold } satisfies WordsPrim);
+	const count = (of: (w: TileWords) => boolean): number => words.filter(of).length;
+	return { unit, words, numbers: count((w) => w.value !== null), told: count((w) => named.includes(w.t) && telling(w.t).includes(w.name)), named: count((w) => named.includes(w.t) && w.name !== "") };
 }

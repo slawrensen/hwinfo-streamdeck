@@ -508,6 +508,12 @@ try {
 		check("an empty key offers this PC's readings by role under the header, whole at the app's panel size, with no scroll", c.shown && same(c.rows.map((r) => r.words), ["CPU temperature", "CPU usage", "CPU power", "GPU temperature", "GPU usage", "GPU power", "Fan or pump", "Fan or pump"]) && c.rows[0].label === "CPU (Tctl/Tdie)" && c.rows[0].value === "67.4 °C" && c.fill === "Fill 8 empty keys on this page" && c.top + c.height <= SIZE[1] && c.rows.every((r) => r.height >= 24) && c.overflow === 0, JSON.stringify(c));
 		check("the rows are one Tab stop, and each says HWiNFO's own name with its source", c.rows.filter((r) => r.stop === 0).length === 1 && c.rows[3].title === "GPU Temperature · GPU [#0]: Example Graphics 24GB", JSON.stringify(c.rows.map((r) => [r.stop, r.title])));
 
+		// The panel's room in the app's normal window, measured on the + XL
+		// with app 7.6.1 (2026-12-24): the header takes 89 of its 197 px.
+		await b.viewport(SIZE[0], 197);
+		check("in the app's normal window Fill and the first reading are in sight, with no scroll", (await b.evaluate("scrollY")) === 0 && (await inView(".hw-guide-fill")) && (await inView(row(1))));
+		await b.viewport(...SIZE);
+
 		// Looking writes nothing: pointing, focus, arrows, a search.
 		const face = () => b.evaluate(`document.getElementById("face-img").dataset.face`);
 		await mouse("mouseMoved", await at(row(4)));
@@ -516,9 +522,11 @@ try {
 		await b.key("ArrowUp");
 		await b.key("ArrowUp");
 		check("arrow keys walk the rows and wrap", (await b.evaluate(`[...document.querySelectorAll(".hw-guide-row")].indexOf(document.activeElement)`)) === 7);
+		await b.evaluate(`document.querySelector(".hw-guide-fill").focus()`);
 		await b.key("Tab");
-		check("Fill is the next Tab stop, and pointing at it marks the rows it will use", (await card()).focus.includes("hw-guide-fill"));
+		const afterFill = (await card()).focus;
 		await b.key("Tab");
+		check("Fill, the rows and Search all readings are three Tab stops, in that order", afterFill.includes("hw-guide-row") && (await b.evaluate(`document.activeElement.textContent`)) === "Search all readings", afterFill);
 		await b.key("Enter");
 		await until("the reading list", () => b.evaluate(`document.activeElement?.id === "picker-search" && !document.getElementById("picker-list").hidden`));
 		check("looking wrote nothing: open, point, focus, arrows and Search all readings", same(wrote(), { panel: 0, globals: 0, plugin: 0 }), JSON.stringify(wrote()));
@@ -871,9 +879,11 @@ try {
 		for (const [size, zoom] of [[SIZE, "100 %"], [[187, 205], "200 %"]]) {
 			await b.viewport(...size);
 			const scrolled = [];
-			const scrollTo = (selector) => b.evaluate(`(() => { window.scrollBy(0, Math.max(60, document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect().bottom - innerHeight + 30)); return scrollY; })()`);
+			// Fill is first under the pinned header: at the app's size any scroll
+			// that matters hides it.
+			const scrollTo = (selector, least = 60) => b.evaluate(`(() => { window.scrollBy(0, Math.max(${least}, document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect().bottom - innerHeight + 30)); return scrollY; })()`);
 			await openEmpty({}, { keysBeside: others(7) });
-			scrolled.push(await scrollTo(".hw-guide-fill"));
+			scrolled.push(await scrollTo(".hw-guide-fill", 0));
 			await twice(".hw-guide-fill");
 			check(`${zoom}: after Fill, what it did and Undo are in view, and a double click filled once`, (await card()).done === "8 keys filled." && (await inView(UNDO)) && (await inView(".hw-guide-done")) && same(wrote(), { panel: 0, globals: 0, plugin: 8 }), JSON.stringify([await card(), wrote()]));
 			await openLost({ readingKey: TEMP, secondaryReadingKey: LOAD, keyLayout: "dual", savedAs: label });

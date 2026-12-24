@@ -502,7 +502,6 @@ body[data-kind="control"] > .hw-lede {
 
 .hw-guide-done,
 .hw-guide-head,
-.hw-guide-foot,
 .hw-guide-row {
 	display: flex;
 	align-items: center;
@@ -621,11 +620,9 @@ body[data-kind="control"] > .hw-lede {
 	display: inline-block;
 }
 
-.hw-guide-foot {
-	flex-wrap: wrap;
-	gap: 6px var(--hw-s3);
-	min-height: var(--hw-field-h);
-	margin-top: var(--hw-s1);
+.hw-guide-fill,
+.hw-guide-rows {
+	margin-bottom: var(--hw-s1);
 }
 
 @media (forced-colors: active) {

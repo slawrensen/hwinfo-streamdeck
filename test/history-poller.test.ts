@@ -438,8 +438,10 @@ describe("a slow Gadget scan rests before the next one", () => {
 	}
 
 	/** A Gadget source that sees a change on every scan; `scanMs` is how
-	 * long the next scan holds the thread. */
-	function gadget(scanMs: () => number): { subject: Subject; starts: number[]; busyMs(): number } {
+	 * long the next scan holds the thread. A scan `skipped` names (the
+	 * first is 1) is withheld, as one that met a rewrite is: it holds the
+	 * thread as long and says nothing. */
+	function gadget(scanMs: () => number, skipped: (scan: number) => boolean = () => false): { subject: Subject; starts: number[]; busyMs(): number } {
 		const starts: number[] = [];
 		let busy = 0;
 		let revision = 0;
@@ -448,6 +450,7 @@ describe("a slow Gadget scan rests before the next one", () => {
 			starts.push(mono);
 			mono += took;
 			busy += took;
+			if (skipped(starts.length)) return null;
 			revision++;
 			return snapshot(1_700_000_000 + revision, [reading(40 + revision)], { freshnessRevision: revision });
 		}, "gadget");
@@ -576,6 +579,85 @@ describe("a slow Gadget scan rests before the next one", () => {
 		const g = gadget(() => 380);
 		timerTicks(g.subject, 1000, 12_000);
 		assert.deepEqual(from100s(g.starts), [0, 4000, 8000, 12_000]);
+	});
+
+	// A skipped scan says nothing about any reading. What it cost is judged
+	// by the samples on either side of it: up to the larger of 5 s and 2.5
+	// scheduled reads apart, the Recent samples stay and the Trend line
+	// carries on (a brief gap). A resting list is read on the first tick
+	// after its rest, so its reads are scheduled up to Read every plus the
+	// rest apart, and that is the interval the rule must count: with Read
+	// every alone, a rest of 2 s or more put one skipped scan past 5 s.
+	// HWiNFO's own key skipped 1 scan in 120 (PERF.md 2026-09-20). Each
+	// scan below reads the next value up from 41.
+	describe("a skipped scan on a resting list is judged by how far apart its reads are", () => {
+		/** What both graphs hold after `forMs` of 1 s ticks from 100 s. */
+		function graphs(scanMs: number, skipped: (scan: number) => boolean, forMs = 24_000): { starts: number[]; recent: number[]; trend: (string | boolean)[][] } {
+			mono = 100_000;
+			const g = gadget(() => scanMs, skipped);
+			g.subject.subscribeSeries(KEY);
+			timerTicks(g.subject, 1000, forMs);
+			const view = viewOf(g.subject, 100_500 + forMs);
+			return { starts: from100s(g.starts), recent: [...(g.subject.getSeries(KEY) ?? [])], trend: view.segments.map((s) => [s.endReason ?? "open", s.brief === true]) };
+		}
+		const CARRIES_ON = [["skipped", false], ["open", true]];
+		const STARTS_AGAIN = [["skipped", false], ["open", false]];
+
+		it("650 readings (a 234 ms scan, read every 3 s), one skipped scan: both graphs carry on", () => {
+			const seen = graphs(234, (scan) => scan === 4);
+			assert.deepEqual(seen.starts, [0, 3000, 6000, 9000, 12_000, 15_000, 18_000, 21_000, 24_000], "precondition: 2,340 ms of rest, so every third tick reads; the scan at 9 s is the skipped one");
+			assert.deepEqual(seen.recent, [41, 42, 43, 44, 45, 46, 47, 48], "samples at 6 s and 12 s, inside 2.5 x (1 s + 2.34 s) = 8.35 s: none dropped, none made up");
+			assert.deepEqual(seen.trend, CARRIES_ON);
+		});
+
+		it("1,000 readings (a 380 ms scan, read every 4 s), one skipped scan: both graphs carry on", () => {
+			const seen = graphs(380, (scan) => scan === 4);
+			assert.deepEqual(seen.starts, [0, 4000, 8000, 12_000, 16_000, 20_000, 24_000]);
+			assert.deepEqual(seen.recent, [41, 42, 43, 44, 45, 46], "samples at 8 s and 16 s, inside 2.5 x (1 s + 3.8 s) = 12 s");
+			assert.deepEqual(seen.trend, CARRIES_ON);
+		});
+
+		it("554 readings (a 153 ms scan, read every 2 s), the two scans a tick or untick in HWiNFO costs: both graphs carry on", () => {
+			const seen = graphs(153, (scan) => scan === 4 || scan === 5);
+			assert.deepEqual(seen.recent, [41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51], "samples at 4 s and 10 s, inside 2.5 x (1 s + 1.53 s) = 6.325 s");
+			assert.deepEqual(seen.trend, CARRIES_ON);
+		});
+
+		it("counterexample: the limit still ends a line. 650 readings, two skipped scans: samples 9 s apart start both graphs again", () => {
+			const seen = graphs(234, (scan) => scan === 4 || scan === 5);
+			assert.deepEqual(seen.recent, [44, 45, 46, 47], "samples at 6 s and 15 s, past 8.35 s: the graph starts again at 15 s");
+			assert.deepEqual(seen.trend, STARTS_AGAIN);
+		});
+
+		it("counterexample: a short list (39 readings, an 8 ms scan) keeps the 5 s limit it had", () => {
+			const within = graphs(8, (scan) => scan >= 4 && scan <= 7, 10_000);
+			assert.deepEqual(within.recent, [41, 42, 43, 44, 45, 46, 47], "samples at 2 s and 7 s: 5 s apart");
+			assert.deepEqual(within.trend, CARRIES_ON);
+			const past = graphs(8, (scan) => scan >= 4 && scan <= 8, 10_000);
+			assert.deepEqual(past.recent, [44, 45, 46], "samples at 2 s and 8 s: 6 s apart, as before the rest existed");
+			assert.deepEqual(past.trend, STARTS_AGAIN);
+		});
+
+		it("counterexample: the rest is Gadget's. After Data source moves to Shared Memory its limit is 5 s again", () => {
+			mono = 100_000;
+			const g = gadget(() => 380);
+			g.subject.subscribeSeries(KEY);
+			timerTicks(g.subject, 1000, 4000);
+			assert.deepEqual(from100s(g.starts), [0, 4000], "precondition: a 3.8 s rest is in force");
+			let pollTime = 10;
+			let value = 60;
+			let locked = false;
+			g.subject.openProvider = () => ({ source: "shared-memory", close() {}, read: () => (locked ? null : snapshot(++pollTime, [reading(++value)])) });
+			g.subject.setSourceMode("shared-memory");
+			// Read at 5 s and 6 s, HWiNFO's lock taken from 7 s to 11 s,
+			// read again at 12 s: samples 6 s apart.
+			for (let at = 105_000; at <= 112_000; at += 1000) {
+				locked = at >= 107_000 && at <= 111_000;
+				tickAt(g.subject, at);
+			}
+			assert.deepEqual([...(g.subject.getSeries(KEY) ?? [])], [63], "past 5 s on Shared Memory, whatever Gadget rested before: the graph starts again");
+			assert.deepEqual(viewOf(g.subject, 112_500).segments.map((s) => [s.endReason ?? "open", s.brief === true]), [["source", false], ...STARTS_AGAIN]);
+		});
 	});
 
 	it("a failed scan counts: after one that threw 300 ms in, nothing is opened or read for 3 s", () => {

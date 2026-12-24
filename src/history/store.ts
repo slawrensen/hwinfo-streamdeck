@@ -25,7 +25,8 @@
  * - A skipped read says nothing about the reading, so what it cost is judged
  *   by what came next: the next segment is brief (Segment.brief) when the same
  *   measurement resumes from the same source, in the same unit and type,
- *   within MIN_BRIEF_GAP_MS or BRIEF_GAP_SCANS scans. It stays its own segment
+ *   within MIN_BRIEF_GAP_MS or BRIEF_GAP_SCANS scans (of the producer, or of
+ *   the reads as they are really spaced). It stays its own segment
  *   and gains no sample; a line may draw straight across it, and Inspect still
  *   finds nothing inside it. A later unavailable, stale, missing, sleep or
  *   stopped replaces "skipped" as the reason, so that boundary is never brief.
@@ -67,7 +68,9 @@ const MIN_TICK_GAP_MS = 5_000;
  * segment is brief up to max(this, BRIEF_GAP_SCANS x the longer of the
  * producer's scan interval and the scheduled poll): one missed read at any
  * cadence is under it (at most a scan and a poll, plus the read itself), and
- * at the 2 s default it comes to this floor. */
+ * at the 2 s default it comes to this floor. A Gadget list that rests
+ * between scans is polled on the first tick after its rest, so its
+ * scheduled poll is the interval plus that rest (HistoryTick restMs). */
 const MIN_BRIEF_GAP_MS = 5_000;
 const BRIEF_GAP_SCANS = 2.5;
 
@@ -91,9 +94,11 @@ const TIER_INDICES: readonly TierIndex[] = [0, 1, 2];
  * the producer stamp (or the Gadget scan revision) moved, so a steady value
  * is still a fresh sample; `evidenceAgeMs` is how old that evidence already
  * was when read (a Shared Memory stamp seen only after it aged; 0 when a
- * value change between reads proved it live). */
+ * value change between reads proved it live); `restMs` is how much further
+ * apart than the scheduled interval this source's reads are (the poller
+ * rests a long Gadget list between scans), 0 or absent when they are not. */
 export type HistoryTick =
-	| { kind: "ok"; at: number; snapshot: SensorSnapshot; source: SnapshotSource; evidence: boolean; stampAdvanced: boolean; evidenceAgeMs: number }
+	| { kind: "ok"; at: number; snapshot: SensorSnapshot; source: SnapshotSource; evidence: boolean; stampAdvanced: boolean; evidenceAgeMs: number; restMs?: number }
 	| { kind: "stale" | "unavailable" | "skipped"; at: number };
 
 /**
@@ -389,7 +394,7 @@ export class HistoryStore implements HistoryReader {
 			if (series.open !== null && !tick.stampAdvanced && Object.is(series.lastValue, reading.value)) continue;
 			if (series.open === null) {
 				const identity = measurementIdentityOf(reading);
-				const brief = this.isBrief(series.closed[series.closed.length - 1], identity, reading, tick.source, at, tick.snapshot.producerPeriodMs);
+				const brief = this.isBrief(series.closed[series.closed.length - 1], identity, reading, tick.source, at, tick.snapshot.producerPeriodMs, tick.restMs);
 				series.open = { ordinal: series.nextOrdinal++, source: tick.source, identity, type: reading.type, unit: reading.unit, startAt: at, lastSampleAt: at, ...(brief ? { brief: true } : {}) };
 			}
 			for (const ring of series.tiers) ring?.put(at, reading.value, series.open.ordinal);
@@ -659,9 +664,9 @@ export class HistoryStore implements HistoryReader {
 	}
 
 	/** Whether a segment starting now continues `before` after a moment's miss. */
-	private isBrief(before: Segment | undefined, identity: string, reading: Reading, source: SnapshotSource, at: number, producerPeriodMs: number | undefined): boolean {
+	private isBrief(before: Segment | undefined, identity: string, reading: Reading, source: SnapshotSource, at: number, producerPeriodMs: number | undefined, restMs = 0): boolean {
 		if (before?.endReason !== "skipped" || before.identity !== identity || before.source !== source || before.unit !== reading.unit || before.type !== reading.type) return false;
-		return at - before.lastSampleAt <= briefGapLimitMs(producerPeriodMs, this.scheduledIntervalMs);
+		return at - before.lastSampleAt <= briefGapLimitMs(producerPeriodMs, this.scheduledIntervalMs + (restMs > 0 ? restMs : 0));
 	}
 
 	private close(series: Series, reason: GapReason): void {

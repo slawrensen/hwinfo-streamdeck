@@ -196,6 +196,10 @@ class HwinfoPoller extends EventEmitter {
 	/** Monotonic time before which the timer leaves a Gadget source alone
 	 * (see GADGET_REST_FACTOR); 0 until a Gadget open or scan has run. */
 	private gadgetRestUntil = 0;
+	/** How long the rest the last Gadget attempt set is, from that attempt's
+	 * start. The next read comes on the first tick after it, so Gadget reads
+	 * are scheduled up to Read every plus this apart (gadgetRestOf). */
+	private gadgetRestMs = 0;
 	/** Nonzero while a transient failure is being ridden out on held values. */
 	private holdingSince = 0;
 	/** The provider's own observation behind the published status and its
@@ -595,8 +599,17 @@ class HwinfoPoller extends EventEmitter {
 		try {
 			return attempt();
 		} finally {
-			this.gadgetRestUntil = startedAt + Math.min(MAX_GADGET_REST_MS, GADGET_REST_FACTOR * (monotonicNow() - startedAt));
+			this.gadgetRestMs = Math.min(MAX_GADGET_REST_MS, GADGET_REST_FACTOR * (monotonicNow() - startedAt));
+			this.gadgetRestUntil = startedAt + this.gadgetRestMs;
 		}
+	}
+
+	/** The rest that spaces this source's reads beyond Read every: the last
+	 * attempt's on Gadget, none on Shared Memory. What a skipped read cost
+	 * is judged against the spacing the reads really have (the brief-gap
+	 * limit, for the rings here and for the history store alike). */
+	private gadgetRestOf(provider: SnapshotProvider): number {
+		return provider.source === "gadget" ? this.gadgetRestMs : 0;
 	}
 
 	/** One read of the open source. Only a Gadget scan is timed: a Shared
@@ -784,7 +797,7 @@ class HwinfoPoller extends EventEmitter {
 					// by the limit a Trend window uses for the same miss.
 					// Past it, too much may have gone unseen: start again.
 					// Nothing is ever added for the read that missed.
-					if (this.seriesSkipped && tickAt - this.seriesFedAt > briefGapLimitMs(snapshot.producerPeriodMs, this.intervalMs)) {
+					if (this.seriesSkipped && tickAt - this.seriesFedAt > briefGapLimitMs(snapshot.producerPeriodMs, this.intervalMs + this.gadgetRestOf(this.provider))) {
 						for (const ring of this.series.values()) ring.length = 0;
 					}
 					this.seriesSkipped = false;
@@ -826,7 +839,7 @@ class HwinfoPoller extends EventEmitter {
 					? { state: "stale", snapshot, source: "gadget", staleForMs }
 					: { state: "ok", snapshot, source: this.provider.source };
 				historyTick = this.status.state === "ok"
-					? { kind: "ok", at: tickAt, snapshot, source: this.status.source, evidence: historyEvidence, stampAdvanced: historyStampAdvanced, evidenceAgeMs: historyEvidenceAgeMs }
+					? { kind: "ok", at: tickAt, snapshot, source: this.status.source, evidence: historyEvidence, stampAdvanced: historyStampAdvanced, evidenceAgeMs: historyEvidenceAgeMs, restMs: this.gadgetRestOf(this.provider) }
 					: { kind: "stale", at: tickAt };
 				// Between two scans of a slow producer only a fresh open can
 				// tell that HWiNFO exited: our own handle keeps its section

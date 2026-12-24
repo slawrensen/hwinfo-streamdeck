@@ -288,7 +288,7 @@
 
 	function readingOf(key) {
 		const entry = hw.pickers?.treeEntryOf(key) ?? null;
-		return entry === null ? { key, label: key, unit: undefined, source: "", found: false } : { key, label: entry.reading.label, unit: entry.reading.unit ?? "", source: entry.group.name, found: true };
+		return entry === null ? { key, label: hw.model.unlistedName(hw.state.settings, key), unit: undefined, source: "", found: false } : { key, label: entry.reading.label, unit: entry.reading.unit ?? "", source: entry.group.name, found: true };
 	}
 
 	/** The units a pane's Scale from and Scale to speak for: each drawn
@@ -1744,7 +1744,7 @@
 			li.dataset.drawn = rows[at].drawn ? "true" : "false";
 			const text = document.createElement("span");
 			text.className = "hw-strip-reading-text";
-			text.textContent = r.found ? `${r.label} · ${r.unit === "" ? "no unit" : model.displayUnit(r.unit, false)}` : "Saved reading (not in HWiNFO's list now)";
+			text.textContent = r.found ? `${r.label} · ${r.unit === "" ? "no unit" : model.displayUnit(r.unit, false)}` : `${r.label} (not in HWiNFO's list now)`;
 			text.title = r.found ? `${r.label} · ${r.source}` : r.key;
 			li.appendChild(text);
 			if (!rows[at].drawn) {
@@ -1760,7 +1760,7 @@
 			remove.dataset.key = r.key;
 			remove.dataset.pane = String(pane.index);
 			remove.textContent = "×";
-			remove.setAttribute("aria-label", `Remove ${r.found ? r.label : "this reading"} (number ${at + 1})`);
+			remove.setAttribute("aria-label", `Remove ${r.label} (number ${at + 1})`);
 			li.appendChild(remove);
 			frag.appendChild(li);
 		});
@@ -1854,7 +1854,7 @@
 				const r = readingOf(s.key);
 				const option = document.createElement("option");
 				option.value = s.key;
-				option.textContent = r.found ? r.label : "Saved reading";
+				option.textContent = r.label;
 				select.appendChild(option);
 			}
 			select.value = band.key;

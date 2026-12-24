@@ -4120,12 +4120,12 @@ try {
 		await b.viewport(373, 410);
 		await open("dial-strip-plus", { settings: { readingKey: K.cpu, savedAs: { [GONE]: { label: "GPU Temperature", unit: "°C" } } }, strip });
 		await waitCaption(/^On the deck now/);
-		const shown = () => b.evaluate(`(() => { const on = (el) => el !== null && el.getClientRects().length > 0; const text = (el) => (on(el) ? el.innerText.replace(/\\s+/g, " ").trim() : null); const line = document.getElementById("reading-standin"); return { box: text(document.getElementById("reading-status")), offer: text(document.getElementById("offer-title")?.parentElement ?? null), done: text(document.querySelector(".hw-guide-done")), line: text(line), lineIn: line.closest("details").id, focus: document.activeElement === document.body ? "the page" : (document.activeElement.textContent.trim() || document.activeElement.id) }; })()`);
+		const shown = () => b.evaluate(`(() => { const on = (el) => el !== null && el.getClientRects().length > 0; const text = (el) => (on(el) ? el.innerText.replace(/\\s+/g, " ").trim() : null); const line = document.getElementById("reading-standin"); return { box: text(document.getElementById("reading-status")), offer: text(document.getElementById("offer-title")?.parentElement ?? null), done: text(document.querySelector(".hw-guide-done")), row: document.querySelector('.hw-strip-reading [data-key="${GONE}"]')?.closest("li").querySelector(".hw-strip-reading-text").textContent ?? null, line: text(line), lineIn: line.closest("details").id, focus: document.activeElement === document.body ? "the page" : (document.activeElement.textContent.trim() || document.activeElement.id) }; })()`);
 		const docs = JSON.stringify([...sim.strip.settings]);
 		const writes0 = pluginWrites() + panelWrites();
 		const e0 = edits().length;
 		let s = await shown();
-		check("lacking: a strip that lacks a reading says so under its header, for the whole strip, with the reach of a press", s.box === "HWiNFO no longer lists GPU Temperature. If it comes back, it shows again by itself." && s.offer?.includes("On screen now: 4 dials.") && s.offer.endsWith("Pick another for this strip only"), JSON.stringify(s));
+		check("lacking: a strip that lacks a reading says so under its header, for the whole strip, with the reach of a press", s.box === "HWiNFO no longer lists GPU Temperature. If it comes back, it shows again by itself." && s.offer?.includes("On screen now: 4 dials.") && s.offer.endsWith("Pick another for this strip only") && s.row === "GPU Temperature (not in HWiNFO's list now)", JSON.stringify(s));
 		check("lacking: and the strip itself says the reading is not found", sim.strip.slices().some((svg) => svg.includes("not found")));
 		await b.click(".hw-guide-pick button");
 		await sleep(1400);

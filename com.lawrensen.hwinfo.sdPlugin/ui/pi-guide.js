@@ -235,7 +235,8 @@
 		row.tabIndex = -1;
 		row.title = `${label} · ${source}`;
 		add(row, "span", "hw-guide-name", words);
-		add(row, "span", "hw-guide-label", ` · ${label}`);
+		// HWiNFO's own name where it says more than the row does.
+		add(row, "span", "hw-guide-label", label.toLowerCase() === words.toLowerCase() ? "" : ` · ${label}`);
 		add(row, "span", "hw-guide-value");
 		return row;
 	}

@@ -15,7 +15,7 @@
 	// Build stamp: the panel names the code it actually runs, because the
 	// webview outlives on-disk refreshes and caches sub-resources. Read
 	// window.__hwPiVersion (or the console line) before trusting a repro.
-	const PI_BUILD = "1.9.0.0-3";
+	const PI_BUILD = "1.9.0.0-4";
 	window.__hwPiVersion = PI_BUILD;
 	console.log(`hwinfo PI build ${PI_BUILD}`);
 
@@ -125,6 +125,10 @@
 	function readingLabelOf(key) {
 		return treeEntryOf(key)?.reading.label ?? null;
 	}
+
+	/** What a list calls a saved key: HWiNFO's label, or for a reading it does
+	 * not list the name it was picked under or its kind, never its number. */
+	const listNameOf = (key) => readingLabelOf(key) ?? model.unlistedName(hw.state.settings, key);
 
 	// The label a reading is picked under is saved with the pick, in one
 	// write: staged here, sent by the save of the setting that holds the key.
@@ -429,7 +433,7 @@
 	}
 
 	function rotationNameOf(key) {
-		return readingNameOf(key) ?? readingLabelOf(key) ?? key;
+		return readingNameOf(key) ?? listNameOf(key);
 	}
 
 	/** The sensor a saved key's reading comes from, or null. */
@@ -550,10 +554,10 @@
 		option.setAttribute("aria-setsize", String(count));
 		const tag = twinTagOf(key, rotationScope(), rotationNameOf);
 		const from = tag === null ? "" : ` (${sourceNameOf(key)})`;
-		option.title = missing ? MISSING_TITLE : custom !== undefined && label !== null ? `${label}${from}, shown on the dial as ${custom}` : `${label ?? key}${from}`;
+		option.title = missing ? MISSING_TITLE : custom !== undefined && label !== null ? `${label}${from}, shown on the dial as ${custom}` : `${listNameOf(key)}${from}`;
 		const name = document.createElement("span");
 		name.className = "hw-set-name" + (custom !== undefined ? " renamed" : "");
-		name.textContent = custom ?? label ?? key;
+		name.textContent = rotationNameOf(key);
 		option.append(name);
 		if (tag !== null) {
 			option.append(twinPill(tag, sourceNameOf(key)));
@@ -1240,7 +1244,7 @@
 		row.id = "rot-rename-row";
 		const label = document.createElement("label");
 		label.htmlFor = "rot-rename";
-		label.textContent = `Name on the dial for ${twinSpokenName(key, rotationScope(), (k) => readingLabelOf(k) ?? k)}`;
+		label.textContent = `Name on the dial for ${twinSpokenName(key, rotationScope(), listNameOf)}`;
 		const input = document.createElement("input");
 		input.type = "text";
 		input.id = "rot-rename";
@@ -2608,7 +2612,6 @@
 	}
 
 	function detailChip(key, index, tile, tileIdx, cellIdx, fullQuad) {
-		const label = readingLabelOf(key);
 		const chip = document.createElement("span");
 		chip.className = "hw-set-chip" + (keyIsMissing(key) ? " missing" : "");
 		chip.dataset.key = key;
@@ -2651,7 +2654,7 @@
 		});
 		const name = document.createElement("span");
 		name.className = "hw-set-name";
-		name.textContent = label ?? key;
+		name.textContent = listNameOf(key);
 		if (keyIsMissing(key)) {
 			name.title = MISSING_TITLE;
 		}
@@ -2682,8 +2685,7 @@
 		}
 		// Buttons dressed as glyphs need names: without these every remove
 		// on the page announces as the same bare "×" to assistive tech.
-		const detailName = (k) => readingLabelOf(k) ?? k;
-		const spokenName = twinSpokenName(key, listedDetailKeys(), detailName);
+		const spokenName = twinSpokenName(key, listedDetailKeys(), listNameOf);
 		const up = document.createElement("button");
 		up.type = "button";
 		up.className = "hw-detail-move";
@@ -2713,7 +2715,7 @@
 		remove.setAttribute("aria-label", `Remove ${spokenName} from the detail list`);
 		remove.textContent = "×";
 		chip.append(name);
-		const tag = twinTagOf(key, listedDetailKeys(), detailName);
+		const tag = twinTagOf(key, listedDetailKeys(), listNameOf);
 		if (tag !== null && override === "") chip.append(twinPill(tag, sourceNameOf(key)));
 		if (keyIsMissing(key)) chip.append(missingPill());
 		if (fullQuad) {
@@ -2746,7 +2748,6 @@
 	 * shrinks; see removeDetailKey); rename stays refused and reorder,
 	 * overrides and colors do not apply (it has no visible cell). */
 	function parkedPrimaryChip(key) {
-		const label = readingLabelOf(key);
 		const holder = document.createElement("span");
 		const chip = document.createElement("span");
 		chip.className = "hw-set-chip" + (keyIsMissing(key) ? " missing" : "");
@@ -2756,7 +2757,7 @@
 		// so the delegated click refuses it, and the text cursor and hover
 		// underline every other name wears were an invitation to nothing.
 		name.className = "hw-set-name parked";
-		name.textContent = `${label ?? key} (Back tile)`;
+		name.textContent = `${listNameOf(key)} (Back tile)`;
 		name.title = "This key's own sensor: it shows on the Back tile and is not listed in the view";
 		const remove = document.createElement("button");
 		remove.type = "button";
@@ -2765,7 +2766,7 @@
 		remove.title = "Remove from the detail list";
 		// Named for the same reason every other glyph button is: a bare "×"
 		// announces as nothing at all.
-		remove.setAttribute("aria-label", `Remove ${label ?? key} from the detail list`);
+		remove.setAttribute("aria-label", `Remove ${listNameOf(key)} from the detail list`);
 		remove.textContent = "×";
 		chip.append(name, remove);
 		holder.appendChild(chip);
@@ -5513,11 +5514,10 @@
 	function renderReadingColors() {
 		if (readingColorList === null) return;
 		const colorKeys = readingColorKeys();
-		const colorName = (k) => readingNameOf(k) ?? readingLabelOf(k) ?? k;
 		const rows = colorKeys.map((key) => {
 			const found = readingColorOf(key);
-			const tag = twinTagOf(key, colorKeys, colorName);
-			return { key, name: twinSpokenName(key, colorKeys, colorName), shown: tag === null ? colorName(key) : `${colorName(key)} ${tag}`, color: found === null ? null : found.color, from: found === null ? key : found.key };
+			const tag = twinTagOf(key, colorKeys, rotationNameOf);
+			return { key, name: twinSpokenName(key, colorKeys, rotationNameOf), shown: tag === null ? rotationNameOf(key) : `${rotationNameOf(key)} ${tag}`, color: found === null ? null : found.color, from: found === null ? key : found.key };
 		});
 		// An automatic well shows the color the dial draws for that row (the
 		// resolved theme's value color), not a fixed white; display only.
@@ -5694,7 +5694,7 @@
 			if (inStrip()) {
 				// A strip lists every reading: no Show all.
 				const keys = formatsCap.rows(stripReadings, false, null, () => false);
-				const nameOf = (k) => readingLabelOf(k) ?? k;
+				const nameOf = listNameOf;
 				return keys.map((key) => {
 					const tag = twinTagOf(key, keys, nameOf);
 					return { id: `k:${key}`, key, kind: "edit", title: nameOf(key), shown: tag === null ? nameOf(key) : `${nameOf(key)} ${tag}`, spoken: twinSpokenName(key, keys, nameOf) };
@@ -5703,7 +5703,7 @@
 			if (hw.kind === "key") {
 				const plan = model.formatRowPlan(hw.state.settings, sameReading);
 				const scope = plan.map((p) => p.key);
-				const nameOf = (k) => readingLabelOf(k) ?? k;
+				const nameOf = listNameOf;
 				return plan.map((p) => {
 					const label = readingLabelOf(p.key);
 					const spoken = label === null ? `Reading ${p.slot + 1}, not in the sensor list right now` : `Reading ${p.slot + 1}: ${twinSpokenName(p.key, scope, nameOf)}`;
@@ -5724,7 +5724,7 @@
 			const lead = sensorListLead(listed);
 			const ordered = lead === null ? listed : [lead, ...listed.filter((k) => k !== lead)];
 			const keys = formatsCap.rows(ordered, wholeSensorListed(), lead, (k) => model.readingFormatOf(formatsNow(), readingKeysOf(k)) !== null);
-			const nameOf = (k) => readingNameOf(k) ?? readingLabelOf(k) ?? k;
+			const nameOf = rotationNameOf;
 			return keys.map((key) => {
 				const tag = twinTagOf(key, ordered, nameOf);
 				return { id: `k:${key}`, key, kind: "edit", title: nameOf(key), shown: tag === null ? nameOf(key) : `${nameOf(key)} ${tag}`, spoken: twinSpokenName(key, ordered, nameOf) };
@@ -6874,7 +6874,7 @@
 				input.dataset.cell = String(cellIdx);
 				input.dataset.key = chipKey;
 				input.value = spec !== undefined ? (spec.labels[cellIdx] ?? "") : "";
-				input.placeholder = readingLabelOf(chipKey) ?? chipKey;
+				input.placeholder = listNameOf(chipKey);
 				input.spellcheck = false;
 				nameEl.replaceWith(input);
 				input.focus();
@@ -7138,7 +7138,7 @@
 				rotationNamesRaw = model.patchNames(rotationNamesRaw, key, name);
 			}
 			namesBinding[1](rotationNamesRaw);
-			if (speak) hw.announce("rotation-order", name !== "" ? `Named ${name} on the dial` : `${readingLabelOf(key) ?? key} uses HWiNFO's name again`, { repeat: true });
+			if (speak) hw.announce("rotation-order", name !== "" ? `Named ${name} on the dial` : `${listNameOf(key)} uses HWiNFO's name again`, { repeat: true });
 		}
 		// Names typed but not yet committed are saved by the leave flush,
 		// without rebuilding under the caret.

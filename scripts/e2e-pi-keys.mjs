@@ -716,7 +716,7 @@ try {
 				picks: picks.map((p) => [...p.children].map((c) => c.innerText.replace(/\\s+/g, " ").trim())), names: picks.map((p) => p.querySelector("button").getAttribute("aria-label")), tall: picks.map((p) => Math.round(p.querySelector("button").getBoundingClientRect().height)),
 				cut: picks.flatMap((p) => [...p.querySelectorAll("p, span")]).filter((el) => el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).display !== "inline").length,
 				done: text(document.querySelector(".hw-guide-done p")), undo: shown(document.querySelector(".hw-guide-done button")), served: text(document.getElementById("reading-standin")),
-				state: document.getElementById("head-state").textContent, focus: active === document.body ? "the page" : active.closest("summary") ? \`\${active.parentElement.id} summary\` : active.textContent || active.id, overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth
+				head: ["head-reading", "head-source"].map((id) => document.getElementById(id).textContent).join(" / "), state: document.getElementById("head-state").textContent, focus: active === document.body ? "the page" : active.closest("summary") ? \`\${active.parentElement.id} summary\` : active.textContent || active.id, overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth
 			};
 		})()`);
 		const presses = () => sim.piMessages.filter((m) => m.payload?.event === "editStandIn").map((m) => m.payload);
@@ -726,7 +726,7 @@ try {
 		const one = { readingKey: TEMP, theme: "forest", warnValue: "40", readingFormats: { [TEMP]: { decimals: "2" } }, savedAs: { [TEMP]: label[TEMP] }, futureBlob: FUTURE_BLOB };
 		await openLost(one, { keysBeside: { ...others(1, { readingKey: TEMP }), other: { at: { column: 2, row: 0 }, settings: { readingKey: LOAD } } }, dialsBeside: [{ readingKey: cpu, rotationKeys: [cpu, TEMP] }] });
 		let l = await lost();
-		check("a missing reading is named by its saved label, says it may come back, and another is offered in its place on every page, with how many keys and dials on screen that reaches", l.box === "HWiNFO no longer lists GPU Temperature. If it comes back, it shows again by itself." && l.title === "Show another in its place, on every page." && l.reach === "Labels, colors and alerts stay. On screen now: 2 keys and 1 dial." && l.state === "Sensor missing", JSON.stringify(l));
+		check("a missing reading is named by its saved label in the header and the box, says it may come back, and another is offered in its place on every page, with how many keys and dials on screen that reaches", l.head === "GPU Temperature / Saved reading" && l.box === "HWiNFO no longer lists GPU Temperature. If it comes back, it shows again by itself." && l.title === "Show another in its place, on every page." && l.reach === "Labels, colors and alerts stay. On screen now: 2 keys and 1 dial." && l.state === "Sensor missing", JSON.stringify(l));
 		check("the offer has its name and value, its whole source and a press; nothing is cut, wide or below the app's panel", same(l.picks, [["GPU Temperature 44.0 °C", "Show this instead", NEW_CARD]]) && same(l.names, [`Show this instead: GPU Temperature, ${NEW_CARD}`]) && l.cut === 0 && l.overflow === 0 && l.bottom <= SIZE[1] && l.tall.every((h) => h >= 24) && NEW_CARD.length >= 110, JSON.stringify(l));
 		await mouse("mouseMoved", await at(PRESS));
 		await b.evaluate(`document.querySelector(${JSON.stringify(PRESS)}).focus()`);

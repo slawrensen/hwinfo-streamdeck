@@ -563,6 +563,9 @@ self.hwModel = (() => {
 		];
 		return (SHARED_MEMORY_KEY.test(key) && kinds[keyParts(key).type]) || T("pi.guide.lostReading", "a reading saved here");
 	}
+	/** The same in a list, where a Gadget or calculated reading's own key says
+	 * more than its kind. */
+	const unlistedName = (settings, key) => (SHARED_MEMORY_KEY.test(key) ? lostName(settings, key) : key);
 
 	/** The strip's graph or screen, as stored, draws `key`. Any part of it may
 	 * be junk the plugin reads past. */
@@ -1866,6 +1869,7 @@ self.hwModel = (() => {
 		statusOf,
 		standInsFor,
 		lostName,
+		unlistedName,
 		savedUnder,
 		paneHolds,
 		savedAsWith,

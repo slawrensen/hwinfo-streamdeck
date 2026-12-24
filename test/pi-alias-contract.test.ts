@@ -2627,7 +2627,7 @@ describe("without a usable link the editor falls back to exact keys, like the ru
 		assert.ok(search.classList.contains("missing"));
 		assert.equal(header(m).state, SOURCE_OFF);
 		assert.deepEqual(chips(m).map((c) => c.classList.contains("missing")), [true, false], "the surviving pair still resolves");
-		assert.deepEqual(chipNames(m), [SM[0], LABELS[2]]);
+		assert.deepEqual(chipNames(m), ["a temperature saved here", LABELS[2]], "its kind, never its number");
 		assert.equal(rotationReadings(m.store.rotationKeys as string[], SM[0], status.snapshot).length, 1);
 	});
 

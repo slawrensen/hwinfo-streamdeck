@@ -1281,8 +1281,10 @@ self.hwShell = (() => {
 			setText(document.getElementById("head-source"), role.source);
 		} else {
 			const lines = reading !== null ? headLines(custom, reading) : null;
-			setText(document.getElementById("head-reading"), !configured ? "No reading selected" : lines !== null ? lines[0] : (custom ?? "Saved reading"));
-			setText(document.getElementById("head-source"), lines !== null ? lines[1] : configured && custom !== null ? "Saved reading" : "");
+			// Not listed: the name it was picked under, as the face says it.
+			const kept = custom ?? hwModel.savedUnder(s.savedAs, s.readingKey).label;
+			setText(document.getElementById("head-reading"), !configured ? "No reading selected" : lines !== null ? lines[0] : kept || "Saved reading");
+			setText(document.getElementById("head-source"), lines !== null ? lines[1] : configured && kept ? "Saved reading" : "");
 		}
 		// No room while the saved reading is missing: no step can happen
 		// until it is back (sensor-dial.ts advance and autoCycle hold).

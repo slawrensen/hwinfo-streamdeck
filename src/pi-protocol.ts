@@ -474,7 +474,8 @@ export function buildSensorTree(status: PollerStatus): SensorTreePayload {
 /** Live preview of the selected reading — pushed to the open PI every tick,
  * formatted and colored with the open action's effective settings so the
  * panel can never contradict the face. `alertsRecolor` mirrors the face:
- * key faces flip their whole palette on warn/crit, dial faces stay themed.
+ * key faces flip their whole palette on warn/crit, dial faces stay themed
+ * but for the reading that alerts (dial-alert.ts).
  * `extras` carries the panel context, the action kind and the device face
  * the caller already rendered (never composed here). */
 export function buildPreview(status: PollerStatus, settings: PreviewSettings | undefined, alertsRecolor: boolean, extras: PreviewExtras = {}): PreviewPayload {
@@ -539,9 +540,11 @@ export function buildPreview(status: PollerStatus, settings: PreviewSettings | u
 	let background = palette.bg;
 	let valueColor = text.value;
 	let statsColor = text.unit;
-	// Keys and the single dial keep their existing presentation. An overview
-	// preview follows the actual selected row, including its alias spelling:
-	// a curated row or the provider's own entry can outrank the saved key.
+	// Keys keep their existing presentation, and so does a one-reading dial
+	// but for its alert, which colors its number or fills its face. An
+	// overview preview follows the actual selected row, including its alias
+	// spelling: a curated row or the provider's own entry can outrank the
+	// saved key.
 	const view = alertsRecolor ? "single" : dialViewOf(settings);
 	// The text the face shows for the reading: its own format when it has
 	// one (an overview's selected row resolves through its own keys), the
@@ -555,6 +558,11 @@ export function buildPreview(status: PollerStatus, settings: PreviewSettings | u
 		shownReading = selected ?? reading;
 		const colors = overviewRowColors({ settings, reading: selected ?? reading, level: shownIn(extras.alerts, selected ?? reading)?.level, shownValue: reading.value,
 			selected: selected !== undefined, rowCount, palette, config, themeId, typeAccents: typeAccentsEnabled(), textSettings });
+		background = colors.background;
+		valueColor = colors.value;
+		statsColor = colors.text.unit;
+	} else if (!alertsRecolor) {
+		const colors = overviewRowColors({ settings, reading, level: shownIn(extras.alerts, reading)?.level, shownValue: reading.value, selected: false, rowCount: 1, palette, config, themeId, typeAccents: false, textSettings });
 		background = colors.background;
 		valueColor = colors.value;
 		statsColor = colors.text.unit;

@@ -56,9 +56,15 @@ const EDGE_PAD = 0.06;
 export const ZONE_BG_BLEND = 0.45;
 
 /** Resolves model zones onto renderer fills: the matching alert color,
- * stepped toward the face background so the live fill outranks it. */
-export function drawnZones(zones: readonly GaugeZone[], alerts: Readonly<Record<GaugeZoneLevel, { readonly bg: string }>>, faceBg: string): Array<{ from: number; to: number; color: string }> {
-	return zones.map((zone) => ({ from: zone.from, to: zone.to, color: mixToward(alerts[zone.level].bg, faceBg, ZONE_BG_BLEND) }));
+ * stepped toward the face background so the live fill outranks it. On a face
+ * filled with that very color (a key in alert) the step would land on the
+ * background and cut a hole in the track, so the zone of the level that
+ * shows steps from the alert palette's own gauge color instead. */
+export function drawnZones(zones: readonly GaugeZone[], alerts: Readonly<Record<GaugeZoneLevel, { readonly bg: string; readonly accent: string }>>, faceBg: string): Array<{ from: number; to: number; color: string }> {
+	return zones.map(({ from, to, level }) => {
+		const { bg, accent } = alerts[level];
+		return { from, to, color: mixToward(bg === faceBg ? accent : bg, faceBg, ZONE_BG_BLEND) };
+	});
 }
 
 function finiteOr(value: number | undefined, fallback: number): number {

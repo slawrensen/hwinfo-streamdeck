@@ -108,6 +108,14 @@ export function bandPrecision(abs: number): 0 | 1 | 2 {
 	return abs >= 100 ? 0 : abs >= 10 ? 1 : 2;
 }
 
+/** A value at its band's precision, settled on the band the rounded text
+ * lands in: 99.97 prints 100, not 100.0, and 9.996 prints 10.0. One digit
+ * too many for one sample would make the number shrink and grow back. */
+function bandText(value: number): string {
+	const text = fixed(value, bandPrecision(Math.abs(value)));
+	return fixed(value, bandPrecision(Math.abs(Number(text))));
+}
+
 /** toFixed with the sign dropped from a zero result: "-0.00" reads as a
  * negative reading that isn't there. */
 export function fixed(value: number, digits: number): string {
@@ -135,7 +143,7 @@ export function formatValue(value: number, decimals: DecimalsSetting): string {
 function autoText(value: number, magnitudes: readonly Magnitude[]): string {
 	const abs = Math.abs(value);
 	if (abs < 10_000) {
-		return fixed(value, bandPrecision(abs));
+		return bandText(value);
 	}
 	let tier = 0;
 	while (tier < magnitudes.length - 1 && abs / (magnitudes[tier] as Magnitude).scale >= 1000) {
@@ -144,15 +152,12 @@ function autoText(value: number, magnitudes: readonly Magnitude[]): string {
 	for (;;) {
 		const { suffix, scale } = magnitudes[tier] as Magnitude;
 		const scaled = value / scale;
-		const text = fixed(scaled, bandPrecision(Math.abs(scaled)));
-		const rounded = Math.abs(Number(text));
-		if (rounded >= 1000 && tier < magnitudes.length - 1) {
+		const text = bandText(scaled);
+		if (Math.abs(Number(text)) >= 1000 && tier < magnitudes.length - 1) {
 			tier++;
 			continue;
 		}
-		// Rounding can cross a precision band (9.99 → "10.0"): settle on the
-		// band the rounded value actually lands in.
-		return `${fixed(scaled, bandPrecision(rounded))}${suffix}`;
+		return `${text}${suffix}`;
 	}
 }
 

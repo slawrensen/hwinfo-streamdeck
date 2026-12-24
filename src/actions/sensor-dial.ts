@@ -55,18 +55,18 @@ import { isStripRequest } from "../strip/pi";
 import { artPlace, paintArt, withArtSky } from "../ui/deck-art";
 import { dialPictureText, dialTextColors, dialTextPalette, lookOn } from "../ui/dial-background";
 import { countOwnLooks, dialAccentWordsFor, dialBackgroundFor, dialSkyFor, NO_OWN_LOOKS, OWN_LOOK_FIELDS, ownLooksOf, registerLooksPort, sharedLooks, staleLooksReset, STRIP_LOOK_FIELDS, type OwnLooksCount } from "../ui/shared-looks";
-import { dialStatsLineFits, footerFits, overviewStatsFit, renderDial, renderDialOverview, renderDialTwoRow, type OverviewRow } from "../ui/dial-renderer";
+import { DIAL_BAR_MIN_FILL, dialStatsLineFits, footerFits, overviewStatsFit, renderDial, renderDialOverview, renderDialTwoRow, type OverviewRow } from "../ui/dial-renderer";
 import { dialViewOf, overviewRowColors, rotationKeysOf, stepListOf } from "../ui/dial-overview";
-import { alertTrackFill } from "../ui/alert-track";
+import { DIAL_ALERT_LOOK, dialAlertSurface, type DialAlertLook } from "../ui/dial-alert";
 import { convertUnit, dedupeSharedLabelPrefix, nextStatMode, parseThreshold, STAT_BADGE, thresholdsApplyTo, type DecimalsSetting, type StatMode } from "../ui/format";
 import { computeGauge, drawnZones, ZONE_BG_BLEND } from "../ui/gauge";
 import { nonEmptyKey } from "../ui/key-layout";
 import { exactFallback, exactStatTexts, formatMeasurement, formatStat, isDataUnit, type MeasureOptions } from "../ui/measure";
 import { measureFor } from "../ui/reading-format";
 import { statusDialText } from "../ui/state-screens";
-import { mixToward, resolveTextColors, type TextColors } from "../ui/text-colors";
+import { mixToward, resolveTextColors, themeTextColors, type TextColors } from "../ui/text-colors";
 import { decideLegacyDefault, effectiveTextFor, effectiveThemeFor, measureOptionsFrom, onThemeChange, typeAccentsEnabled } from "../ui/theme-store";
-import { classifyTypeAccent, loadThemes, resolvePalette, type Palette, type ThemesConfig } from "../ui/themes";
+import { alertValueColor, classifyTypeAccent, loadThemes, resolvePalette, type Palette, type ThemesConfig } from "../ui/themes";
 
 /** Persisted per-dial settings (written by the PI; all optional). */
 export type DialSettings = {
@@ -1629,20 +1629,21 @@ export function dialSnoozeBandOf(shown: readonly ShownAlert[], config: ThemesCon
 	return worst === null ? undefined : mixToward(config.alerts[worst].bg, palette.bg, ZONE_BG_BLEND);
 }
 
-export function composeDialSvg(state: DialRenderState, status: PollerStatus, historyOf: (key: string) => readonly number[] | undefined = (key) => poller.getSeries(key), timelineOf: TimelineSource = liveTimelineOf): string {
+export function composeDialSvg(state: DialRenderState, status: PollerStatus, historyOf: (key: string) => readonly number[] | undefined = (key) => poller.getSeries(key), timelineOf: TimelineSource = liveTimelineOf, alertLook: DialAlertLook = DIAL_ALERT_LOOK): string {
 	// An art face carries the dial's Sky in its backdrop marker (deck-art.ts).
-	return withArtSky(composeDialFace(state, status, historyOf, timelineOf), dialSkyFor(state.settings));
+	return withArtSky(composeDialFace(state, status, historyOf, timelineOf, alertLook), dialSkyFor(state.settings));
 }
 
-function composeDialFace(state: DialRenderState, status: PollerStatus, historyOf: (key: string) => readonly number[] | undefined, timelineOf: TimelineSource): string {
+function composeDialFace(state: DialRenderState, status: PollerStatus, historyOf: (key: string) => readonly number[] | undefined, timelineOf: TimelineSource, alertLook: DialAlertLook): string {
 	const settings = state.settings;
 	const config = loadThemes();
 	const themeId = effectiveThemeFor(settings);
 	// Dial faces stay themed while alerting, so the Text setting resolves at
-	// level "normal" here; the alert expression (bar fill, alerting row
-	// values) is fixed separately and custom text never recolors it. The
-	// dial's background look (issue #41) decides the surface text resolves
-	// on; the renderers still draw with the theme's real palette.
+	// level "normal" here; the alert expression (bar fill, alerting numbers,
+	// a filled face or row) is fixed separately and custom text never
+	// recolors it. The dial's background look (issue #41) decides the surface
+	// text resolves on; the renderers still draw with the theme's real
+	// palette.
 	const background = lookOn(dialBackgroundFor(settings.dialBackground), resolvePalette(config, themeId, null, "normal"));
 	const accentWords = dialAccentWordsFor(settings.dialAccentWords);
 	const textOf = (palette: Parameters<typeof resolveTextColors>[0]): TextColors => dialTextColors(background, palette, effectiveTextFor(settings), accentWords);
@@ -1670,7 +1671,7 @@ function composeDialFace(state: DialRenderState, status: PollerStatus, historyOf
 	// out.
 	const view = dialViewOf(settings);
 	if (view !== "single") {
-		return composeOverviewSvg(state, snapshot, reading, config, themeId, view === "tworow" ? 2 : 3, historyOf, timelineOf);
+		return composeOverviewSvg(state, snapshot, reading, config, themeId, view === "tworow" ? 2 : 3, historyOf, timelineOf, alertLook);
 	}
 
 	const fahrenheit = settings.fahrenheit === true;
@@ -1712,14 +1713,19 @@ function composeDialFace(state: DialRenderState, status: PollerStatus, historyOf
 	});
 	const fraction = Number.isFinite(gauge.fraction) ? gauge.fraction : 0.5;
 
-	// Dials stay themed while alerting — only the bar fill flips to the alert
-	// field color (the touchscreen slot is too small for a full polarity flip).
-	// The level is what the alert shows after dwell, recovery and snooze.
+	// An alert colors the bar's fill and the number, or fills the face like a
+	// key's where the number cannot show it (dialAlertSurface). The level is
+	// what the alert shows after dwell, recovery and snooze.
 	const shownAlert = alertOnFace(state, reading);
 	const level = shownAlert.level;
 	const accent = typeAccentsEnabled() ? classifyTypeAccent(reading.type, reading.unit, reading.label) : null;
 	const palette = resolvePalette(config, themeId, accent, "normal");
 	const snoozeBand = dialSnoozeBandOf([shownAlert], config, palette);
+	const healthy = textOf(palette);
+	const numberOn = dialTextPalette(background, palette).bg;
+	const filled = dialAlertSurface(alertLook, level, background, palette, config, false, () => healthy.value);
+	const face = filled ?? palette;
+	const text = filled !== null ? themeTextColors(filled) : level !== "normal" ? { ...healthy, value: alertValueColor(config, level, numberOn) } : healthy;
 
 	// Title precedence: the per-dial label (transient or fixed), then the
 	// reading's own per-member name, then HWiNFO's label.
@@ -1746,16 +1752,20 @@ function composeDialFace(state: DialRenderState, status: PollerStatus, historyOf
 		valueText: shown.valueText,
 		unitText: `${shown.unitText}${badge !== "" ? " · " + badge : ""}`.trim(),
 		statsText: statsLine,
-		fraction,
-		palette,
-		barColor: level !== "normal" ? config.alerts[level].bg : palette.accent,
-		// Ember's accent sits 3.26 (CIEDE2000) from the warning fill: when the
-		// normal bar color is that close, the alert lights the whole track
-		// in its zone shade (no palette change, owner decision Option B).
-		trackColor: alertTrackFill(palette.accent, level, config.alerts, palette.bg) ?? undefined,
-		zones: drawnZones(gauge.zones, config.alerts, palette.bg),
-		text: textOf(palette),
-		background,
+		// A reading at the low end of its bar has no fill to recolor, so an
+		// alert always draws at least the smallest one and, while it is no
+		// longer than that, lights the whole track in the level's zone shade.
+		// The limit is the smallest fill, not zero, so a pump wobbling just
+		// above its session low does not blink its track.
+		fraction: level !== "normal" ? Math.max(fraction, DIAL_BAR_MIN_FILL) : fraction,
+		trackColor: level !== "normal" && filled === null && fraction <= DIAL_BAR_MIN_FILL ? mixToward(config.alerts[level].bg, palette.bg, ZONE_BG_BLEND) : undefined,
+		palette: face,
+		// On a face filled with the alert color the bar draws in that
+		// palette's own accent, as a key's does.
+		barColor: level !== "normal" && face.bg !== config.alerts[level].bg ? config.alerts[level].bg : face.accent,
+		zones: drawnZones(gauge.zones, config.alerts, face.bg),
+		text,
+		background: filled !== null ? "theme" : background,
 		...(snoozeBand !== undefined ? { snoozeBand } : {}),
 		...(measureOpts.exact === true ? { exactValue: true, exactFallback: exactFallback(nativeShown, reading.unit, measureOpts, false).map((m) => ({ ...m, unitText: `${m.unitText}${badge !== "" ? " · " + badge : ""}`.trim() })) } : {})
 	});
@@ -1825,9 +1835,10 @@ function rotationNamesOf(settings: DialSettings): Record<string, unknown> | unde
  * "cycle paused", reset confirmations), pinned and paused tags, and the
  * stat badge when a non-current stat is displayed. Row values honor the
  * displayed stat from each member's own session, and warn/critical tint a
- * row's value under the same alertUnit scoping as the single view's bar.
+ * row's value (or fill the row, dialAlertSurface) under the same alertUnit
+ * scoping as the single view's bar.
  */
-function composeOverviewSvg(state: DialRenderState, snapshot: SensorSnapshot, reading: Reading, config: ThemesConfig, themeId: string, rowCount: 2 | 3, historyOf: (key: string) => readonly number[] | undefined, timelineOf: TimelineSource): string {
+function composeOverviewSvg(state: DialRenderState, snapshot: SensorSnapshot, reading: Reading, config: ThemesConfig, themeId: string, rowCount: 2 | 3, historyOf: (key: string) => readonly number[] | undefined, timelineOf: TimelineSource, alertLook: DialAlertLook): string {
 	const settings = state.settings;
 	const window = rowCount === 2 ? dialHistoryWindowOf(settings) : undefined;
 	const baseOpts = measureOptionsFrom(settings);
@@ -1878,8 +1889,8 @@ function composeOverviewSvg(state: DialRenderState, snapshot: SensorSnapshot, re
 		const memberOpts = optsOf(member);
 		const shown = formatMeasurement(nativeShown, member.unit, memberOpts);
 		const colors = overviewRowColors({ settings, reading: member, level: alertOnFace(state, member).level, shownValue: nativeShown, selected, rowCount,
-			palette: textPalette, config, themeId, typeAccents: typeAccentsEnabled(), textSettings });
-		const rowText = dialPictureText(background, colors.text, colors.background, textSettings, accentWords);
+			palette: textPalette, config, themeId, typeAccents: typeAccentsEnabled(), textSettings, alertLook });
+		const rowText = colors.surface !== null ? colors.text : dialPictureText(background, colors.text, colors.background, textSettings, accentWords);
 		return {
 			label: deduped.labels[index] ?? member.label,
 			valueText: shown.valueText,
@@ -1889,6 +1900,7 @@ function composeOverviewSvg(state: DialRenderState, snapshot: SensorSnapshot, re
 			// An alerting row's value is the alert indicator and stays fixed;
 			// custom text never recolors it.
 			valueColor: colors.value,
+			...(colors.surface !== null ? { surface: colors.surface } : {}),
 			// The selected two-row band resolves its label on the track like its unit.
 			selectedLabelColor: rowText.label,
 			unitColor: rowText.unit,

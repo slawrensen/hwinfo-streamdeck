@@ -32,8 +32,9 @@
 </p>
 
 > [!NOTE]
-> **1.9** offers this PC's readings on an empty key, one press each, and can show
-> another reading in place of one HWiNFO no longer lists: [What's new in 1.9](https://docs.slawrensen.com/hwinfo-streamdeck/whats-new-1.9.html).
+> **1.9**: the settings of an empty key list this PC's readings, and one press
+> sets the key. When HWiNFO no longer lists a reading, one press shows another in
+> its place on every page. [What's new in 1.9](https://docs.slawrensen.com/hwinfo-streamdeck/whats-new-1.9.html)
 >
 > **1.8** joins Sensor Dials into one graph across the touch strip and gives
 > each reading its own alert limits, among other additions. Some of it is not
@@ -125,7 +126,7 @@ A key press can open a full page of readings, then return.
 
 ## Troubleshooting
 
-When a key can't show a reading, it names the problem and the fix.
+When a key can't show a reading, it names the problem, and its settings the fix.
 
 <img src=".github/readme/status.png" width="100%" alt="Status screens: Start HWiNFO, Source busy, Shared Memory is off, Access denied, Tick sensors in Gadget, Not updating, Age unknown, Pick a sensor, Sensor missing">
 
@@ -144,7 +145,7 @@ When a key can't show a reading, it names the problem and the fix.
 | **Bridge failed** | Reinstall the plugin. If Windows or security software reports a block, keep that report for support. |
 | **Source error** | Open the key's settings and choose **Copy support report** under *Advanced → Support*. |
 | **Pick a sensor** | Open the key's settings and press one of the readings they list, or search for another. |
-| **Sensor missing** | Open the key's settings: they name the reading and can show another in its place, on every page. A reading saved on the other source needs a reading link. |
+| **Sensor missing** | Open the key's settings: they can show another reading in its place, on every page. A reading saved on the other source needs a reading link. |
 
 </details>
 

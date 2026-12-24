@@ -501,6 +501,22 @@ describe("what an alert does to a dial face", () => {
 		assert.deepEqual(numbers(face(LIMITS, HOT, shown(CRIT))), [["90.0", "#FF3B30"]]);
 	});
 
+	it("the panel's Live value shows the number as the dial draws it: calm, in the alert color, or on the filled face", () => {
+		for (const [view, settings] of VIEWS) for (const theme of Object.keys(CONFIG.themes)) for (const dialBackground of ["theme", "outline", "clear"]) for (const level of [NORMAL, WARN, CRIT, SNOOZED]) {
+			const s = { ...settings, theme, dialBackground };
+			const where = `${view} ${theme} ${dialBackground} ${JSON.stringify(level)}`;
+			const panel = buildPreview(ok(HOT), s, false, { kind: "dial", alerts: shown(level) }).display;
+			assert.equal(panel?.valueColor, numbers(face(s, HOT, shown(level)))[0]?.[1], where);
+			const filled = level.level !== "normal" && (theme === "ember" || dialBackground === "clear");
+			const palette = CONFIG.themes[theme]!;
+			assert.equal(panel?.bg, filled ? CONFIG.alerts[level.level as "warn" | "crit"].bg : view === "two" ? palette.track : palette.bg, where);
+			assert.ok(contrast(panel?.statsColor as string, panel?.bg as string) >= 4.5, `${where}: the stats line`);
+		}
+		const custom = { ...LIMITS, textMode: "custom", textColor: "#12abcd" };
+		assert.equal(buildPreview(ok(HOT), custom, false, { kind: "dial", alerts: shown(NORMAL) }).display?.valueColor, "#12abcd");
+		assert.equal(buildPreview(ok(HOT), LIMITS, false, { kind: "dial" }).display?.valueColor, "#E8940D", "without the dial's own step the rule is read once, as the face does");
+	});
+
 	it("only the alerting reading changes, on every view, theme and background look, and no word moves", () => {
 		for (const [view, settings] of VIEWS) for (const theme of Object.keys(CONFIG.themes)) for (const dialBackground of DIAL_BACKGROUNDS) {
 			const s = { ...settings, theme, dialBackground };

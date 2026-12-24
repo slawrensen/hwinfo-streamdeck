@@ -41,14 +41,16 @@ export function stepListOf(settings: Parameters<typeof resolveControls>[0] & { r
  * limits), which is exactly the 1.7.1 result for legacy settings. An
  * alerting row that needs more than its number's color (dialAlertSurface)
  * comes back with `surface`, the palette its whole row is filled and drawn
- * in; `background`, `text` and `value` are then that palette's. */
+ * in; `background`, `text` and `value` are then that palette's.
+ * A `rowCount` of 1 is the one-reading face for Live value: it has no
+ * selected band, and its number takes no sensor type or reading color. */
 export function overviewRowColors(options: {
 	settings: AlertSettings & { sensorValueColors?: unknown; readingColors?: unknown; fahrenheit?: boolean; dialBackground?: unknown };
 	reading: Reading;
 	level?: AlertLevel;
 	shownValue: number;
 	selected: boolean;
-	rowCount: 2 | 3;
+	rowCount: 1 | 2 | 3;
 	palette: Palette;
 	config: ThemesConfig;
 	themeId: string;
@@ -60,7 +62,7 @@ export function overviewRowColors(options: {
 	const background = rowCount === 2 && selected ? palette.track : palette.bg;
 	const text = resolveTextColors({ ...palette, bg: background }, textSettings, "normal");
 	const level = options.level ?? instantAlert(parseAlertConfig(settings), "dial", reading, 0, settings.fahrenheit === true).level;
-	const healthy = sensorValueColor({
+	const healthy = rowCount === 1 ? text.value : sensorValueColor({
 		enabled: settings.sensorValueColors, readingColors: settings.readingColors, reading, value: shownValue,
 		config, themeId, typeAccents, textSettings, normalColor: text.value, background
 	});

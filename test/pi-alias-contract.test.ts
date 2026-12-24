@@ -36,6 +36,7 @@ import { DETAIL_PROFILES } from "../src/detail/managed-profiles";
 import { DetailNavigator, type DeviceDetailState } from "../src/detail/navigation";
 import { layoutSlotIndexByCell } from "../src/detail/placement";
 import { applyReadingLinks, parseReadingLinks } from "../src/hwinfo/reading-links";
+import { applyStandIns } from "../src/hwinfo/stand-ins";
 import { SensorType, type Reading, type SensorSnapshot } from "../src/hwinfo/types";
 import { buildPreview, buildSensorTree, detailPreviewPayloadOf, detailSupportPayloadOf } from "../src/pi-protocol";
 import type { PollerStatus } from "../src/poller";
@@ -2415,6 +2416,58 @@ describe("a saved Shared Memory selection and set while the Gadget provider is l
 	});
 });
 
+describe("a saved key HWiNFO no longer lists while another reading shows in its place", () => {
+	/** The old card's temperature; Shared Memory lists the first two sample readings. */
+	const GONE = "e0001000:0:1000000";
+	function shownStatus(rows: readonly { from: string; to: string }[]): OkStatus {
+		const readings = [sample(SM[0], 1, LABELS[0], SensorType.Temperature, "°C", 71.4), sample(SM[1], 2, LABELS[1], SensorType.Temperature, "°C", 76.2)];
+		const snapshot: SensorSnapshot = { pollTime: 1, valueRevision: 1, version: 2, revision: 0, sensors: [{ index: 0, id: 0x31, instance: 0, name: "Sample sensors" }], readings, byKey: new Map(readings.map((r) => [r.key, r])) };
+		return { state: "ok", source: "shared-memory", snapshot: applyStandIns(snapshot, rows.map((row) => ({ ...row, unit: "°C", sensorType: SensorType.Temperature }))) };
+	}
+	const status = shownStatus([{ from: GONE, to: SM[1] }]);
+	const seed = { readingKey: GONE, rotationKeys: [GONE, SM[0]], ...OVERVIEW, readingColors: { [GONE]: "#FF7E8E" } };
+	let m: Mounted;
+
+	it("the panel names it by the reading shown, as the face draws it, and the saved key stays", async () => {
+		m = await openPanel("dial", seed, status);
+		const search = m.el("picker-search");
+		assert.equal(search.value, `${LABELS[1]}  ·  Sample sensors`);
+		assert.ok(!search.classList.contains("missing"));
+		assert.deepEqual(header(m), { reading: LABELS[1], state: "Live · Shared Memory" });
+		assert.deepEqual(chipNames(m), [LABELS[1], LABELS[0]]);
+		assert.ok(chips(m).every((chip) => !chip.classList.contains("missing")));
+		assert.deepEqual(colorRows(m).map((r) => [r.key, r.name, r.well.value]), [[GONE, LABELS[1], "#FF7E8E"], [SM[0], LABELS[0], colorRow(m, SM[0]).well.value]], "its color stays filed under the saved key");
+		assert.ok(!composeDialSvg(dialState(m.store), status, () => []).includes("Sensor missing"));
+		assert.equal(m.writes.length, 0, "opening wrote nothing");
+		assert.deepEqual(plain(m.store), seed);
+	});
+
+	it("the config document marks the key as replaced, never names it as the reading shown, and Apply hands the same key back", async () => {
+		const exported = await copiedDocument(m);
+		assert.equal(exported.readingKey, `${GONE}  replaced by ${LABELS[1]}`);
+		assert.deepEqual(exported.rotationKeys, [`${GONE}  replaced by ${LABELS[1]}`, `${SM[0]}  ${LABELS[0]}`]);
+		const back = await applyDocument(m, exported);
+		assert.equal(back.readingKey, GONE);
+		assert.deepEqual(back.rotationKeys, [GONE, SM[0]]);
+	});
+
+	it("the reading shown keeps its own row and name: a key saved under it is not marked", async () => {
+		const own = await openPanel("dial", { readingKey: SM[1], ...OVERVIEW }, status);
+		assert.equal((await copiedDocument(own)).readingKey, `${SM[1]}  ${LABELS[1]}`);
+	});
+
+	it("without the pair the same key is missing, and a pair the tree no longer carries stops resolving", async () => {
+		const bare = await openPanel("dial", seed, shownStatus([]));
+		assert.equal(bare.el("picker-search").placeholder, NOT_PRESENT);
+		assert.deepEqual(chips(bare).map((chip) => chip.classList.contains("missing")), [true, false]);
+		assert.equal((await copiedDocument(bare)).readingKey, GONE, "an unnamed key is the sign that it is missing");
+		// The same panel, after the pair was removed: the next tree has none.
+		m.feed(buildSensorTree(shownStatus([])));
+		await m.flush();
+		assert.deepEqual(chips(m).map((chip) => chip.classList.contains("missing")), [true, false]);
+	});
+});
+
 describe("the picker lists every reading however long the tree", () => {
 	// The bench tree that exposed the old 150-row budget held 549 readings,
 	// and System plus the CPU alone filled the budget: the GPU readings a
@@ -2763,9 +2816,13 @@ function extractConst(name: string): string {
 	assert.ok(m !== null, `${name} is defined in pi-common.js`);
 	return m[0];
 }
-const treeLabels = new Map(IDENTITY_ROWS);
+/** A key HWiNFO no longer lists, which the first identity row shows in
+ * place of: the tree resolves it to that row, and it is marked replaced. */
+const REPLACED = "e0001000:0:1000000";
+const treeLabels = new Map([...IDENTITY_ROWS, [REPLACED, "GPU Temperature"]]);
 const helpers = vm.runInNewContext(`${[extractConst("KEY_SCALAR_FIELDS"), extractConst("KEY_LIST_FIELDS"), extractFunction("bareKey"), extractFunction("namedKey"), extractFunction("mapReadingKeys")].join("\n")}\n({ bareKey, namedKey, mapReadingKeys });`, {
-	readingLabelOf: (key: string) => treeLabels.get(key) ?? null
+	readingLabelOf: (key: string) => treeLabels.get(key) ?? null,
+	treeStandIns: new Map([[REPLACED, HEX]])
 }) as {
 	bareKey: (v: unknown) => unknown;
 	namedKey: (v: unknown) => unknown;
@@ -2800,7 +2857,8 @@ const IDENTITY_CASES: { id: string; what: string; key: string; annotated?: strin
 	{ id: "C14", what: "g: label 'Reading 3 ' (trailing space, not the reserved spelling)", key: "g:GPU:Reading 3 " },
 	{ id: "C15", what: "g2: colon in the label", key: G2_COLON, annotated: `${G2_COLON}  Hot Spot:Max` },
 	{ id: "C16", what: "g2: CRLF in the label (raw CRLF in the document)", key: G2_CRLF, annotated: `${G2_CRLF}  Line\r\nBreak` },
-	{ id: "C17", what: "g2: named tuple for the reserved 'Reading 3'", key: G2_NAMED, annotated: `${G2_NAMED}  Reading 3` }
+	{ id: "C17", what: "g2: named tuple for the reserved 'Reading 3'", key: G2_NAMED, annotated: `${G2_NAMED}  Reading 3` },
+	{ id: "C18", what: "hex key another reading shows in place of is marked, not named as that reading", key: REPLACED, annotated: `${REPLACED}  replaced by GPU Temperature` }
 ];
 
 describe("bareKey, namedKey and mapReadingKeys as shipped", () => {

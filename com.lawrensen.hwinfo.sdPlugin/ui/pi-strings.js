@@ -281,7 +281,15 @@
 					"filterTheOther": "Filter the other source's readings",
 					"matchingReading": "Matching reading",
 					"link": "Link",
-					"storedLinksLabel": "Stored links"
+					"storedLinksLabel": "Stored links",
+					"replacedBy": "replaced by {name}",
+					"inPlaceLabel": "Readings shown in place of missing ones",
+					"inPlaceOf": "In place of {name}",
+					"shows": "Shows {name}",
+					"remove": "Remove",
+					"removeAgain": "Press again to remove",
+					"removed": "Removed. Keys and dials that saved the missing reading show it as missing again.",
+					"replacedCount": "{count} replaced"
 				},
 				"calc": {
 					"calculatedReadings": "Calculated readings",

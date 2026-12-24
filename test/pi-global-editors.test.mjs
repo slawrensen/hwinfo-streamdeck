@@ -237,7 +237,7 @@ function mount({ settings = { readingKey: SM_CPU }, globals = { theme: "void" } 
 	const links = doc.make("sec-links", "details", doc.body, "hw-sub");
 	const focusRow = doc.make("links-focus-row", "div", links);
 	doc.make("links-focus", "select", focusRow);
-	for (const [id, tag] of [["links-card", "div"], ["links-scan", "button"], ["links-filter", "input"], ["links-candidate", "select"], ["links-chosen", "div"], ["links-scope", "p"], ["links-link", "button"], ["links-note", "div"], ["links-list", "ul"], ["links-prereq", "ul"]]) doc.make(id, tag, links);
+	for (const [id, tag] of [["links-card", "div"], ["links-scan", "button"], ["links-filter", "input"], ["links-candidate", "select"], ["links-chosen", "div"], ["links-scope", "p"], ["links-link", "button"], ["links-note", "div"], ["links-list", "ul"], ["links-standins", "ul"], ["links-prereq", "ul"]]) doc.make(id, tag, links);
 	const calc = doc.make("sec-calc", "details", doc.body, "hw-sub");
 	for (const [id, tag] of [["calc-list", "ul"], ["calc-new", "button"]]) doc.make(id, tag, calc);
 	const form = doc.make("calc-form", "div", calc);
@@ -890,6 +890,101 @@ describe("Reading links panel: only an explicit press writes", () => {
 		await m.advance(20);
 		assert.equal(m.el("links-list").children[0], li, "the row was not rebuilt");
 		assert.equal(value.textContent, "64.0 °C · Live on Shared Memory");
+	});
+});
+
+// A reading shown in place of one HWiNFO no longer lists: the list under
+// Reading links, with Remove.
+describe("Reading links panel: readings shown in place of missing ones", () => {
+	const GONE = "e0001000:0:1000000";
+	const SM_GPU = "f0001234:0:1000002";
+	const ROW = { index: 0, from: GONE, to: SM_GPU, fromText: "GPU Temperature (GPU [#0]: NVIDIA GeForce RTX 3080: GIGABYTE GeForce RTX 3080 GAMING OC 10G (GV-N3080GAMING OC-10GD))", toText: "GPU Temperature (dGPU [#0]: NVIDIA GeForce RTX 5080: GIGABYTE GeForce RTX 5080 WINDFORCE OC SFF 16G (GV-N5080WF3OC-16GD))", state: "in-force", stateText: "In use: it shows wherever the missing reading was saved.", removable: true };
+	const listed = (rows, signature = "sig-in-place-1") => ({ signature, rows });
+	async function opened(standIns, globals = { theme: "void" }) {
+		const m = mount({ globals });
+		m.deliverInitial();
+		await m.advance(0);
+		m.openSection("sec-links");
+		m.feed({ event: "links", requestId: lastRead(m, "getLinks").requestId, workspace: linksWorkspace(), ...(standIns === undefined ? {} : { standIns }) });
+		await m.advance(20);
+		return m;
+	}
+
+	it("with none stored the list takes no room, and the summary says nothing of it", async () => {
+		const m = await opened(listed([]));
+		assert.equal(m.el("links-standins").hidden, true);
+		assert.equal(m.el("links-standins").children.length, 0);
+		assert.equal(m.el("sum-links").textContent, "No links");
+	});
+
+	it("each pair is a row that names both readings whole, says what it does, and offers Remove", async () => {
+		const ignored = { index: 1, from: null, to: null, fromText: "not a reading key", toText: "not a reading key", state: "ignored", stateText: "Ignored by the plugin: not a valid row, a missing reading in two rows, or more than 128 rows. Kept as stored.", removable: false };
+		const m = await opened(listed([ROW, ignored]));
+		const list = m.el("links-standins");
+		assert.equal(list.hidden, false);
+		assert.deepEqual(list.children.map((li) => li.children.filter((c) => c.tagName === "P").map((p) => p.textContent)), [
+			[`In place of ${ROW.fromText}`, `Shows ${ROW.toText}`, ROW.stateText],
+			["In place of not a reading key", "Shows not a reading key", ignored.stateText]
+		]);
+		assert.deepEqual(list.children.map((li) => li.querySelectorAll("button").map((b) => b.textContent)), [["Remove"], []], "a row with no missing reading to name has nothing to remove");
+		assert.equal(m.el("sum-links").textContent, "No links · 2 replaced");
+		noWrites(m, "showing the list");
+	});
+
+	it("Remove asks for a second press, then sends one editStandIn with the basis it was shown, and takes the answer's list", async () => {
+		const m = await opened(listed([ROW]));
+		const remove = m.el("links-standins").querySelector("button");
+		remove.click();
+		assert.deepEqual([remove.dataset.armed, remove.textContent], ["true", "Press again to remove"]);
+		remove.click({ detail: 2 });
+		noWrites(m, "arming Remove and a double-click");
+		remove.blur();
+		assert.deepEqual([remove.dataset.armed, remove.textContent], ["false", "Remove"]);
+		remove.click();
+		await m.advance(500);
+		remove.click();
+		const edits = m.reads().filter((p) => p.event === "editStandIn");
+		assert.equal(edits.length, 1);
+		assert.match(edits[0].opId, /^links-/);
+		assert.deepEqual({ ...edits[0], requestId: "-", opId: "-" }, { event: "editStandIn", op: "remove", from: GONE, to: SM_GPU, baseSignature: "sig-in-place-1", focusKey: SM_CPU, requestId: "-", opId: "-" });
+		m.feed({ event: "standInEdited", requestId: edits[0].requestId, opId: edits[0].opId, ok: true, reasonText: "", op: "remove", field: "readingStandIns", previous: [{ from: GONE, to: SM_GPU, unit: "°C", sensorType: 1 }], previousPresent: true, next: [], signature: "sig-in-place-2", standIns: listed([], "sig-in-place-2") });
+		await m.advance(20);
+		assert.equal(m.el("links-standins").hidden, true);
+		assert.match(m.el("links-note").textContent, /^Removed\./);
+		assert.deepEqual(m.settingsWrites, [], "it never writes this key's settings");
+		assert.deepEqual(m.globalWrites, [], "the plugin writes the list, the panel does not");
+	});
+
+	it("a refusal is shown in words and the list is the answer's", async () => {
+		const m = await opened(listed([ROW]));
+		const remove = m.el("links-standins").querySelector("button");
+		remove.click();
+		await m.advance(500);
+		remove.click();
+		const edit = lastRead(m, "editStandIn");
+		m.feed({ event: "standInEdited", requestId: edit.requestId, opId: edit.opId, ok: false, reason: "stale-basis", reasonText: "The list changed in another panel or document since it was shown. Check it and press again.", op: "remove", field: "readingStandIns", signature: "sig-in-place-9", standIns: listed([{ ...ROW, to: SM_CPU, toText: "CPU Package (CPU Test)" }], "sig-in-place-9") });
+		await m.advance(20);
+		assert.equal(m.el("links-note").dataset.tone, "warn");
+		assert.match(m.el("links-note").textContent, /changed in another panel/);
+		assert.match(m.el("links-standins").children[0].textContent, /Shows CPU Package \(CPU Test\)/);
+	});
+
+	it("a later shared save from this panel keeps the committed row, and a press made elsewhere in the panel asks for the list again", async () => {
+		const m = await opened(listed([]), { theme: "void", readingStandIns: [] });
+		// The guide's press, through the same shell call.
+		const pending = m.shell().applyGlobalField({ event: "editStandIn", opId: "guide-1", op: "set", from: GONE, to: SM_GPU, baseSignature: "sig-in-place-1" });
+		const edit = lastRead(m, "editStandIn");
+		const row = { from: GONE, to: SM_GPU, unit: "°C", sensorType: 1 };
+		const asked = m.reads().filter((p) => p.event === "getLinks").length;
+		m.feed({ event: "standInEdited", requestId: edit.requestId, opId: "guide-1", ok: true, reasonText: "", op: "set", field: "readingStandIns", previous: [], previousPresent: true, next: [row], signature: "sig-in-place-2", standIns: listed([ROW], "sig-in-place-2") });
+		assert.equal((await pending).ok, true);
+		await m.advance(20);
+		assert.equal(m.reads().filter((p) => p.event === "getLinks").length, asked + 1, "the list here was out of date");
+		// The panel's store still holds the list as it was: its next save
+		// (a theme change) goes out with the committed row, not the old list.
+		m.saveGlobal("theme", "ember");
+		await m.advance(20);
+		assert.deepEqual(m.globalWrites.at(-1), { theme: "ember", readingStandIns: [row] });
 	});
 });
 

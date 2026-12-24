@@ -142,6 +142,25 @@ describe("undo a fill", () => {
 		assert.equal(d.undo("e")?.ok, false, "once");
 	});
 
+	it("takes nothing of a second reading the key got since", () => {
+		const d = deck(["a", 0, 0], ["b", 1, 0]);
+		d.ask("a", "page", [CPU]);
+		const second = { secondaryReadingKey: GPU, keyLayout: "dual" };
+		d.settings.set("a", { ...d.settings.get("a"), ...second, savedAs: { ...saved(CPU as string), ...saved(GPU as string) } });
+		assert.equal(d.undo("a")?.written, 1);
+		assert.deepEqual(d.settings.get("a"), { ...second, savedAs: saved(GPU as string) });
+	});
+
+	it("is each deck's own: a fill on one leaves the other's undo", () => {
+		const second = { deviceId: "second" };
+		const d = deck(["a", 0, 0], ["b", 0, 0, {}, second]);
+		d.ask("a", "page", [CPU, GPU]);
+		d.ask("b", "page", [FAN, GPU]);
+		assert.deepEqual([d.fill.offer("a"), d.fill.offer("b")], [{ count: 1, left: 0 }, { count: 1, left: 0 }]);
+		assert.equal(d.undo("a")?.written, 1);
+		assert.deepEqual(d.held(), { a: undefined, b: FAN });
+	});
+
 	it("a second press that finds nothing to fill keeps the undo; one that fills replaces it", () => {
 		const d = deck(["a", 0, 0], ["b", 1, 0]);
 		d.ask("a", "page", [CPU, GPU]);

@@ -11,9 +11,6 @@ import type { Reading } from "./hwinfo/types";
 
 type Doc = Record<string, unknown>;
 
-/** Most labels an action keeps (ui/pi-model.js savedAsWith too). */
-const SAVED_AS_MAX = 64;
-
 const isDoc = (value: unknown): value is Doc => typeof value === "object" && value !== null && !Array.isArray(value);
 const entriesOf = (savedAs: unknown): [string, unknown][] => (isDoc(savedAs) ? Object.entries(savedAs) : []);
 
@@ -38,7 +35,7 @@ export function withReading(settings: Doc, key: string, reading: Pick<Reading, "
 	const next: Doc = { ...settings, readingKey: key };
 	const held = [next.secondaryReadingKey, next.quadReadingKey3, next.quadReadingKey4];
 	const kept = entriesOf(settings.savedAs).filter(([k]) => k !== key && held.includes(k));
-	return withEntries(next, SHARED_MEMORY_KEY.test(key) ? [...kept.slice(0, SAVED_AS_MAX - 1), [key, { label: reading.label, unit: reading.unit }]] : kept);
+	return withEntries(next, SHARED_MEMORY_KEY.test(key) ? [...kept, [key, { label: reading.label, unit: reading.unit }]] : kept);
 }
 
 /** The settings without the reading `key` and its label; everything else as

@@ -28,7 +28,9 @@
 //             a °F dial keeps a °C stamp, and with no reading reporting the
 //             number goes alone; with a reading of another unit on the dial,
 //             the same Warn at typed again moves the limits to it, and Clear
-//             by alone leaves them where they are
+//             by alone leaves them where they are, on every reading too
+//             when they were saved with no unit at all; limits that HWiNFO's
+//             own °C/°F switch turned off say so until they are typed again
 //   gestures  Snooze alerts is offered on every push and touch gesture and
 //             writes exactly that gesture's field
 //   control   the Control key offers both snooze commands and shows its
@@ -303,6 +305,26 @@ try {
 	const movedLine = await b.evaluate(`document.querySelector('[data-summary="alerts"]')?.textContent ?? null`);
 	check("stamp: the same Warn at typed again there moves the limits to that reading, in one write", sim.writes.length === 1 && same(changedKeys(before, sim.settings), ["alertDisplayUnit"]) && sim.settings.alertDisplayUnit === "%" && same(levels(), ["normal", "warn"]), JSON.stringify({ writes: sim.writes.length, unit: sim.settings.alertDisplayUnit, levels: levels() }));
 	check("stamp: and the Alerts line says so", movedLine === `Warn ≥ ${past} % · % readings only · warning now`, String(movedLine));
+
+	// Limits from before the plugin kept their unit judge every reading on the
+	// dial, whichever is on it while Clear by is typed.
+	await open("dial-configured", { settings: { readingKey: usage.key, rotationKeys: [gpu, usage.key], warnValue: past } });
+	await expandAlerts();
+	check("stamp: limits saved with no unit judge both readings", same(levels(), ["warn", "warn"]), JSON.stringify(levels()));
+	before = structuredClone(sim.settings);
+	await typeInto("f-hyst", "3");
+	check("stamp: Clear by typed alone leaves them on both", same(changedKeys(before, sim.settings), ["alertHysteresis"]) && same(levels(), ["warn", "warn"]), JSON.stringify({ changed: changedKeys(before, sim.settings), unit: sim.settings.alertDisplayUnit, levels: levels() }));
+	// Saved before 1.8 while HWiNFO reported °F; it reports °C now.
+	const noteText = () => b.evaluate(`document.getElementById("alert-notes").textContent`);
+	await open("dial-configured", { settings: { readingKey: gpu, rotationKeys: [gpu, usage.key], warnValue: past, alertUnit: "°F" } });
+	await expandAlerts();
+	sim.pushPreview();
+	await sleep(250);
+	check("stamp: limits HWiNFO's own switch turned off say so", same(levels(), ["normal", "normal"]) && (await noteText()) === "These limits were set for °F. This reading now reports °C, so they are off until you edit them.", await noteText());
+	await typeInto("f-warn", past);
+	sim.pushPreview();
+	await sleep(250);
+	check("stamp: and typing the number again turns them on, as the note says", same(levels(), ["warn", "normal"]) && (await noteText()) === "", JSON.stringify({ note: await noteText(), unit: sim.settings.alertDisplayUnit, levels: levels() }));
 
 	// ---- gestures ----------------------------------------------------------
 	const offered = [];

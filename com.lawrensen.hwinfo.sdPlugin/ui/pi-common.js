@@ -4779,10 +4779,12 @@
 	// exactly as reading 1 on a key does. A later °C/°F switch then converts
 	// them instead of reinterpreting them. A Warn at or Critical at edit is
 	// meant for the reading on the dial; Clear by alone moves no limit, so
-	// it takes the unit they are in, whatever is on the dial. Without a
-	// current answer about the reading on the dial (not reporting, or a
-	// preview built for the reading before it) nothing is staged and any
-	// stamp already saved stays. Opening, a tick or a preview writes nothing.
+	// it takes the unit they are in, whatever is on the dial, and none for
+	// limits saved with no unit (scopeUnit null): those judge every reading,
+	// and a unit would take them off the others. Without a current answer
+	// about the reading on the dial (not reporting, or a preview built for
+	// the reading before it) nothing is staged and any stamp already saved
+	// stays. Opening, a tick or a preview writes nothing.
 	if (hw.kind === "dial" && document.getElementById("f-warn") !== null) {
 		const dialUnitStage = useSettings("alertDisplayUnit", undefined, null, false);
 		const dialUnitProofStage = useSettings("alertDisplayUnitFor", undefined, null, false);
@@ -4795,7 +4797,7 @@
 				const ra = effective?.readingAlert;
 				const key = hw.state.settings.readingKey;
 				const current = ra !== undefined && ra !== null && typeof key === "string" && ra.key === key;
-				const unit = !current ? undefined : id === "f-hyst" ? effective.alert.unit : ra.legacyUnit;
+				const unit = !current ? undefined : id !== "f-hyst" ? ra.legacyUnit : effective.alert.scopeUnit === null ? undefined : effective.alert.unit;
 				if (typeof unit === "string" && hw.state.settings.alertDisplayUnit !== unit) dialUnitStage[1](unit);
 				const stamp = typeof unit === "string" && hw.state.settings[input.dataset.setting] === input.value ? dialUnitProofSave : dialUnitProofStage;
 				if (typeof unit === "string" || model.provenDisplayUnit(hw.state.settings) !== undefined) stamp[1](model.alertStampProof(hw.state.settings, input.dataset.setting, input.value));

@@ -208,7 +208,8 @@ describe("every number of a reading with a format follows it", () => {
 		const left = scene({ style: "trend", readout: "left", series: PAIR, bands: [band] }, { formats: FORMATS }).texts;
 		assert.ok(left.includes("14.88") && left.includes("0.45") && !byteUnits(left).includes("MB"), left.join(" | "));
 		const compare = scene({ style: "compare", series: PAIR, bands: [band] }, { formats: FORMATS }).texts;
-		assert.ok(compare.includes("4090 free 14.88 GB") && compare.includes("3060 free 0.45 GB"), compare.join(" | "));
+		// 453 MB is under its 1,000 MB critical limit, so its value stands apart in the alert color.
+		assert.ok(compare.includes("4090 free 14.88 GB") && compare.includes("3060 free") && compare.includes("0.45 GB"), compare.join(" | "));
 		const lanes = scene({ style: "lanes", series: PAIR, overlays: { minmax: true, axes: true }, bands: [band] }, { formats: FORMATS }).texts;
 		assert.ok(lanes.includes("14.88 GB") && lanes.includes("0.45 GB") && lanes.includes("0.45GB to 12.10GB") && lanes.includes("3060 free (crit 1.00GB)"), lanes.join(" | "));
 		assert.ok(!byteUnits(lanes).includes("MB"), lanes.join(" | "));

@@ -25,7 +25,7 @@ import { alignedNow, blendOver, buildStripScene, historyWidthFor, renderLogical,
 import { ciede2000, hexToLab } from "../src/ui/color-difference";
 import { DIAL_BACKGROUNDS, dialTextColors, dialTextPalette, lookOn, type DialBackground } from "../src/ui/dial-background";
 import { GLASS_INK_OPACITY, GLASS_OPACITY, TINT_OPACITY } from "../src/ui/glass";
-import { contrastRatio, luminance, mixToward, noDimmerThan, readableColor, readableValueColor } from "../src/ui/text-colors";
+import { contrastRatio, luminance, mixToward, noDimmerThan, readableColor, readableColorAtHue, readableValueColor } from "../src/ui/text-colors";
 import { stripConfigOf, stripPaneOf, type StripConfigV1, type StripPaneV1, type StripStyle } from "../src/strip/settings";
 import { CORE_DIM, TILE_VEIL, tileRampAt } from "../src/strip/tiles";
 import { sliceStrip } from "../src/strip/slicer";
@@ -338,6 +338,74 @@ describe("overlays, badges and values", () => {
 		assert.ok(textsOf(scene({ style: "trend", series: [] }).prims).includes("Choose readings in the dial settings"));
 		assert.ok(textsOf(scene({ style: "compare", series: flat() }).prims).includes("Compare needs a second reading"));
 		assert.ok(textsOf(scene({ style: "lanes", series: flat() }).prims).includes("Lanes needs a second reading"));
+	});
+});
+
+describe("a value past its own limit now takes the alert color, on every graph", () => {
+	/** The alert colors scene() passes, as Meters, Events and the bands draw
+	 * them. A row's word may be a hair lighter; 3 dE00 is still that color. */
+	const ALERT = { warn: "#FFB000", crit: "#FF3B30" };
+	const reads = (fill: string): string => (ciede2000(fill, ALERT.crit) < 3 ? "crit" : ciede2000(fill, ALERT.warn) < 3 ? "warn" : "calm");
+	const wave = (at: (f: number) => number, unit = "°C") => ({ windowMs: 300_000, widthPx: WIDTH, unit, value: at });
+	// The hot reading rose from 50 to 96; the other one stays at 41.
+	const hot = (now = 96): StripSeriesInput => series("hot", "°C", wave((f) => 50 + (now - 50) * f), { name: "Hot Spot", current: now });
+	const cool = series("cool", "°C", wave(() => 41), { name: "Board", current: 41 });
+	const BANDS = (warn: number, crit: number, below = false): unknown[] => [{ key: "hot", warn, crit, below }];
+	/** The color of the text that prints `value`, alone or after its unit or name. */
+	const fillOf = (prims: readonly Prim[], value: string): string => {
+		const found = prims.filter((p): p is TextPrim => p.k === "text" && p.layer === "rows" && new RegExp(`(^| )${value.replace(".", "\\.")}( °C)?$`).test(p.text));
+		assert.equal(found.length, 1, `one text prints ${value}: ${textsOf(prims).join(" | ")}`);
+		return (found[0] as TextPrim).fill;
+	};
+	const STYLES = ["trend", "area", "compare", "lanes", "heat"] as const;
+	const drawn = (style: (typeof STYLES)[number], bands: unknown[], first = hot(), opts: { cursor?: number; highlight?: number } = {}): readonly Prim[] => {
+		const { input } = scene({ style, series: style === "heat" || style === "area" ? [first] : [first, cool], bands, encoders: 6, ...(opts.cursor === undefined ? {} : { cursor: opts.cursor }) });
+		return buildStripScene({ ...input, panes: [{ ...(input.panes[0] as StripPaneInput), highlight: opts.highlight ?? 0 }] }).prims;
+	};
+
+	for (const style of STYLES) {
+		it(`${style}: warn and critical color the value, and only the reading they belong to`, () => {
+			const calm = fillOf(drawn(style, BANDS(97, 99)), "96.0");
+			assert.equal(reads(calm), "calm");
+			for (const [level, bands] of [["warn", BANDS(90, 99)], ["crit", BANDS(80, 90)]] as const) {
+				const prims = drawn(style, bands);
+				assert.equal(reads(fillOf(prims, "96.0")), level);
+				if (style !== "area" && style !== "heat") assert.equal(fillOf(prims, "41.0"), fillOf(drawn(style, BANDS(97, 99)), "41.0"), "the other reading keeps its color");
+			}
+		});
+
+		it(`${style}: a limit passed earlier in the window, or a lower limit not reached, colors nothing; a lower limit reached does`, () => {
+			const cooled = series("hot", "°C", wave((f) => (f < 0.5 ? 96 : 52)), { name: "Hot Spot", current: 52 });
+			assert.equal(fillOf(drawn(style, BANDS(80, 90), cooled), "52.0"), fillOf(drawn(style, [], cooled), "52.0"));
+			assert.equal(fillOf(drawn(style, BANDS(40, 30, true), cooled), "52.0"), fillOf(drawn(style, [], cooled), "52.0"));
+			assert.equal(reads(fillOf(drawn(style, BANDS(60, 55, true), cooled), "52.0")), "crit");
+		});
+
+		it(`${style}: a status word is never an alert`, () => {
+			const stopped = { ...hot(), state: "stale" as const, current: undefined };
+			for (const p of drawn(style, BANDS(80, 90), stopped)) if (p.k === "text" && p.text.includes("stale")) assert.equal(reads(p.fill), "calm");
+		});
+	}
+
+	it("inspecting, the value at the cursor is judged, not the one now", () => {
+		// 100 buckets back of 600 is five sixths of the way: 50 + 46 * 5 / 6 = 88.
+		const at = (bands: unknown[]): string => {
+			const prims = drawn("trend", bands, hot(), { cursor: 100 });
+			const value = textsOf(prims).find((t) => /^8[78]\.\d$/.test(t)) as string;
+			return fillOf(prims, value);
+		};
+		assert.equal(reads(at(BANDS(80, 95))), "warn", "88 at the cursor is past warn, 96 now is past critical");
+		assert.equal(reads(at(BANDS(90, 95))), "calm");
+	});
+
+	it("in the names row a value past its limit stands in the alert color after a name that keeps its own", () => {
+		// The cool reading is highlighted, so the hot one's value is in the row.
+		const prims = drawn("trend", BANDS(80, 90), hot(), { highlight: 1 });
+		assert.equal(reads(fillOf(prims, "96.0")), "crit");
+		const name = prims.find((p): p is TextPrim => p.k === "text" && p.text === "Hot Spot");
+		assert.ok(name !== undefined && reads(name.fill) === "calm", "the name keeps its word color");
+		const compare = drawn("compare", BANDS(80, 90));
+		assert.ok(textsOf(compare).includes("Hot Spot") && textsOf(compare).includes("Board 41.0"), textsOf(compare).join(" | "));
 	});
 });
 
@@ -928,12 +996,16 @@ function pastLimits(c: FixtureCase, level: "warn" | "crit"): FixtureCase {
 	return { id: `${c.id}-${level}`, input: { ...c.input, config: next, panes: c.input.panes.map((p, i) => ({ ...p, bands: stripBandsFor(next.panes[i as 0 | 1], p.series, { fahrenheit: next.fahrenheit, decimals: next.decimals }) })) } };
 }
 /** The surfaces a look's words sit on: the look's (Glass's hardest panel,
- * the art's ceiling, else the theme background) and the one the words on
- * the rows over a graph are lifted on (RowText.surface). */
-function surfacesOf(theme: string, background: DialBackground): { look: string; rows: string } {
+ * the art's ceiling, else the theme background), the one the words on the
+ * rows over a graph are lifted on (RowText.surface), and the weakest pixel
+ * the rows' edge can lay beside a letter, which an alert color there is held
+ * to: 7/8 of the edge over pure white, or pure black for Paper's dark words
+ * (test/strip-overlay-text.test.ts holds every row word to it). */
+function surfacesOf(theme: string, background: DialBackground): { look: string; rows: string; beside: string } {
 	const palette = resolvePalette(themes, theme, null, "normal");
 	const light = luminance(palette.value) > luminance(palette.bg);
-	return { look: dialTextPalette(lookOn(background, palette), palette).bg, rows: blendOver(palette.bg, ROW_SURFACE_OPACITY, light ? "#FFFFFF" : "#000000") };
+	const under = light ? "#FFFFFF" : "#000000";
+	return { look: dialTextPalette(lookOn(background, palette), palette).bg, rows: blendOver(palette.bg, ROW_SURFACE_OPACITY, under), beside: blendOver(light ? "#000000" : palette.bg, 7 / 8, under) };
 }
 
 describe("alert colors read on the surface they sit on", () => {
@@ -942,8 +1014,9 @@ describe("alert colors read on the surface they sit on", () => {
 	// Meters and Events. Each frame is drawn twice, the second
 	// time with other alert colors, and the words whose fill moved are the
 	// alert-colored ones. A word on the rows over the graph is held to the
-	// surface the rows lift on; every other word sits on the look's surface
-	// (Glass's hardest panel, the art's ceiling, else the theme background).
+	// worst pixel of the edge it stands in; every other word sits on the
+	// look's surface (Glass's hardest panel, the art's ceiling, else the
+	// theme background).
 	const ALL = ALERT_THEMES;
 	const LOOKS = ALERT_LOOKS;
 	const STYLES = ALERT_STYLES;
@@ -958,13 +1031,13 @@ describe("alert colors read on the surface they sit on", () => {
 		...(["auto", "rows", "now", "spread"] as const).map((view) => ({ site: "group", c: groupFixture({ n: 16, view, background, theme, limits: { warn: 60, crit: 75 } }) }))
 	];
 	/** A frame's alert-colored words, each with the surface it sits on. */
-	const alertWords = (input: StripSceneInput, surfaces: { look: string; rows: string }): { p: TextPrim; surface: string }[] => {
+	const alertWords = (input: StripSceneInput, surfaces: { look: string; beside: string }): { p: TextPrim; surface: string }[] => {
 		const drawn = buildStripScene(input).prims;
 		const other = buildStripScene({ ...input, alertColors: OTHER }).prims;
 		assert.equal(other.length, drawn.length, "the alert colors move no primitive");
 		return drawn.flatMap((p, i) => {
 			const q = other[i];
-			return p.k === "text" && q?.k === "text" && p.fill !== q.fill ? [{ p, surface: p.layer === "rows" ? surfaces.rows : surfaces.look }] : [];
+			return p.k === "text" && q?.k === "text" && p.fill !== q.fill ? [{ p, surface: p.layer === "rows" ? surfaces.beside : surfaces.look }] : [];
 		});
 	};
 
@@ -1143,15 +1216,15 @@ describe("an alert color never reads as another color the strip draws", () => {
 		return { alert, other, washes };
 	};
 	/** The forms an alert color takes on a look, by name: the color itself,
-	 * lifted for a row's word, and a Group Now
-	 * column (78 %). */
+	 * the same held to the floor on the edge for a row's word, and a Group
+	 * Now column (78 %). */
 	const alertFormsOf = (theme: string, background: DialBackground): Map<string, string> => {
-		const { look, rows } = surfacesOf(theme, background);
+		const { look, beside } = surfacesOf(theme, background);
 		const colors = stripLookOf(stripConfigOf({ theme, background })).alertColors;
 		const out = new Map<string, string>();
 		for (const level of ["warn", "crit"] as const) {
 			const c = colors[level];
-			for (const [name, color] of [[`${level} column`, over(c, GROUP_BAR_OPACITY, look)], [`${level} on the rows`, readableValueColor(c, rows)], [level, c]] as const) out.set(color, name);
+			for (const [name, color] of [[`${level} column`, over(c, GROUP_BAR_OPACITY, look)], [`${level} on the rows`, readableColorAtHue(c, beside, 4.5)], [level, c]] as const) out.set(color, name);
 		}
 		return out;
 	};
@@ -1255,9 +1328,10 @@ describe("an alert color never reads as another color the strip draws", () => {
 			// Paper's warn #915C08 is 16.1 dE00 from the lifted yellow on the
 			// theme background (as before this test); on Glass's Paper panel no
 			// dark amber at 4.5:1 stands 20 from the olive yellow, Paper's dark
-			// words and crit at once.
+			// words and crit at once; darkened to 4.5:1 on the rows' edge it is
+			// 19 from Paper's brown unit words.
 			why: "on Paper the lifted yellow and Paper's dark words are olive and brown, as dark as warn must be",
-			holds: (p) => p.theme === "paper" && p.alert.startsWith("warn") && (sourceOf(p.other) === "yellow" || (p.background === "glass" && /^(accent|value|label|unit|badge|rows unit|rows label|rows value|muted|whisker|median|theme background|track)$/.test(sourceOf(p.other))))
+			holds: (p) => p.theme === "paper" && p.alert.startsWith("warn") && (sourceOf(p.other) === "yellow" || ((p.background === "glass" || p.alert === "warn on the rows") && /^(accent|value|label|unit|badge|rows unit|rows label|rows value|muted|whisker|median|theme background|track)$/.test(sourceOf(p.other))))
 		},
 		{
 			// tiles.ts TILE_RAMP: the Tiles lines and fills take one fixed ramp
@@ -1600,6 +1674,7 @@ describe("the Y scale: calm Auto, typed ends kept as typed, the unit stamp", () 
 		const past = scene({ style: "trend", encoders: 6, scale: stamp({ min: 30, max: 35 }, "°C"), series: [reading("gpu", "°C", () => 36)] });
 		assert.equal(ends(past.prims)[0]?.fill, readableValueColor(palette.accent, surface));
 		const alert = scene({ style: "trend", encoders: 6, scale: stamp({ min: 30, max: 35 }, "°C"), bands: [{ key: "gpu", crit: 35.5 }], series: [reading("gpu", "°C", () => 36)] });
-		assert.equal(ends(alert.prims)[0]?.fill, readableValueColor("#FF3B30", surface));
+		const fill = ends(alert.prims)[0]?.fill as string;
+		assert.ok(ciede2000(fill, "#FF3B30") < 3, `${fill} reads as the alert color, as the value beside it does`);
 	});
 });

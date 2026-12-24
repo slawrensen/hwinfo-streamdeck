@@ -34,7 +34,11 @@
  * Lanes pane, when a lane with Scale and grid off asks for six ticks (its
  * line on a tighter scale; every id checked to name lanes), and for the 66
  * scenes with a Trend of two, when the names row stopped repeating the value
- * shown large (the names after it and their chips move left, nothing else);
+ * shown large (the names after it and their chips move left, nothing else),
+ * and on 2026-12-24 for the 128 scenes with an Area or a Heat pane, whose
+ * reading stands past its warn limit, when a value past its own limit took
+ * the alert color on every graph (that value's fill, nothing else; compared
+ * primitive by primitive with the commit before);
  * never regenerate it to make a change pass.
  */
 import assert from "node:assert/strict";

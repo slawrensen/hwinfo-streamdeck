@@ -367,9 +367,16 @@ export type RowText = {
 	readonly edge: string;
 	/** The surface the colors are lifted on. */
 	readonly surface: string;
+	/** The weakest pixel beside a letter: EDGE_SHARE of the edge over pure
+	 * white, or pure black for Paper. What an alert color is held to. */
+	readonly beside: string;
 	readonly text: TextColors;
 	readonly custom: boolean;
 };
+
+/** The least share of the edge color in a pixel it lays beside a letter
+ * (three stacked layers of half or more). */
+const EDGE_SHARE = 7 / 8;
 
 /** The opacity of the theme background in the surface the row words'
  * colors are lifted on (RowText): the lowest at which every theme's light
@@ -403,11 +410,12 @@ function rowTextOf(palette: Palette, text: TextColors, settings: TextSettings): 
 	const light = luminanceOf(palette.value) > luminanceOf(palette.bg);
 	const surface = blendOver(palette.bg, ROW_SURFACE_OPACITY, light ? "#FFFFFF" : "#000000");
 	const edge = haloRingColor(palette);
+	const beside = blendOver(edge, EDGE_SHARE, light ? "#FFFFFF" : "#000000");
 	const custom = appliedTextMode(settings) === "custom";
-	if (custom) return { edge, surface, text, custom };
+	if (custom) return { edge, surface, beside, text, custom };
 	const unit = readableValueColor(text.unit, surface);
 	const lifted: TextColors = { value: readableValueColor(text.value, surface), unit, label: noDimmerThan(readableValueColor(text.label, surface), unit, surface), badge: readableValueColor(text.badge, surface) };
-	return { edge, surface, text: lifted, custom };
+	return { edge, surface, beside, text: lifted, custom };
 }
 
 /** The surface a look's words sit on: Glass's hardest panel, the art's
@@ -773,9 +781,24 @@ export class SceneBuilder {
 	}
 
 	/** A value's or a mark's own color on a row: lifted to the numeric
-	 * floor on the rows' surface (an alert color included). */
+	 * floor on the rows' surface. */
 	onRows(color: string): string {
 		return readableValueColor(color, this.look.rows.surface);
+	}
+
+	/** An alert color on a row: the one Meters, Events and the bands draw,
+	 * held at its own hue to the floor on the edge its letters stand in (a
+	 * hair lighter on the dark themes, darker on Paper). The lift onRows
+	 * gives would turn red into a pale pink among pale words. */
+	alertOnRows(level: "warn" | "crit"): string {
+		return readableColorAtHue(this.alertColors[level], this.look.rows.beside, 4.5);
+	}
+
+	/** A value's color on a row: the alert color while it is past its own
+	 * reading's limit (levelOf, as Meters and Events judge it), else `color`. */
+	valueOnRows(f: PaneFrame, d: SeriesDraw, value: number, color: string): string {
+		const level = this.levelOf(f, d, value);
+		return level === null ? this.onRows(color) : this.alertOnRows(level);
 	}
 
 	/**
@@ -1008,7 +1031,8 @@ export class SceneBuilder {
 	}
 
 	/** The current value (or a status word) right-aligned on the top row, at
-	 * `size`. Returns its left edge; with `dry`, draws nothing. */
+	 * `size`, in `color` until it is past its limit (valueOnRows). Returns its
+	 * left edge; with `dry`, draws nothing. */
 	currentValue(f: PaneFrame, draw: SeriesDraw | undefined, value: number | undefined, color: string, size = VALUE_SIZE, dry = false): number {
 		const pane = f.pane;
 		if (!pane.overlays.current || draw === undefined) return f.right - PAD;
@@ -1024,7 +1048,7 @@ export class SceneBuilder {
 			if (!dry) this.rowText(x, TOP_BASELINE, "end", LABEL_SIZE, 600, t.unit, m.unitText);
 			x -= widthOf(m.unitText, LABEL_SIZE, 600) + 4;
 		}
-		if (!dry) this.rowText(x, TOP_BASELINE, "end", size, 700, this.onRows(color), m.valueText);
+		if (!dry) this.rowText(x, TOP_BASELINE, "end", size, 700, this.valueOnRows(f, draw, value as number, color), m.valueText);
 		return x - widthOf(m.valueText, size, 700);
 	}
 
@@ -1037,10 +1061,11 @@ export class SceneBuilder {
 	 * is never cut mid-word. Only when chips and values alone cannot fit
 	 * does an item go, whole, from the end. `bright` names the item whose
 	 * value draws in its reading's own color (the highlighted reading when
-	 * no large value stands at the right). Returns whether every item kept
-	 * a name; with `dry`, draws nothing.
+	 * no large value stands at the right); a value `levelOf` finds past its
+	 * limit draws in the alert color, on any item. Returns whether every item
+	 * kept a name; with `dry`, draws nothing.
 	 */
-	legend(f: PaneFrame, draws: readonly SeriesDraw[], highlight: number, limit: number, extra?: (d: SeriesDraw) => string, opts: { readonly bright?: number; readonly dry?: boolean } = {}): boolean {
+	legend(f: PaneFrame, draws: readonly SeriesDraw[], highlight: number, limit: number, extra?: (d: SeriesDraw) => string, opts: { readonly bright?: number; readonly dry?: boolean; readonly levelOf?: (d: SeriesDraw) => "warn" | "crit" | null } = {}): boolean {
 		if (!f.pane.overlays.legend || draws.length === 0) return true;
 		const t = this.rowColors;
 		const chipW = draws.length > 1 ? CHIP + 4 : 0;
@@ -1095,12 +1120,13 @@ export class SceneBuilder {
 			if (opts.dry === true) return;
 			if (chipW > 0) this.rect("rows", x, TOP_BASELINE - CHIP - 1, CHIP, CHIP, `fill="${it.d.color}"`);
 			const fill = it.d.index === highlight ? t.label : t.unit;
-			if (opts.bright === it.d.index && it.suffix !== "" && name !== "") {
-				// The name in its word color, the value in its reading's color.
+			const level = noRoomOf(it.d) ? null : (opts.levelOf?.(it.d) ?? null);
+			const own = level !== null ? this.alertOnRows(level) : opts.bright === it.d.index ? this.onRows(it.d.color) : undefined;
+			if (own !== undefined && it.suffix !== "") {
+				// The name in its word color, the value after it in its own.
 				this.rowText(x + chipW, TOP_BASELINE, "start", LABEL_SIZE, 600, fill, name);
-				this.rowText(x + chipW + widthOf(`${name} `, LABEL_SIZE, 600), TOP_BASELINE, "start", LABEL_SIZE, 600, this.onRows(it.d.color), it.suffix);
-			} else if (opts.bright === it.d.index && it.suffix !== "") this.rowText(x + chipW, TOP_BASELINE, "start", LABEL_SIZE, 600, this.onRows(it.d.color), it.suffix);
-			else if (text !== "") this.rowText(x + chipW, TOP_BASELINE, "start", LABEL_SIZE, 600, fill, text);
+				this.rowText(x + chipW + (name === "" ? 0 : widthOf(`${name} `, LABEL_SIZE, 600)), TOP_BASELINE, "start", LABEL_SIZE, 600, own, it.suffix);
+			} else if (text !== "") this.rowText(x + chipW, TOP_BASELINE, "start", LABEL_SIZE, 600, fill, text);
 		});
 		return complete;
 	}
@@ -1301,7 +1327,7 @@ export class SceneBuilder {
 		const ordered = [...draws.filter((d) => d.index === highlight), ...draws.filter((d) => d.index !== highlight)];
 		const colorOf = (d: SeriesDraw): string => {
 			const level = this.levelOf(f, d, this.reading(f, d));
-			return this.onRows(level !== null ? this.alertColors[level] : d.color);
+			return level !== null ? this.alertOnRows(level) : this.onRows(d.color);
 		};
 		const past = (side: "hi" | "lo"): SeriesDraw | undefined =>
 			ordered.find((d) => {
@@ -1933,6 +1959,7 @@ export class SceneBuilder {
 			return this.reading(f, d);
 		};
 		const values = new Map(drawable.map((d) => [d.index, valueOf(d)]));
+		const levelOf = (d: SeriesDraw): "warn" | "crit" | null => this.levelOf(f, d, values.get(d.index));
 		// A data unit picks its size step (k, M, G) per value, so each value
 		// carries its own unit word, always: a bare "2.00" beside "640" would
 		// read as the same step. Two units do too. One plain unit is shown
@@ -1960,7 +1987,7 @@ export class SceneBuilder {
 		};
 		// Compare's values share one scale, and its top end says the unit.
 		if (style === "compare") {
-			this.legend(rows, draws, highlight, f.right - PAD, shown);
+			this.legend(rows, draws, highlight, f.right - PAD, shown, { levelOf });
 			return;
 		}
 		const color = highlightDraw?.color ?? this.look.text.value;
@@ -1976,10 +2003,10 @@ export class SceneBuilder {
 		const valueLeft = this.currentValue(f, highlightDraw, value, color, VALUE_SIZE, true);
 		if (this.legend(rows, draws, highlight, valueLeft - 10, beside, { dry: true })) {
 			this.currentValue(f, highlightDraw, value, color);
-			this.legend(rows, draws, highlight, valueLeft - 10, beside);
+			this.legend(rows, draws, highlight, valueLeft - 10, beside, { levelOf });
 			return;
 		}
-		this.legend(rows, draws, highlight, unitWord(f.right - PAD), shown, { bright: highlight });
+		this.legend(rows, draws, highlight, unitWord(f.right - PAD), shown, { bright: highlight, levelOf });
 	}
 
 	/**
@@ -2153,7 +2180,7 @@ export class SceneBuilder {
 					const m = this.formatOf(d, live);
 					return f.pane.overlays.unit && m.unitText !== "" ? `${m.valueText} ${m.unitText}` : m.valueText;
 				})();
-				this.rowText(right, headerY, "end", headerSize, 700, d.input.state === "ok" && live !== undefined ? this.onRows(d.color) : t.unit, shown);
+				this.rowText(right, headerY, "end", headerSize, 700, d.input.state === "ok" && live !== undefined ? this.valueOnRows(f, d, live, d.color) : t.unit, shown);
 				right -= widthOf(shown, headerSize, 700) + 8;
 			}
 			if (ticks !== null && scale !== null) {

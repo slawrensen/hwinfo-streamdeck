@@ -68,8 +68,10 @@ import { sliceScene, sliceStrip, type StripSlices } from "../src/strip/slicer";
  * drawings, every one a Trend, Area or Heat pane on values only; compared case
  * by case against the frame before). An eleventh, the same day: the readings of
  * values only spread across the pane (40 of the 392, every values-only pane in
- * the corpus and no other). */
-const FRAME_DIGEST = "06f803e6e1ffe12ec1ab3dc086df03267d30cc2cca16afe474bcdd77d8046911";
+ * the corpus and no other). A twelfth, on 2026-12-24: a value past its own
+ * limit takes the alert color on every graph (24 of the 392, the Area and
+ * Heat panes whose reading stands past warn; its fill alone). */
+const FRAME_DIGEST = "2b59d2ec08d98988cbe3c7d625709f7a591019201ba950e9e91d4e1887d6ac4c";
 
 /** Some columns with a non-finite field, which binning skips. */
 function withNaN(view: HistoryView, every: number): HistoryView {

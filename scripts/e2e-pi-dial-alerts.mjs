@@ -26,7 +26,8 @@
 //   stamp     a Warn at or Critical at edit writes alertDisplayUnit in the
 //             same write (the unit the plugin compares them in), an edit on
 //             a °F dial keeps a °C stamp, and with no reading reporting the
-//             number goes alone
+//             number goes alone; with a reading of another unit on the dial,
+//             the same Warn at typed again moves the limits to it
 //   gestures  Snooze alerts is offered on every push and touch gesture and
 //             writes exactly that gesture's field
 //   control   the Control key offers both snooze commands and shows its
@@ -41,6 +42,8 @@ import { launch } from "./lib/cdp.mjs";
 import { makeCheck, sleep } from "./lib/e2e-common.mjs";
 import { FUTURE_BLOB } from "./lib/pi-fixtures.mjs";
 import { startPiSim } from "./lib/pi-sim.mjs";
+import { stepDialAlerts } from "../src/alerts/dial.ts";
+import { AlertStore } from "../src/alerts/store.ts";
 
 const failures = [];
 const check = makeCheck((name) => failures.push(name));
@@ -274,6 +277,26 @@ try {
 	before = structuredClone(sim.settings);
 	await typeInto("f-warn", "70");
 	check("stamp: with no reading reporting, the edit writes the number alone", same(changedKeys(before, lastWrite() ?? {}), ["warnValue"]), JSON.stringify(changedKeys(before, lastWrite() ?? {})));
+
+	// Typed for °C, with a reading in % on the dial.
+	const temp = sim.snapshot.readings.find((r) => r.key === gpu);
+	const usage = sim.snapshot.readings.find((r) => r.unit === "%");
+	const past = String(Math.floor(Math.min(temp.value, usage.value)) - 1); // both are past it
+	const levels = () => {
+		const view = stepDialAlerts(new AlertStore(), "dial", sim.settings, { state: "ok", source: "shared-memory", snapshot: sim.snapshot }, 0);
+		return [gpu, usage.key].map((key) => view.get(key)?.level);
+	};
+	const typedForTemp = { readingKey: usage.key, rotationKeys: [gpu, usage.key], warnValue: past, alertUnit: "°C", alertDisplayUnit: "°C", alertDisplayUnitFor: { warn: past } };
+	await open("dial-configured", { settings: typedForTemp });
+	await expandAlerts();
+	check("stamp: limits typed for °C judge the temperature alone", same(levels(), ["warn", "normal"]), JSON.stringify(levels()));
+	before = structuredClone(sim.settings);
+	await typeInto("f-warn", past);
+	sim.pushPreview();
+	await sleep(250);
+	const movedLine = await b.evaluate(`document.querySelector('[data-summary="alerts"]')?.textContent ?? null`);
+	check("stamp: the same Warn at typed again there moves the limits to that reading, in one write", sim.writes.length === 1 && same(changedKeys(before, sim.settings), ["alertDisplayUnit"]) && sim.settings.alertDisplayUnit === "%" && same(levels(), ["normal", "warn"]), JSON.stringify({ writes: sim.writes.length, unit: sim.settings.alertDisplayUnit, levels: levels() }));
+	check("stamp: and the Alerts line says so", movedLine === `Warn ≥ ${past} % · % readings only · warning now`, String(movedLine));
 
 	// ---- gestures ----------------------------------------------------------
 	const offered = [];

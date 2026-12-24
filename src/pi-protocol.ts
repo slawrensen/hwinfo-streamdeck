@@ -17,7 +17,7 @@ import { previewDetailPage, type DetailPreviewDraft } from "./detail/placement";
 import { deviceCapabilities } from "./devices";
 import { buildSupportReport } from "./diagnostics";
 import { handleEditorRequest } from "./editors/editor-runtime";
-import type { Reading } from "./hwinfo/types";
+import type { HwinfoUnavailableReason, Reading } from "./hwinfo/types";
 import { t } from "./i18n";
 import { panelFolds, panelKindOf } from "./panel-folds";
 import type { SensorSnapshot } from "./hwinfo/types";
@@ -31,7 +31,7 @@ import { formatMeasurement, formatStat, type MeasureOptions } from "./ui/measure
 import { fixedUnitsFor, measureFor } from "./ui/reading-format";
 import { ownLooksCount } from "./ui/shared-looks";
 import { formatFallbackOf, type DialStatView, type FormatFallback } from "./ui/reading-format-fit";
-import { statusSentence } from "./ui/state-screens";
+import { statusDialText, statusSentence } from "./ui/state-screens";
 import { appliedTextMode, parseTextSettings, resolveTextColors } from "./ui/text-colors";
 import { effectiveTextFor, effectiveThemeFor, getDataUnits, getDeckTheme, measureOptionsFrom, typeAccentsEnabled } from "./ui/theme-store";
 import { loadThemes, resolvePalette } from "./ui/themes";
@@ -112,6 +112,11 @@ type PreviewPayload = {
 	/** Active data source ("shared-memory" | "gadget"); absent when unavailable. */
 	source?: string;
 	hint: string;
+	/** What a face says first while the data is not current ("Start HWiNFO",
+	 * "Not updating"); absent while it is. The panel's state line uses it. */
+	title?: string;
+	/** Why there is no data; the panel offers what helps against it. */
+	reason?: HwinfoUnavailableReason;
 	/** The preview line exactly as the face would show it: value and stats
 	 * formatted with the action's effective settings, colored by its resolved
 	 * theme and Text setting. Absent when nothing valid is selected or the
@@ -485,6 +490,9 @@ export function buildPreview(status: PollerStatus, settings: PreviewSettings | u
 		hint: statusSentence(status),
 		missing: false
 	};
+	const face = statusDialText(status);
+	if (face !== null) payload.title = face.title;
+	if (status.state === "unavailable") payload.reason = status.reason;
 	if (extras.context !== undefined) {
 		payload.context = extras.context;
 	}

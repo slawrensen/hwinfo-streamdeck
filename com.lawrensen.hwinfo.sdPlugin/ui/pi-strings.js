@@ -34,6 +34,17 @@
 					"readings": "Readings",
 					"allKeysAnd": "All keys and dials"
 				},
+				"guide": {
+					"sensorMissing": "Sensor missing",
+					"sharedMemoryOff": "Shared Memory off",
+					"pickAnother": "{state}. Search to pick another",
+					"checkAgain": "Check again",
+					"allSetupSteps": "All setup steps",
+					"openHwinfo": "Open HWiNFO.",
+					"tickSharing": "In its Settings, tick Shared Memory Support.",
+					"goesOn": "This panel goes on by itself when readings arrive.",
+					"sourceOff": "This reading comes from Shared Memory, which HWiNFO is not sharing now. Turn Shared Memory Support on again, or link it to a Gadget reading."
+				},
 				"strip": {
 					"strip": "Strip",
 					"layout": "Layout",

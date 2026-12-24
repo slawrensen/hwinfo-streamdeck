@@ -22,6 +22,9 @@
 	const { streamDeckClient, useSettings, useGlobalSettings } = SDPIComponents;
 	const hw = hwShell;
 	const model = hw.model;
+	/** A panel string (ui/pi-strings.js), or the English written here when
+	 * that script is not loaded (the unit suites). */
+	const T = (key, english, params = {}) => (typeof hwT === "function" ? hwT(key, english, params) : english.replace(/\{(\w+)\}/g, (whole, name) => (Object.hasOwn(params, name) ? String(params[name]) : whole)));
 
 	const galleryEl = document.getElementById("theme-gallery");
 	const rotationSetEl = document.getElementById("rotation-set"); // dial PI only
@@ -3187,7 +3190,7 @@
 				// The box is 198 px wide at the shipped panel width, so the cue is
 				// short enough to read whole and the title carries the rest.
 				searchEl.value = "";
-				searchEl.placeholder = "Saved reading not found. Search to pick another";
+				searchEl.placeholder = T("pi.guide.pickAnother", "{state}. Search to pick another", { state: model.missingWord(selectedKey, treeSource) });
 				searchEl.title = "The reading saved here is not in HWiNFO's current list. Search to pick another.";
 				searchEl.classList.add("missing");
 			} else if (selectedKey !== "" && tree !== null) {
@@ -4967,8 +4970,6 @@
 		const accentSetting = keyPanel ? "keyAccentWords" : "dialAccentWords";
 		const starsSetting = keyPanel ? "keyStars" : "dialStars";
 		const toneSetting = keyPanel ? "keySkyColor" : "dialSkyColor";
-		// The panel catalog (ui/pi-strings.js), English where it is absent.
-		const T = (key, english) => (typeof hwT === "function" ? hwT(key, english) : english);
 		const LOOK_NAMES = { theme: "Theme", glass: "Glass", tint: "Tint", outline: "Outline", clear: "Clear", stars: "Stars", dusk: "Dusk", nebula: "Nebula" };
 		const toneText = (name) => T(`pi.keyBackground.${model.TONE_TEXT[name][0]}`, model.TONE_TEXT[name][1]);
 		let own = { look: undefined, words: undefined, stars: undefined, tone: undefined };
@@ -5612,8 +5613,6 @@
 		const scopeWordOf = () => (inStrip() ? "strip" : hw.kind === "key" ? "key" : "dial");
 		const KEPT = "\u0000kept";
 		const BYTE_ONLY = "Fixed units are for byte readings (MB, GB and similar).";
-		// The panel catalog (ui/pi-strings.js), English where it is absent.
-		const T = (key, english, params) => (typeof hwT === "function" ? hwT(key, english, params) : english.replace(/\{(\w+)\}/g, (m, name) => (Object.hasOwn(params, name) ? String(params[name]) : m)));
 		/** A row's note while the face draws its reading past its own text:
 		 * what it shows on this key or dial (the row's name line names the
 		 * reading, and the note stays one line), then the unit or the

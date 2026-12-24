@@ -10,14 +10,18 @@ import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { parsePollInterval } from "../src/poller";
+import type { HwinfoUnavailableReason, SensorSnapshot } from "../src/hwinfo/types";
+import { buildPreview, buildSensorTree, type PreviewSettings, type PreviewStrip } from "../src/pi-protocol";
+import { parsePollInterval, type PollerStatus } from "../src/poller";
 import { rotationGroupsOf } from "../src/rotation";
 import { ART_LOOKS, ART_STARS, ART_TONES, artFits, drawnStars } from "../src/ui/deck-art";
 import { PANEL } from "../src/i18n-catalog";
 import { measureFor } from "../src/ui/reading-format";
+import { missingReadingScreen, statusDialText } from "../src/ui/state-screens";
 import { CATALOGS, type PanelGroup, type PanelReading } from "./panel-catalogs";
 
 type Settings = Record<string, unknown>;
+type Status = { id: string; head: { text: string; tone: string; room?: string[] }; tone: string; lines: (string | string[])[]; actions: [string, string, string?][] };
 type Model = {
 	readingSummary(kind: string, settings: Settings, preview: unknown, labelOf: (key: string) => string | null): string;
 	displaySummary(kind: string, settings: Settings, globals: Settings, preview: unknown): string;
@@ -71,6 +75,7 @@ type Model = {
 	rolesOf(groups: unknown): { gpus: { name: string }[]; gpu: number; find: Map<string, string> };
 	offersOf(groups: unknown, options?: { gpu?: number; shown?: string[] }): { words: string; key: string; label: string; source: string }[];
 	gpuName(name: string): string;
+	statusOf(input: { kind: "key" | "dial"; settings: Settings; preview: unknown; tree: unknown; source?: unknown; silent?: boolean }): Status;
 	searchText(group: unknown, reading: unknown, find: Map<string, string>): string;
 };
 
@@ -94,12 +99,13 @@ describe("reading summary", () => {
 		assert.equal(model.readingSummary("key", {}, null, noLabel), "No reading selected");
 	});
 	it("names a missing reading only when the plugin reports it missing", () => {
-		assert.equal(model.readingSummary("key", { readingKey: "a:0:1" }, { state: "ok", missing: true }, noLabel), "Saved reading not found in HWiNFO");
+		assert.equal(model.readingSummary("key", { readingKey: "a:0:1" }, { state: "ok", missing: true }, noLabel), "Sensor missing", "the face's own words");
+		assert.equal(model.readingSummary("key", { readingKey: "f0000501:0:1000000" }, { state: "ok", missing: true, source: "gadget" }, noLabel), "Shared Memory off");
 	});
 	it("a stored rm: key reads as the plain missing line, whatever else a preview carries", () => {
 		const missing = (extra: Record<string, unknown>): string => model.readingSummary("key", { readingKey: "rm:WyJERVNLVE9QLTdRMiIsImYwMDAwNTAxIiwwLCIxMDAwMDAwIl0" }, { state: "ok", missing: true, ...extra }, noLabel);
-		assert.equal(missing({}), "Saved reading not found in HWiNFO");
-		assert.equal(missing({ remote: { state: "offline", label: "DESKTOP-A" } }), "Saved reading not found in HWiNFO");
+		assert.equal(missing({}), "Sensor missing");
+		assert.equal(missing({ remote: { state: "offline", label: "DESKTOP-A" } }), "Sensor missing");
 	});
 	it("never calls an unknown reading missing while HWiNFO is unavailable", () => {
 		const text = model.readingSummary("key", { readingKey: "a:0:1" }, { state: "unavailable", missing: false }, noLabel);
@@ -800,5 +806,101 @@ describe("the words people search by", () => {
 		assert.deepEqual(found(CATALOGS.amd, "pump").map((r) => r.label), ["PUMP SYS1", "PUMP SYS1"]);
 		assert.deepEqual(found(CATALOGS.intel, "gpu temp").filter((r) => r.unit !== "°C"), []);
 		assert.equal(found(CATALOGS.intel, "gpu usage")[0]?.label, "GPU Core Load", "the card before the processor's own graphics");
+	});
+});
+
+describe("what the panel says a key or dial needs next", () => {
+	const CPU = "f0000501:0:1000000";
+	const GONE = "e0002000:0:1000000";
+	const reading = { key: CPU, type: 1, sensorIndex: 0, id: 0x1000000, label: "CPU (Tctl/Tdie)", unit: "°C", value: 62, valueMin: 40, valueMax: 90, valueAvg: 60 };
+	const listing = (...readings: (typeof reading)[]): SensorSnapshot => ({ pollTime: 1, version: 1, revision: 1, sensors: [{ index: 0, id: 1, instance: 0, name: "CPU [#0]: Example" }], readings, byKey: new Map(readings.map((r) => [r.key, r])) });
+	const live = (source: "shared-memory" | "gadget" = "shared-memory", snapshot = listing(reading)): PollerStatus => ({ state: "ok", snapshot, source });
+	const stale = (source: "shared-memory" | "gadget"): PollerStatus => ({ state: "stale", snapshot: listing(reading), source, staleForMs: 42_000 });
+	const none = (reason: HwinfoUnavailableReason): PollerStatus => ({ state: "unavailable", reason, message: "" });
+	type Extra = { kind?: "key" | "dial"; source?: string; holding?: boolean; strip?: PreviewStrip };
+	const says = (status: PollerStatus, settings: PreviewSettings, { kind = "key", source, holding, strip }: Extra = {}): Status =>
+		model.statusOf({ kind, settings, preview: buildPreview(status, settings, kind === "key", { kind, holding, strip }), tree: buildSensorTree(status), source });
+	const box = (s: Status): string => s.lines.flat().join(" / ");
+	const offers = (s: Status): string[] => s.actions.map(([action]) => action);
+	const picked = { readingKey: CPU };
+	const steps = ["Open HWiNFO.", "In its Settings, tick Shared Memory Support."];
+	const goesOn = "This panel goes on by itself when readings arrive.";
+
+	// The audit's states, then an empty key: the header's line, the box's
+	// first line and the buttons that help.
+	const TABLE: readonly (readonly [name: string, status: PollerStatus, settings: PreviewSettings, extra: Extra, id: string, head: string, first: string | RegExp, actions: string[]])[] = [
+		["HWiNFO closed, or open with sharing never on, or Gadget with no key", none("not-running"), picked, {}, "no-data", "Start HWiNFO", "HWiNFO is closed, or it is not sharing its sensors.", ["retry", "setup"]],
+		["the same with no reading picked", none("not-running"), {}, {}, "no-data", "Start HWiNFO", "HWiNFO is closed, or it is not sharing its sensors.", ["retry", "setup"]],
+		["the 12-hour stop with no Gadget", none("disabled"), picked, {}, "no-data", "Shared Memory off", "HWiNFO says Shared Memory Support is off. Tick it again in HWiNFO's Settings. The free version stops it after 12 hours.", ["retry", "setup"]],
+		["the 12-hour stop with Auto on Gadget", live("gadget"), { readingKey: GONE }, {}, "missing", "Shared Memory off", "This reading comes from Shared Memory, which HWiNFO is not sharing now. Turn Shared Memory Support on again, or link it to a Gadget reading.", ["pair", "retry"]],
+		["busy", none("busy"), picked, {}, "no-data", "Source busy", /^The sensor source was busy/, ["retry"]],
+		["not updating", stale("shared-memory"), picked, {}, "stale", "Not updating for 42 s", /^No new Shared Memory measurements are arriving\./, ["retry"]],
+		["age unknown on Gadget", stale("gadget"), picked, {}, "stale", "Age unknown", /^Gadget freshness is unknown\./, ["retry"]],
+		["Gadget with nothing ticked", none("gadget-empty"), picked, {}, "no-data", "Tick sensors", /^The Gadget registry is present/, ["retry", "setup"]],
+		["access denied", none("access-denied"), picked, {}, "no-data", "Access denied", /^Windows denied access/, ["support", "retry"]],
+		["source error", none("invalid"), picked, {}, "no-data", "Source error", /^The sensor source could not be opened/, ["support", "retry"]],
+		["bridge failed", none("bridge-failed"), picked, {}, "no-data", "Bridge failed", /^The native HWiNFO bridge/, ["support", "retry"]],
+		["not Windows x64", none("unsupported-platform"), picked, {}, "no-data", "Needs x64 Windows", /^This plugin needs 64-bit/, ["support", "retry"]],
+		["sensor missing (gone, or listed twice and withheld)", live(), { readingKey: GONE }, {}, "missing", "Sensor missing", /^The saved reading is not in HWiNFO's current sensor list\./, ["retry", "pick"]],
+		["a Gadget reading on Shared Memory", live(), { readingKey: "g:Board:Fan" }, {}, "missing", "Sensor missing", /^The saved reading is not in/, ["retry", "pick", "pair"]],
+		["a deleted calculated reading", live(), { readingKey: "calc:AAAAAAAAAAAAAAAAAAAAAA" }, {}, "missing", "Sensor missing", /^The saved calculated reading is no longer defined/, ["pick", "calc"]],
+		["missing while not updating", stale("shared-memory"), { readingKey: GONE }, {}, "stale", "Not updating for 42 s", /^The saved reading is not in/, ["retry", "pick"]],
+		["a dial in a strip, its own reading gone", live(), { readingKey: GONE }, { kind: "dial", strip: { status: "joined", column: 0, groupId: "a", rev: 1, layout: "whole", mode: "live" } }, "ok", "Live · Shared Memory", "", []],
+		["reopening the source", live(), picked, { holding: true }, "reopening", "Reopening source · key unchanged", /^The plugin is reopening/, []],
+		["no reading while reopening", live(), {}, { holding: true }, "reopening", "Reopening HWiNFO's source", "", []],
+		["HWiNFO lists nothing", live("shared-memory", listing()), picked, {}, "missing", "Sensor missing", /HWiNFO publishes no readings right now/, ["retry", "pick"]],
+		["HWiNFO lists nothing, no reading picked", live("shared-memory", listing()), {}, {}, "no-readings", "HWiNFO ready · Shared Memory", "HWiNFO is running but publishes no readings.", ["setup"]],
+		["live on Gadget", live("gadget"), picked, {}, "info", "Live · Gadget registry", "Gadget registry: current values only, no min, max or average.", []],
+		["live", live(), picked, {}, "ok", "Live · Shared Memory", "", []],
+		["an empty key", live(), {}, {}, "empty", "HWiNFO ready · Shared Memory", "", []],
+		["an empty key on Gadget", live("gadget"), {}, {}, "empty", "HWiNFO ready · Gadget registry", "", []],
+		["an empty key while HWiNFO is not updating", stale("shared-memory"), {}, {}, "stale", "Not updating for 42 s", /^No new Shared Memory measurements/, ["retry"]],
+		["an empty Back tile, which draws its opener", live(), { detailRole: "back" } as PreviewSettings, {}, "ok", "HWiNFO ready · Shared Memory", "", []],
+		["an empty dial", live(), {}, { kind: "dial" }, "ok", "HWiNFO ready · Shared Memory", "", []]
+	];
+	for (const [name, status, settings, extra, id, head, first, actions] of TABLE) {
+		it(`${name}: ${id}, "${head}"`, () => {
+			const said = says(status, settings, extra);
+			assert.equal(said.id, id);
+			assert.equal(said.head.text, head);
+			if (typeof first === "string") assert.equal(said.lines[0] ?? "", first);
+			else assert.match(String(said.lines[0]), first);
+			assert.deepEqual(offers(said), actions);
+		});
+	}
+
+	it("no mapping gives the two steps in the box and says the panel goes on by itself", () => {
+		assert.deepEqual(says(none("not-running"), {}).lines, ["HWiNFO is closed, or it is not sharing its sensors.", steps, goesOn]);
+	});
+
+	it("a source forced to one provider says so beside every reason, and Gadget only never sends anyone to Shared Memory Support", () => {
+		const gadget = says(none("not-running"), picked, { source: "gadget" });
+		assert.match(box(gadget), /set to Gadget registry only/);
+		assert.doesNotMatch(box(gadget), /tick Shared Memory Support/);
+		assert.deepEqual(offers(gadget), ["retry", "setup", "source"]);
+		assert.match(box(says(none("not-running"), picked, { source: "shared-memory" })), /tick Shared Memory Support.*set to Shared Memory only/);
+		const off = says(live("gadget"), { readingKey: GONE }, { source: "gadget" });
+		assert.doesNotMatch(box(off), /HWiNFO is not sharing now/, "HWiNFO may well share: the setting is what stops it");
+		assert.deepEqual(offers(off), ["pair", "source"]);
+	});
+
+	it("the header says what the face says first, for every state with no value", () => {
+		const reasons: HwinfoUnavailableReason[] = ["unsupported-platform", "not-running", "busy", "gadget-empty", "access-denied", "disabled", "invalid", "bridge-failed"];
+		for (const status of [...reasons.map(none), stale("shared-memory"), stale("gadget")]) assert.ok(says(status, picked).head.text.startsWith(statusDialText(status)?.title ?? "?"));
+		assert.equal(says(live(), { readingKey: GONE }).head.text, missingReadingScreen().lines[0]);
+		assert.equal(says(live("gadget"), { readingKey: GONE }).head.text, missingReadingScreen("", true).lines.join(" ").replace(" is off", " off"));
+	});
+
+	it("a plugin that never answers is told apart from one still connecting", () => {
+		const waiting = (silent: boolean): Status => model.statusOf({ kind: "key", settings: {}, preview: null, tree: null, silent });
+		assert.deepEqual([waiting(false).id, waiting(false).head.text, waiting(false).lines], ["waiting", "Connecting to the plugin", []]);
+		assert.deepEqual([waiting(true).id, waiting(true).head.tone], ["silent", "danger"]);
+	});
+
+	it("a stopped source's age keeps the header line's room while it counts", () => {
+		const at = (staleForMs: number): Status => says({ ...(stale("shared-memory") as Extract<PollerStatus, { state: "stale" }>), staleForMs }, picked);
+		assert.equal(at(3 * 3_600_000 + 5 * 60_000).head.text, "Not updating for 3 h 5 min");
+		assert.deepEqual(at(42_000).head.room, ["Not updating for 99 h 59 min"]);
+		assert.deepEqual(at(42_000).lines, at(43_000).lines, "the live region holds still while the age counts");
 	});
 });

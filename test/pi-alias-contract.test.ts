@@ -63,7 +63,10 @@ const LINKS = [
 	{ sharedMemory: SM[1], gadget: G[1], unit: "°C", sensorType: SensorType.Temperature },
 	{ sharedMemory: SM[2], gadget: G[2], unit: "RPM", sensorType: SensorType.Fan }
 ];
-const NOT_PRESENT = "Saved reading not found. Search to pick another";
+// The panel says what the face says: a Shared Memory reading while the
+// plugin reads Gadget is off with its source, any other one is missing.
+const SOURCE_OFF = "Shared Memory off";
+const PICK_ANOTHER = "Search to pick another";
 const RESTING = "Search readings";
 
 function sample(key: string, id: number, label: string, type: SensorType, unit: string, value: number, sensorIndex = 0): Reading {
@@ -588,7 +591,6 @@ it("the preview carries the selected overview row color, and the panel shows the
 
 /** The header the shell draws from the preview (pi-shell.js renderHeader). */
 const header = (m: Mounted): { reading: string; state: string } => ({ reading: m.el("head-reading").textContent, state: m.el("head-state").textContent });
-const NOT_FOUND = "Saved reading not found";
 
 const chips = (m: Mounted, list = "rotation-set"): FakeElement[] => m.el(list).querySelectorAll(".hw-set-chip");
 const chipNames = (m: Mounted, list = "rotation-set"): string[] => chips(m, list).map((c) => c.querySelector(".hw-set-name")!.textContent);
@@ -884,9 +886,9 @@ describe("remaining PI review regressions", () => {
 		m.feed(buildSensorTree(stale));
 		m.feed(buildPreview(stale, { readingKey: "gone:0:1" }, false));
 		await m.flush();
-		assert.equal(header(m).state, NOT_FOUND);
+		assert.equal(header(m).state, "Age unknown", "the face says the data stopped before it says a reading is gone");
 		assert.match(m.el("reading-status").children[0]!.textContent, /^The saved reading is not in HWiNFO's current sensor list/);
-		assert.equal(m.el("picker-search").placeholder, NOT_PRESENT);
+		assert.equal(m.el("picker-search").placeholder, `Sensor missing. ${PICK_ANOTHER}`);
 		assert.ok(chips(m)[0]!.classList.contains("missing"));
 		const before = m.sent.length;
 		m.feed(buildPreview(status, { readingKey: "gone:0:1" }, false));
@@ -2552,9 +2554,9 @@ describe("without a usable link the editor falls back to exact keys, like the ru
 		assert.equal(buildPreview(status, { readingKey: SM[0] }, false).missing, true);
 		const m = await openPanel("dial", { readingKey: SM[0], rotationKeys: [SM[0], SM[2]], ...OVERVIEW }, status);
 		const search = m.el("picker-search");
-		assert.equal(search.placeholder, NOT_PRESENT);
+		assert.equal(search.placeholder, `${SOURCE_OFF}. ${PICK_ANOTHER}`);
 		assert.ok(search.classList.contains("missing"));
-		assert.equal(header(m).state, NOT_FOUND);
+		assert.equal(header(m).state, SOURCE_OFF);
 		assert.deepEqual(chips(m).map((c) => c.classList.contains("missing")), [true, false], "the surviving pair still resolves");
 		assert.deepEqual(chipNames(m), [SM[0], LABELS[2]]);
 		assert.equal(rotationReadings(m.store.rotationKeys as string[], SM[0], status.snapshot).length, 1);
@@ -2563,15 +2565,15 @@ describe("without a usable link the editor falls back to exact keys, like the ru
 	it("an unavailable counterpart (neither endpoint published) leaves the saved key exact and missing", async () => {
 		const status = linkedStatus([{ sharedMemory: SM[0], gadget: "g:Sample sensors:Absent", unit: "°C", sensorType: SensorType.Temperature }]);
 		const m = await openPanel("dial", { readingKey: SM[0], ...OVERVIEW }, status);
-		assert.equal(m.el("picker-search").placeholder, NOT_PRESENT);
-		assert.equal(header(m).state, NOT_FOUND);
+		assert.equal(m.el("picker-search").placeholder, `${SOURCE_OFF}. ${PICK_ANOTHER}`);
+		assert.equal(header(m).state, SOURCE_OFF);
 		assert.deepEqual(colorRows(m).map((r) => r.key), [SM[0]], "no tree group resolves, so the pick alone is listed");
 	});
 
 	it("a pair whose unit no longer matches is not an alias", async () => {
 		const status = linkedStatus([{ sharedMemory: SM[0], gadget: G[0], unit: "RPM", sensorType: SensorType.Fan }]);
 		const m = await openPanel("dial", { readingKey: SM[0], ...OVERVIEW }, status);
-		assert.equal(m.el("picker-search").placeholder, NOT_PRESENT);
+		assert.equal(m.el("picker-search").placeholder, `${SOURCE_OFF}. ${PICK_ANOTHER}`);
 		assert.equal(buildPreview(status, { readingKey: SM[0] }, false).missing, true);
 	});
 });

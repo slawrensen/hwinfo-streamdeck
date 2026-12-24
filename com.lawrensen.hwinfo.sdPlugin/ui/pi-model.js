@@ -479,6 +479,129 @@ self.hwModel = (() => {
 	/** What a typed search looks through on a reading's row. */
 	const searchText = (group, reading, find) => `${group.name} ${reading.label} ${KIND_WORDS[reading.type] ?? ""} ${find.get(reading.key) ?? ""}`.toLowerCase();
 
+	// --- what this key or dial needs next -------------------------------------
+
+	const SHARED_MEMORY_KEY = /^[0-9a-f]{1,8}:\d{1,10}:[0-9a-f]{1,8}$/i;
+	/** A Shared Memory reading while the plugin reads Gadget: its source is
+	 * off, the reading is not gone. */
+	const sourceOff = (key, source) => source === "gadget" && SHARED_MEMORY_KEY.test(key);
+	/** The face's own words for a saved reading it cannot show
+	 * (src/ui/state-screens.ts), for every place in the panel that says so. */
+	const missingWord = (key, source) => (sourceOff(key, source) ? T("pi.guide.sharedMemoryOff", "Shared Memory off") : T("pi.guide.sensorMissing", "Sensor missing"));
+
+	/** A stale Shared Memory age in words, from the plugin's evidence clock
+	 * (whole seconds). Coarser as it grows, so a long outage repaints the
+	 * header once a minute instead of every second. */
+	function ageText(ms) {
+		const s = Math.floor(ms / 1000);
+		if (s < 60) return `${s} s`;
+		const m = Math.floor(s / 60);
+		return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
+	}
+	/** The longest age ageText writes under 100 h ("99 h 59 min"): the
+	 * state line keeps its room while it counts, so a longer age does not
+	 * wrap it onto one more line. Its digits are tabular (pi.css
+	 * .hw-state), so every shorter age fits; from 100 h 10 min the age is
+	 * a digit longer. Four days and more of frozen data is past what the
+	 * room is for. */
+	const AGE_ROOM_MS = (99 * 60 + 59) * 60_000;
+
+	/** The plugin says this dial draws its part of a strip. */
+	const stripJoined = (kind, preview) => kind === "dial" && isPlainObject(preview?.strip) && preview.strip.status === "joined";
+
+	// A source forced to one provider never tries the other, which the
+	// plugin's own sentence cannot know.
+	const FORCED_SOURCE = {
+		gadget: "Data source is set to Gadget registry only, so Shared Memory is never read, even when enabled. Auto tries Shared Memory first, then Gadget.",
+		"shared-memory": "Data source is set to Shared Memory only, so the Gadget registry is never read. Auto falls back to Gadget."
+	};
+
+	/**
+	 * What the panel says about its data and this action's reading: exactly
+	 * one state, the first that holds, with the header's state line (`head`),
+	 * the lines of the box under the header (a list is steps to take) and the
+	 * buttons that can help, each [action, words, "link" for a quiet one]. The
+	 * shell draws it and decides nothing. The empty state has no lines: its
+	 * card is pi-guide.js's, and so is the row that undoes a fill, which
+	 * shows beside any state.
+	 */
+	function statusOf({ kind, settings, preview: p, tree, source, silent }) {
+		const what = kind === "dial" ? "dial" : "key";
+		const picked = nonEmpty(settings.readingKey);
+		const missing = picked && p?.missing === true && !stripJoined(kind, p);
+		const state = (id, text, tone, box = {}) => ({ id, head: { text, tone }, tone: "", lines: [], actions: [], ...box });
+		const again = ["retry", T("pi.guide.checkAgain", "Check again")];
+		const steps = ["setup", T("pi.guide.allSetupSteps", "All setup steps"), "link"];
+		const forced = Object.hasOwn(FORCED_SOURCE, source) ? { lines: [FORCED_SOURCE[source]], actions: [["source", "Data source setting"]] } : { lines: [], actions: [] };
+
+		if (p === null) {
+			if (!silent) return state("waiting", "Connecting to the plugin", "muted");
+			return state("silent", "The plugin is not responding", "danger", { tone: "danger", lines: ["The HWiNFO Sensors plugin is not answering this panel. Settings you change here are still saved; restarting the Stream Deck app restarts the plugin."] });
+		}
+
+		if (p.state === "unavailable") {
+			const kept = picked ? "Your reading and every setting stay saved. Display settings can still be changed; they apply when data returns." : "Readings appear under Reading once HWiNFO publishes data.";
+			const [lines, actions] =
+				p.reason === "not-running"
+					? // With Gadget forced, sharing would change nothing.
+						[[...(source === "gadget" ? [] : [[T("pi.guide.openHwinfo", "Open HWiNFO."), T("pi.guide.tickSharing", "In its Settings, tick Shared Memory Support.")]]), ...forced.lines, T("pi.guide.goesOn", "This panel goes on by itself when readings arrive.")], [again, steps]]
+					: p.reason === "disabled"
+						? [forced.lines, [again, steps]]
+						: [[...forced.lines, kept], p.reason === "gadget-empty" ? [again, steps] : p.reason === "busy" ? [again] : [["support", "Copy support report"], again]];
+			return state("no-data", p.title, "danger", { tone: "danger", lines: [p.hint, ...lines], actions: [...actions, ...forced.actions] });
+		}
+
+		// The poller is riding out a source reopen on the last values.
+		if (p.holding === true && !missing) {
+			if (!picked) return state("reopening", "Reopening HWiNFO's source", "warn");
+			return state("reopening", `Reopening source · ${what} unchanged`, "warn", { tone: "warn", lines: [`The plugin is reopening HWiNFO's data source (a sensor layout change, an HWiNFO restart or a busy source). The ${what} stays as it was for up to 15 s after the last new data, then shows live values or the problem. Your reading and settings are unchanged.`] });
+		}
+
+		const lost = { lines: [], actions: [] };
+		if (missing && settings.readingKey.startsWith("calc:")) {
+			// A calculated reading lives in the plugin's own settings, not in
+			// HWiNFO's list: no sensor wake or restart brings it back.
+			lost.lines.push("The saved calculated reading is no longer defined: it was deleted, or it came from another computer's settings. It stays saved with its label and colors until you pick another reading.");
+			lost.actions.push(["pick", "Pick another reading"], ["calc", "Calculated readings"]);
+		} else if (missing && sourceOff(settings.readingKey, p.source)) {
+			lost.lines.push(...(source === "gadget" ? forced.lines : [T("pi.guide.sourceOff", "This reading comes from Shared Memory, which HWiNFO is not sharing now. Turn Shared Memory Support on again, or link it to a Gadget reading.")]));
+			lost.actions.push(["pair", "Link it to a Gadget reading"], ...(source === "gadget" ? forced.actions : [again]));
+		} else if (missing) {
+			lost.lines.push(`The saved reading is not in HWiNFO's current sensor list${tree !== null && Array.isArray(tree.groups) && tree.groups.length === 0 ? " (HWiNFO publishes no readings right now)" : ""}. It stays saved with its label and colors, and shows again if HWiNFO publishes it (for example after a sensor wakes or HWiNFO restarts).`);
+			lost.actions.push(["retry", "Reload sensor list"], ["pick", "Pick another reading"]);
+			// A Reading link carries a Gadget reading over to Shared Memory.
+			if (/^g2?:/.test(settings.readingKey) && p.source === "shared-memory") lost.actions.push(["pair", "Link it to a Shared Memory reading"]);
+		}
+
+		if (p.state === "stale") {
+			// The words follow the plugin's evidence-based status. Gadget's
+			// hint is fixed text (its freshness cannot be measured), so it is
+			// shown as sent; the Shared Memory hint counts seconds, and a live
+			// region that changed every tick would be read out every tick, so
+			// that line stays fixed here.
+			const why = p.source === "gadget" ? p.hint : "No new Shared Memory measurements are arriving. Check HWiNFO and Shared Memory Support; a busy connection can also prevent reads.";
+			const box = missing ? { lines: [...lost.lines, why], actions: lost.actions } : { lines: [why, `The ${what} shows "${p.title}" until new data arrives. Your reading and settings are unchanged.`], actions: [again] };
+			const stale = state("stale", p.title, "warn", { tone: "warn", ...box });
+			// Gadget cannot measure an age. A counting one keeps its line's room.
+			return typeof p.staleForMs !== "number" ? stale : { ...stale, head: { text: `${p.title} for ${ageText(p.staleForMs)}`, tone: "warn", room: [`${p.title} for ${ageText(AGE_ROOM_MS)}`] } };
+		}
+		if (missing) return state("missing", missingWord(settings.readingKey, p.source), "warn", { tone: "warn", ...lost });
+
+		const from = p.source === "gadget" ? "Gadget registry" : "Shared Memory";
+		// With no reading the heading says so; this line says there is data to
+		// pick from. A dial in a strip draws its slice, not its own reading.
+		const [text, tone] = picked ? [`Live · ${from}`, "ok"] : [`HWiNFO ready · ${from}`, "muted"];
+		const listed = tree?.state === "ok" && Array.isArray(tree.groups) ? tree.groups.length : null;
+		if (kind === "key" && !picked && settings.detailRole !== "back" && listed > 0) return state("empty", text, tone);
+		if (listed === 0) return state("no-readings", text, tone, { tone: "warn", lines: ["HWiNFO is running but publishes no readings."], actions: [steps] });
+		// One line on every healthy Gadget panel; the plugin's whole account
+		// sits under Advanced > Connection (#source-now). A withheld-reading
+		// note asks the person to act, so when the plugin sends one the whole
+		// hint stays here (round 3, R11).
+		if (p.source === "gadget" && p.hint) return state("info", text, tone, { tone: "info", lines: [/withheld/.test(p.hint) ? p.hint : "Gadget registry: current values only, no min, max or average."] });
+		return state("ok", text, tone);
+	}
+
 	// --- summaries ---------------------------------------------------------
 
 	/** The Reading section's line. `labelOf(key)` resolves a tree label or
@@ -490,7 +613,7 @@ self.hwModel = (() => {
 		if (!nonEmpty(primary)) return "No reading selected";
 		const name = preview?.reading?.label ?? labelOf(primary);
 		const own = typeof settings.label === "string" && settings.label.trim() !== "" ? settings.label.trim() : null;
-		if (preview?.missing === true || (name === null && preview?.state === "ok")) return "Saved reading not found in HWiNFO";
+		if (preview?.missing === true || (name === null && preview?.state === "ok")) return missingWord(primary, preview.source);
 		if (kind === "dial") {
 			// The runtime's rules (rotation.ts): groups count only when two or
 			// more hold a key no earlier group claimed; otherwise any stored
@@ -1585,6 +1708,9 @@ self.hwModel = (() => {
 		pickRole,
 		localReadings,
 		rankedFans,
+		stripJoined,
+		missingWord,
+		statusOf,
 		rolesOf,
 		offersOf,
 		gpuName,

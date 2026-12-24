@@ -2882,7 +2882,7 @@ try {
 			await b.viewport(400, 900, 1);
 		}
 		const roomLines = ["name: GPU Memory Junction Temperature", "name: GPU Power", "name: GPU Temperature", "source: GPU [#0]: Example Graphics 24GB"];
-		check("H3: while a dial's saved reading is missing its header keeps no room, so no blank gap opens under its lines, at 378, 302, 252 and 189 px and in high contrast, writing nothing", missing.every((m) => m.state === "Saved reading not found" && m.unseen.length === 0 && m.gaps.every((g) => g === 0)) && wrote === 0, JSON.stringify({ wrong: missing.filter((m) => m.state !== "Saved reading not found" || m.unseen.length > 0 || m.gaps.some((g) => g !== 0)).slice(0, 4), wrote }));
+		check("H3: while a dial's saved reading is missing its header keeps no room, so no blank gap opens under its lines, at 378, 302, 252 and 189 px and in high contrast, writing nothing", missing.every((m) => m.state === "Sensor missing" && m.unseen.length === 0 && m.gaps.every((g) => g === 0)) && wrote === 0, JSON.stringify({ wrong: missing.filter((m) => m.state !== "Sensor missing" || m.unseen.length > 0 || m.gaps.some((g) => g !== 0)).slice(0, 4), wrote }));
 		check("H3: when the reading comes back the header keeps the room of every name the rotation brings again", back.every((m) => m.state === "Live · Shared Memory" && same(m.unseen, roomLines)), JSON.stringify(back.filter((m) => m.state !== "Live · Shared Memory" || !same(m.unseen, roomLines)).slice(0, 3)));
 	}
 	// Advanced > "Shared defaults" on the built-in defaults, at the width
@@ -4314,11 +4314,11 @@ try {
 	// ---- truth: data states --------------------------------------------------
 	await open("key-unavailable");
 	const down = await b.evaluate(`({ ph: document.getElementById("picker-search").placeholder, missing: document.getElementById("picker-search").classList.contains("missing"), tone: document.getElementById("reading-status").dataset.tone, state: document.getElementById("head-state").textContent })`);
-	check("truth: an unavailable source never reads as a missing reading", !/not found/i.test(down.ph) && !down.missing && down.tone === "danger" && down.state === "No HWiNFO data", JSON.stringify(down));
+	check("truth: an unavailable source never reads as a missing reading", !/missing/i.test(down.ph) && !down.missing && down.tone === "danger" && down.state === "Start HWiNFO", JSON.stringify(down));
 	await b.click('#reading-status [data-status-action="setup"]');
 	await sleep(150);
 	const setup = await b.evaluate(`({ open: document.getElementById("setup-help").open, focus: document.activeElement === document.querySelector("#setup-help > summary") })`);
-	check("truth: HWiNFO setup steps opens the steps themselves and puts focus on them (one click, bench 2026-09-23)", setup.open && setup.focus, JSON.stringify(setup));
+	check("truth: All setup steps opens the steps themselves and puts focus on them (one click, bench 2026-09-23)", setup.open && setup.focus, JSON.stringify(setup));
 	// A source forced to one provider says so in the unavailable state and
 	// points at the setting; Auto (the fixture's globals) says nothing extra.
 	const autoLines = await b.evaluate(`[...document.querySelectorAll("#reading-status p")].map((p) => p.textContent).join(" ")`);
@@ -4336,7 +4336,7 @@ try {
 	check("truth: a held source reads Reopening, never Live", held.state === "Reopening source · key unchanged" && held.tone === "warn" && /reopening HWiNFO's data source/.test(held.status) && /up to 15 s/.test(held.status), JSON.stringify(held));
 	await open("key-missing");
 	const miss = await b.evaluate(`({ ph: document.getElementById("picker-search").placeholder, tone: document.getElementById("reading-status").dataset.tone, head: document.getElementById("head-reading").textContent, label: document.getElementById("f-label").value })`);
-	check("truth: a missing reading is named, its label kept, a repair offered", /not found/i.test(miss.ph) && miss.tone === "warn" && miss.head === "Old CPU" && miss.label === "Old CPU", JSON.stringify(miss));
+	check("truth: a missing reading is named, its label kept, a repair offered", miss.ph === "Sensor missing. Search to pick another" && miss.tone === "warn" && miss.head === "Old CPU" && miss.label === "Old CPU", JSON.stringify(miss));
 	// The status sits above the palette; its repair reaches the picker.
 	await b.evaluate(`document.getElementById("sec-reading").open = false`);
 	await b.click('#reading-status [data-status-action="pick"]');

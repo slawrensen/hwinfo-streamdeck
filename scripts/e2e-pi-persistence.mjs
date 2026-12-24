@@ -367,7 +367,7 @@ wss.on("connection", (ws) => {
 					// the source's hint, nothing missing), not from the tree.
 					// Answered only while the source is down, so every other run
 					// keeps the preview-free host it was written against.
-					toPi({ event: "sendToPropertyInspector", action: "com.lawrensen.hwinfo.reading", context: `ctx-${mode}`, payload: { event: "preview", state: "unavailable", hint: DOWN_TREE.hint, missing: false } });
+					toPi({ event: "sendToPropertyInspector", action: "com.lawrensen.hwinfo.reading", context: `ctx-${mode}`, payload: { event: "preview", state: "unavailable", reason: "not-running", hint: DOWN_TREE.hint, title: "Start HWiNFO", missing: false } });
 				}
 				break;
 			}
@@ -2906,13 +2906,12 @@ try {
 	check("down: opening the panel wrote nothing", writes.length === 0, `${writes.length} writes`);
 	// The panel's words for the three answers a saved key can get: found
 	// nowhere in a snapshot HWiNFO answered, kept while no tree can answer,
-	// and the header's data state for the missing case. The problem text
-	// lives in the Reading status block (role=status) and the header state
-	// (pi-shell.js renderStatus and dataState); the header paints on the
-	// next animation frame, which every sleep below outlasts.
-	const NOT_PRESENT = "Saved reading not found. Search to pick another";
+	// and the header's state line, which says what the face says first (the
+	// preview's title). The problem text lives in the status block
+	// (role=status) under the header (pi-model.js statusOf); the header
+	// paints on the next animation frame, which every sleep below outlasts.
+	const NOT_PRESENT = "Sensor missing. Search to pick another";
 	const KEPT = "Saved reading kept (no HWiNFO data to show it)";
-	const HEAD_MISSING = "Saved reading not found";
 	const pickerState = `JSON.stringify({
 		placeholder: document.getElementById("picker-search").placeholder,
 		title: document.getElementById("picker-search").title,
@@ -2925,7 +2924,7 @@ try {
 	const downTruth = JSON.parse((await evaluate(pickerState)).result?.value ?? "{}");
 	check("down: the picker stays neutral while HWiNFO is not running", downTruth.placeholder === KEPT && downTruth.title === "" && downTruth.missing === false, JSON.stringify({ placeholder: downTruth.placeholder, title: downTruth.title, missing: downTruth.missing }));
 	check("down: no saved chip is accused of being gone", downTruth.chips?.length === 3 && downTruth.chips.every((m) => m === false), JSON.stringify(downTruth.chips));
-	check("down: the hint names the real problem instead", String(downTruth.status).includes("HWiNFO is not running") && downTruth.state === "No HWiNFO data", JSON.stringify({ state: downTruth.state, status: downTruth.status }));
+	check("down: the hint names the real problem instead", String(downTruth.status).includes("HWiNFO is not running") && downTruth.state === "Start HWiNFO", JSON.stringify({ state: downTruth.state, status: downTruth.status }));
 	// HWiNFO comes up; the live tree genuinely does not list ghost:0:0.
 	await fetch(`http://127.0.0.1:${HTTP_PORT}/tree/up`);
 	await evaluate(`document.getElementById("picker-refresh").click()`);
@@ -2953,21 +2952,21 @@ try {
 	const staleHint = "Gadget freshness is unknown. Unchanged values may be steady readings or left by a killed or crashed HWiNFO. A successful registry read cannot distinguish them. Check HWiNFO and Gadget reporting, or use Shared Memory Support.";
 	const sendGadgetPayload = (payload) => toPi({ event: "sendToPropertyInspector", action: pageAction, context: `ctx-${mode}`, payload });
 	sendGadgetPayload({ ...GADGET_TREE, state: "stale", hint: staleHint });
-	sendGadgetPayload({ event: "preview", state: "stale", source: "gadget", hint: staleHint, missing: true });
+	sendGadgetPayload({ event: "preview", state: "stale", source: "gadget", hint: staleHint, title: "Age unknown", missing: true });
 	await sleep(600);
 	const gadgetStale = JSON.parse((await evaluate(pickerState)).result?.value ?? "{}");
-	// The live preview's missing cue is the header's data state now (the
-	// Live value line and its "sensor missing" are gone).
-	check("stale Gadget: the picker agrees with the missing live preview", gadgetStale.state === HEAD_MISSING && gadgetStale.placeholder === NOT_PRESENT && gadgetStale.missing === true, JSON.stringify(gadgetStale));
+	// Both hold: the face says its age is unknown, the status block and the
+	// picker that the reading is missing.
+	check("stale Gadget: the picker agrees with the missing live preview", gadgetStale.state === "Age unknown" && /not in HWiNFO's current sensor list/.test(gadgetStale.status) && gadgetStale.placeholder === NOT_PRESENT && gadgetStale.missing === true, JSON.stringify(gadgetStale));
 	check("stale Gadget: present chips stay valid and only the absent chip is marked", deepEqual(gadgetStale.chips, [false, false, true]), JSON.stringify(gadgetStale.chips));
 	// The plugin's freshness sentence was the hint line; the status block
 	// under the picker is where the panel says what is wrong with the data.
 	check("stale Gadget: the freshness hint remains visible", String(gadgetStale.status).includes(staleHint), JSON.stringify({ state: gadgetStale.state, tone: gadgetStale.tone, status: gadgetStale.status }));
 	sendGadgetPayload({ event: "sensorTree", groups: [], state: "unavailable", hint: DOWN_TREE.hint });
-	sendGadgetPayload({ event: "preview", state: "unavailable", hint: DOWN_TREE.hint, missing: false });
+	sendGadgetPayload({ event: "preview", state: "unavailable", reason: "not-running", hint: DOWN_TREE.hint, title: "Start HWiNFO", missing: false });
 	await sleep(600);
 	const gadgetDown = JSON.parse((await evaluate(pickerState)).result?.value ?? "{}");
-	check("stale Gadget: losing the source clears every missing cue", gadgetDown.placeholder === KEPT && gadgetDown.title === "" && gadgetDown.missing === false && deepEqual(gadgetDown.chips, [false, false, false]) && gadgetDown.state !== HEAD_MISSING, JSON.stringify(gadgetDown));
+	check("stale Gadget: losing the source clears every missing cue", gadgetDown.placeholder === KEPT && gadgetDown.title === "" && gadgetDown.missing === false && deepEqual(gadgetDown.chips, [false, false, false]) && gadgetDown.state === "Start HWiNFO", JSON.stringify(gadgetDown));
 	await evaluate(`document.getElementById("picker-refresh").click()`);
 	await sleep(1200);
 	const gadgetRecovered = JSON.parse((await evaluate(pickerState)).result?.value ?? "{}");
@@ -2977,8 +2976,8 @@ try {
 	// Production ticks emit previews, not unsolicited tree replies. Recovery
 	// must initiate its own request after a tree had already succeeded.
 	const recoveryRequests = treeRequests;
-	sendGadgetPayload({ event: "preview", state: "stale", source: "gadget", hint: staleHint, missing: true });
-	sendGadgetPayload({ event: "preview", state: "unavailable", hint: DOWN_TREE.hint, missing: false });
+	sendGadgetPayload({ event: "preview", state: "stale", source: "gadget", hint: staleHint, title: "Age unknown", missing: true });
+	sendGadgetPayload({ event: "preview", state: "unavailable", reason: "not-running", hint: DOWN_TREE.hint, title: "Start HWiNFO", missing: false });
 	sendGadgetPayload({ event: "preview", state: "ok", source: "gadget", hint: GADGET_TREE.hint, missing: true });
 	await sleep(350);
 	check("preview-only recovery refreshes its tree", treeRequests === recoveryRequests + 1, `${treeRequests - recoveryRequests} requests`);

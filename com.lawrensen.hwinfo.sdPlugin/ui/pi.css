@@ -1067,8 +1067,13 @@ body[data-kind="control"] > .hw-lede {
 	border: 0;
 }
 
-.hw-status p {
+.hw-status p,
+.hw-status ol {
 	margin: 0 0 var(--hw-s1);
+}
+
+.hw-status ol {
+	padding-left: 18px;
 }
 
 /* The live region is always rendered (a region inserted together with its

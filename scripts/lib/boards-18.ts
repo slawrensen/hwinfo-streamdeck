@@ -203,8 +203,8 @@ export type StripScene = { readonly input: StripSceneInput };
  * strip's own sample series, so a key and the graph under it agree.
  */
 const FILLED = ["cpu", "cpuLoad", "cpuPower", "memory", "gpu", "gpuLoad", "gpuPower", "pump"] as const;
-/** Their names on the key, where the sample series' is another: HWiNFO's own, shortened where a key would cut it, as a reading renamed in HWiNFO. */
-const FILLED_NAMES: Readonly<Record<string, string>> = { cpuLoad: "Total CPU Usage", cpuPower: "CPU Power", memory: "Memory Load", gpu: "GPU Temp", gpuLoad: "GPU Core Load" };
+/** HWiNFO's own names, where the sample series' is another: Fill writes no label, so the key fits or cuts these. */
+const FILLED_NAMES: Readonly<Record<string, string>> = { cpuLoad: "Total CPU Usage", memory: "Physical Memory Load", gpuLoad: "GPU Core Load", pump: "PUMP SYS1" };
 /** HWiNFO lists the memory's load as an Other reading. */
 const FILLED_TYPES: Readonly<Record<string, SensorType>> = { memory: SensorType.Other };
 const FILLED_READINGS: readonly Reading[] = FILLED.map((id, i) => {

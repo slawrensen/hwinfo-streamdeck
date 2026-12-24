@@ -9,6 +9,7 @@
 // e2e:drilldown` (after `npm run build`).
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
@@ -35,6 +36,8 @@ const showAlerts = []; // context
 const piMessages = []; // every payload the plugin sent to a panel
 
 const latestSvg = (context) => latestSvgIn(images, context);
+/** The running plugin's log so far. */
+const pluginLog = () => fs.readFileSync(path.join(pluginDir, "logs", "com.lawrensen.hwinfo.0.log"), "utf8");
 /** The first text node of a face: a reading tile's label. */
 const firstText = (svg) => /<text[^>]*>([^<]*)</.exec(svg ?? "")?.[1];
 
@@ -968,6 +971,7 @@ async function scenario(send) {
 	};
 	appearOpener(send, "ctx-rc-panel", "dev1", { readingKey: primary.key }, { column: 0, row: 0 });
 	send({ event: "propertyInspectorDidAppear", action: "com.lawrensen.hwinfo.reading", context: "ctx-rc-panel", device: "dev1" });
+	const rcLogged = pluginLog().length;
 	await rcOpen("devrcb");
 	await rcOpen("devrc");
 	await sleep(1300);
@@ -981,6 +985,7 @@ async function scenario(send) {
 	await sleep(700);
 	results.rcReturned = rcPage("devrc", rcMark);
 	results.rcReturnedBack = latestSvg(slotCtx("devrc", r2Back.coord));
+	results.rcLogLines = pluginLog().slice(rcLogged).split("\n").map((l) => /Device (?:dis)?connected: .*/.exec(l)?.[0]).filter((l) => l !== undefined);
 	rcMark = images.length;
 	rcAway("devrc");
 	rcReturn("devrc");
@@ -1257,6 +1262,7 @@ async function finish() {
 	check("reconnect: the page is open before the deck goes away", rcLive(results.rcOpened) && results.rcOpened.drawn === 14, JSON.stringify(results.rcOpened));
 	check("reconnect: nothing is drawn on the deck while it is away", results.rcAwayFrames === 0, `${results.rcAwayFrames} slots drawn`);
 	check("reconnect: with no replayed appear, every slot of the open page draws again at once", rcLive(results.rcReturned) && results.rcReturned.drawn === 14, JSON.stringify(results.rcReturned));
+	check("reconnect: the log says when the deck left and when it came back, naming it the same way", JSON.stringify(results.rcLogLines) === JSON.stringify(['Device disconnected: "Harness Deck K" (StreamDeck, 5x3)', 'Device connected: "Harness Deck K" (StreamDeck, 5x3)']), JSON.stringify(results.rcLogLines));
 	check("reconnect: the Back tile still shows the opener's reading", typeof results.rcReturnedBack === "string" && results.rcReturnedBack.includes("M33 119") && !results.rcReturnedBack.includes(">Back<"), (results.rcReturnedBack ?? "no frame").slice(0, 120));
 	check("reconnect: a second time in a row too", rcLive(results.rcReturnedTwice) && results.rcReturnedTwice.drawn === 14, JSON.stringify(results.rcReturnedTwice));
 	check("reconnect: the other deck's page never changed", rcLive(results.rcOtherDeck), JSON.stringify(results.rcOtherDeck));

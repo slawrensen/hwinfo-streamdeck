@@ -252,6 +252,7 @@ streamDeck.devices.onDeviceDidConnect((ev) => {
 	streamDeck.logger.info(`Device connected: ${describeDevice(ev.device)}`);
 });
 streamDeck.devices.onDeviceDidDisconnect((ev) => {
+	streamDeck.logger.info(`Device disconnected: ${describeDevice(ev.device)}`);
 	// Only this device's drill-down session waits for its deck; another
 	// deck's detail view keeps its own state and page untouched.
 	detailNavigator.deviceDisconnected(ev.device.id);

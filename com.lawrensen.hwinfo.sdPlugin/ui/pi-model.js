@@ -560,7 +560,7 @@ self.hwModel = (() => {
 					: p.reason === "disabled"
 						? [forced.lines, [again, steps]]
 						: [[...forced.lines, kept], p.reason === "gadget-empty" ? [again, steps] : p.reason === "busy" ? [again] : [["support", "Copy support report"], again]];
-			return state("no-data", p.title, "danger", { tone: "danger", lines: [p.hint, ...lines], actions: [...actions, ...forced.actions] });
+			return state("no-data", p.title, "danger", { tone: "danger", lines: [p.hint, ...lines], actions: [...actions.filter((a) => a !== steps), ...forced.actions, ...actions.filter((a) => a === steps)] });
 		}
 
 		// The poller is riding out a source reopen on the last values.

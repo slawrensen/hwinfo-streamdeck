@@ -419,7 +419,7 @@ export class SensorReadingAction extends SingletonAction<ReadingSettings> {
 		this.settingsArrived(ev.action.id, ev.payload.settings);
 	}
 
-	/** One write the plugin makes for a person's press in the panel. */
+	/** One settings write of the plugin's own, after a press in the panel. */
 	private save(action: { setSettings(settings: JsonObject): Promise<void> }, doc: Record<string, unknown>): void {
 		void action.setSettings(doc as JsonObject).catch((err: unknown) => streamDeck.logger.warn(`key settings write failed: ${String(err)}`));
 	}

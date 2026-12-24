@@ -901,7 +901,7 @@ describe("what the panel says a key or dial needs next", () => {
 		const gadget = says(none("not-running"), picked, { source: "gadget" });
 		assert.match(box(gadget), /set to Gadget registry only/);
 		assert.doesNotMatch(box(gadget), /tick Shared Memory Support/);
-		assert.deepEqual(offers(gadget), ["retry", "setup", "source"]);
+		assert.deepEqual(offers(gadget), ["retry", "source", "setup"], "the quiet link last");
 		assert.match(box(says(none("not-running"), picked, { source: "shared-memory" })), /tick Shared Memory Support.*set to Shared Memory only/);
 		const off = says(live("gadget"), { readingKey: GONE }, { source: "gadget" });
 		assert.doesNotMatch(box(off), /HWiNFO is not sharing now/, "HWiNFO may well share: the setting is what stops it");

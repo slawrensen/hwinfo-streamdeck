@@ -17,7 +17,7 @@
 
 	const root = document.getElementById("guide");
 	const hw = hwShell;
-	// A dial shows a reading as soon as it is turned; it has no card.
+	// A dial takes its first reading from a turn; it has no card.
 	if (root === null || hw.kind !== "key") return;
 	const client = SDPIComponents.streamDeckClient;
 	const { model, state } = hw;
@@ -97,9 +97,13 @@
 			client.didReceiveSettings.dispatch({ payload: { settings: doc } });
 		}
 		if (held !== null) client.setSettings(wrote === null ? held : state.settings);
-		said = answer === null ? T("pi.guide.noAnswer", "No answer from the plugin.") : answer.op === "undo" ? undoneWords(answer) : answer.ok ? "" : T("pi.guide.notSet", "Nothing was set. The list is loaded again: press once more.");
-		if (answer?.ok === false) client.send("sendToPlugin", { event: "getSensorTree" });
-		focusOn = answer?.ok !== true ? null : answer.op === "undo" ? "rows" : "undo";
+		focusOn = answer === null ? null : answer.op === "undo" ? "rows" : answer.written > 0 ? "undo" : null;
+		if (focusOn !== null) said = focusOn === "rows" ? undoneWords(answer) : "";
+		else if (answer === null) said = T("pi.guide.noAnswer", "No answer from the plugin.");
+		else {
+			said = T("pi.guide.notSet", "Nothing was set. The list is loaded again: press once more.");
+			client.send("sendToPlugin", { event: "getSensorTree" });
+		}
 		unsaid = true;
 		hw.scheduleRender();
 	}
@@ -192,9 +196,7 @@
 	});
 
 	function rowOf({ key, words, label, source }) {
-		const row = document.createElement("button");
-		row.type = "button";
-		row.className = "hw-guide-row";
+		const row = add(document.createDocumentFragment(), "button", "hw-guide-row");
 		row.dataset.key = key;
 		row.tabIndex = -1;
 		row.title = `${label} · ${source}`;
@@ -220,7 +222,7 @@
 
 		const page = state.preview.page ?? { empty: 0, shown: [] };
 		const rows = model.offersOf(groups, { gpu, shown: page.shown });
-		if (JSON.stringify(rows.map((row) => row.key)) !== JSON.stringify(offered.map((row) => row.key))) {
+		if (JSON.stringify(rows) !== JSON.stringify(offered)) {
 			offered = rows;
 			hw.replaceKeepingFocus(list, rows.map(rowOf), foot.lastChild);
 			const stop = list.contains(document.activeElement) ? document.activeElement : list.firstChild;

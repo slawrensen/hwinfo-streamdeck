@@ -279,6 +279,11 @@ export function sliceStrip(input: StripSceneInput, held?: BucketPx, probe = true
 	}
 	const coarsest = result as StripSlices;
 	if (coarsest.maxBytes <= limit) return coarsest;
+	// Tiles of byte readings give up the lines of their units before the graph.
+	if (input.config.panes.some((p) => p.style === "group" && p.group?.view === "tiles")) {
+		const oneLine = slicesOf(buildStripScene({ ...input, bucketPx: coarsest.bucketPx, oneLineUnits: true }), coarsest.bucketPx, true);
+		if (oneLine.maxBytes <= limit) return oneLine;
+	}
 	// Past the ladder the graph itself is too dense to send (many short
 	// segments at the coarsest buckets): every pane draws its values without
 	// the graph, the face its "Large values only" readout draws: a few

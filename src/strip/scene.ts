@@ -308,6 +308,9 @@ export type StripSceneInput = {
 	/** The payload fallback past the bucket ladder (slicer.ts): an Ambient
 	 * pane draws half its readings. */
 	readonly reduced?: true;
+	/** The fallback before that one: Tiles gives its units no lines of their
+	 * own (tiles.ts tileWords). */
+	readonly oneLineUnits?: true;
 	/** Strip Screens (a whole strip with two or more): the position line
 	 * on rows 0 to 2, one segment per screen, `at` lit, and a hidden screen
 	 * holding a reading past its critical limit dashed in the critical
@@ -736,6 +739,8 @@ export class SceneBuilder {
 	/** Rows 0 to 3 carry the Strip Screens position line (buildStripScene
 	 * sets it): a Tiles tab goes under its column instead. */
 	screenRow = false;
+	/** StripSceneInput.oneLineUnits (buildStripScene sets it). */
+	oneLineUnits = false;
 	/** Each reading's resolved measure, this build only. */
 	private readonly measures = new Map<string, MeasureOptions>();
 
@@ -3221,6 +3226,7 @@ export function buildStripScene(input: StripSceneInput): LogicalScene {
 	buildScratch.reset();
 	const b = new SceneBuilder(look, measure, input.alertColors, buildScratch);
 	b.formats = config.readingFormats;
+	b.oneLineUnits = input.oneLineUnits === true;
 	b.screenRow = input.screens !== undefined && input.screens.count >= 2 && config.layout === "whole";
 	if (look.background === "glass") {
 		b.paint("p", input.palette.bg, GLASS_OPACITY);

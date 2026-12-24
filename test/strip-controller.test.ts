@@ -15,6 +15,7 @@ import type { JsonObject, JsonValue } from "@elgato/utils";
 import { deriveCapabilities, type DeviceCapabilities } from "../src/devices";
 import { HistoryStore } from "../src/history/store";
 import type { HistoryInterest } from "../src/history/types";
+import { applyStandIns, type ReadingStandIn } from "../src/hwinfo/stand-ins";
 import { SensorType, type Reading, type SensorSnapshot } from "../src/hwinfo/types";
 import type { PollerStatus } from "../src/poller";
 import { StripController, type StripDialHandle, type StripHost } from "../src/strip/controller";
@@ -310,6 +311,33 @@ describe("strip runtime: independent dials", () => {
 		}
 		assert.deepEqual(t.claims, []);
 		assert.equal(t.interest.size, 0, "no history interest");
+	});
+});
+
+describe("strip runtime: the name of a reading HWiNFO does not list", () => {
+	it("a reading shown in place of it lends its name only until the replacement is taken back, and not less while HWiNFO is closed", () => {
+		const [OLD, NEW] = ["e0001000:0:1000002", "e0002000:0:1000000"] as const;
+		const t = rig();
+		const dials = plusRow(t);
+		const listed = (rows: readonly ReadingStandIn[]): PollerStatus => {
+			const readings = [reading(NEW, 44, "New Card Temperature")];
+			return { state: "ok", source: "shared-memory", snapshot: applyStandIns({ ...snapshot(++t.poll, 50, 40), readings, byKey: new Map(readings.map((r) => [r.key, r])) }, rows) };
+		};
+		const frame = (status: PollerStatus): string => {
+			t.clock.advance(1000);
+			t.status = status;
+			t.ctl.onTick(status);
+			t.flush();
+			return frameOf(dials);
+		};
+		created(t, dials[0] as FakeDial, "whole", { patch: [{ op: "set", path: "panes.0.series", value: [{ key: OLD }] }] });
+		const row: ReadingStandIn = { from: OLD, to: NEW, unit: "°C", sensorType: SensorType.Temperature };
+		assert.match(frame(listed([])), />Temperature</, "never seen: by its kind");
+		assert.match(frame(listed([row])), />New Card Temperature</);
+		assert.match(frame({ state: "unavailable", reason: "not-running", message: "closed" }), />New Card Temperature</, "HWiNFO closed: the strip keeps the name it had");
+		const back = frame(listed([]));
+		assert.doesNotMatch(back, /New Card Temperature/, "Remove on every page: the lost reading is not called by the other one's name");
+		assert.match(back, />Temperature</);
 	});
 });
 

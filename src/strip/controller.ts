@@ -237,8 +237,8 @@ export class StripController implements StripPiPort {
 	private readonly groups = new Map<string, RuntimeGroup>();
 	private readonly kept = new Map<string, { readonly at: number; readonly view: GroupView; readonly drawn: StripConfigV1 | null }>();
 	private readonly claimed = new Set<string>();
-	/** Each reading as HWiNFO last listed it: one that goes keeps its name,
-	 * and a format saved under its paired source's key. */
+	/** Each reading as the strip last showed it: one that goes keeps its
+	 * name, and a format saved under its paired source's key. */
 	private readonly seen = new Map<string, Reading>();
 	private readonly remembered = {
 		labelOf: (key: string): string | undefined => this.seen.get(key)?.label,
@@ -1473,7 +1473,12 @@ export class StripController implements StripPiPort {
 			const keys = [...panes.flatMap((pane) => pane.series.map((s) => s.key)), ...group.groupFrames.flatMap((frame) => frame?.keys ?? [])];
 			for (const key of keys) {
 				const reading = status.snapshot.byKey.get(key);
-				if (reading === undefined) continue;
+				if (reading === undefined) {
+					// Another reading showed in its place and no longer does:
+					// that name was never this key's.
+					if (this.seen.get(key)?.standIn !== undefined) this.seen.delete(key);
+					continue;
+				}
 				this.seen.set(key, reading);
 				while (this.seen.size > SEEN_CAP) this.seen.delete(this.seen.keys().next().value as string);
 			}

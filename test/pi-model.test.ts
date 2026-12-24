@@ -75,6 +75,7 @@ type Model = {
 	rolesOf(groups: unknown): { gpus: { name: string }[]; gpu: number; find: Map<string, string> };
 	offersOf(groups: unknown, options?: { gpu?: number; shown?: string[] }): { words: string; key: string; label: string; source: string }[];
 	gpuName(name: string): string;
+	savedAsWith(settings: Settings, key: string, reading: { label: string; unit: string } | null): Settings | undefined;
 	statusOf(input: { kind: "key" | "dial"; settings: Settings; preview: unknown; tree: unknown; source?: unknown; silent?: boolean }): Status;
 	searchText(group: unknown, reading: unknown, find: Map<string, string>): string;
 };
@@ -712,6 +713,29 @@ describe("the Stars look's Off in the panel (pi-common.js offerOff)", () => {
 		assert.deepEqual({ ...off }, { value: "off", hidden: true, disabled: true, textContent: "Few" }, "a second render keeps it");
 		offerOff(select, true);
 		assert.deepEqual({ ...off }, { value: "off", hidden: false, disabled: false, textContent: "Off" });
+	});
+});
+
+describe("the labels readings are picked under", () => {
+	const at = (n: number): string => `f0000501:0:${(0x1000000 + n).toString(16)}`;
+	const entry = (label: string): Settings => ({ label, unit: "°C" });
+	const CPU = { label: "CPU (Tctl/Tdie)", unit: "°C" };
+
+	it("a pick keeps the labels of every reading the action still holds, a rotation's and its groups' included, and drops the rest", () => {
+		const settings = { readingKey: at(1), secondaryReadingKey: at(2), rotationKeys: [at(3), 7], rotationGroups: [{ name: "A", keys: [at(4)] }, "junk"], savedAs: { [at(2)]: entry("two"), [at(3)]: entry("three"), [at(4)]: { ...entry("four"), later: 1 }, [at(5)]: entry("gone") } };
+		assert.deepEqual(model.savedAsWith(settings, at(1), CPU), { [at(2)]: entry("two"), [at(3)]: entry("three"), [at(4)]: { ...entry("four"), later: 1 }, [at(1)]: CPU });
+	});
+
+	it("keeps no label for a Gadget or calculated reading, whose key or list names it, and no empty field", () => {
+		for (const key of ["g:Board:Fan", "g2:WyJCb2FyZCIsIkZhbiJd", "calc:AAAAAAAAAAAAAAAAAAAAAA"]) assert.equal(model.savedAsWith({ readingKey: key, savedAs: { [at(1)]: entry("one") } }, key, CPU), undefined, key);
+		assert.equal(model.savedAsWith({ readingKey: at(1) }, at(1), null), undefined, "a reading the list no longer holds");
+	});
+
+	it("keeps 64 at most, the newest pick among them", () => {
+		const keys = Array.from({ length: 90 }, (_, i) => at(i + 2));
+		const saved = model.savedAsWith({ readingKey: at(1), rotationKeys: keys, savedAs: Object.fromEntries(keys.map((key) => [key, entry("x")])) }, at(1), CPU) as Settings;
+		assert.equal(Object.keys(saved).length, 64);
+		assert.deepEqual(saved[at(1)], CPU);
 	});
 });
 

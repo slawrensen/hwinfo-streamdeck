@@ -646,6 +646,20 @@ try {
 			check(`no card for ${why}`, !(await card()).shown);
 		}
 
+		// A dial's rotation list: a suggested reading has two boxes there.
+		sim.folds = new PanelFoldMemory();
+		sim.setFixture("dial-configured", { settings: { readingKey: gpu, rotationKeys: [gpu], savedAs: { [gpu]: { label: "GPU Temperature", unit: "°C" }, gone: { label: "Old", unit: "V" } } } });
+		await b.goto(sim.url("dial-configured"));
+		await until("the dial panel", () => b.evaluate(ready));
+		await b.click("#pickerr-search");
+		await b.type("cpu temp");
+		await sleep(80);
+		await b.click(`#pickerr-list .hw-row[data-at="suggested ${cpu}"] .hw-tick`);
+		await sleep(150);
+		const boxes = await b.evaluate(`[...document.querySelectorAll('#pickerr-list .hw-row[data-key="${cpu}"] .hw-tick')].map((t) => t.checked)`);
+		check("ticking a suggested reading for a dial's rotation ticks its own row too, and saves its label in the one write", same(boxes, [true, true]) && sim.writes.length === 1 && same(sim.settings.rotationKeys, [gpu, cpu]) && sameDoc(sim.settings.savedAs, { [gpu]: { label: "GPU Temperature", unit: "°C" }, [cpu]: { label: "CPU (Tctl/Tdie)", unit: "°C" } }), JSON.stringify({ boxes, writes: sim.writes }));
+		check("an empty dial has no card", await b.evaluate(`document.getElementById("guide").hidden`));
+
 		// The box under the header offers what helps against its reason.
 		const box = () => b.evaluate(`({ steps: [...document.querySelectorAll("#reading-status li")].map((li) => li.textContent), actions: [...document.querySelectorAll("#reading-status button")].map((x) => [x.textContent, x.className]) })`);
 		await openEmpty({}, { data: "unavailable" });

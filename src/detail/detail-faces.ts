@@ -11,7 +11,7 @@
  * inherit the opener's thresholds (a temperature limit is meaningless on
  * a power or clock reading), so they always render at the normal level.
  */
-import type { PollerStatus } from "../poller";
+import type { PollerStatus, SourceMode } from "../poller";
 import type { Reading } from "../hwinfo/types";
 import { t } from "../i18n";
 import { immediateLevel } from "../alerts/key-alerts";
@@ -25,7 +25,7 @@ import { backgroundOption, keyIdentitySurface, keyLookOf, type KeyBackground } f
 import { quadIdentityOf, renderDualKey, renderQuadKey, renderReadingKey, renderStatusKey, renderTripleKey, type DualKeyRow, type QuadKeyCell, type TripleKeyRow } from "../ui/key-renderer";
 import { exactFallback, formatMeasurement, formatQuadMeasurement, type MeasureOptions } from "../ui/measure";
 import { measureFor } from "../ui/reading-format";
-import { keyLabel, missingReadingScreen, missingRowLabel, statusScreen } from "../ui/state-screens";
+import { keyLabel, missingReadingScreen, missingRowLabel, readingSourceOff, statusScreen } from "../ui/state-screens";
 import { mixToward, quadIdentityColor, type TextColors, type TextSettings } from "../ui/text-colors";
 import { classifyTypeAccent, resolvePalette, type Palette, type ThemesConfig } from "../ui/themes";
 import type { DetailPage } from "./detail-group";
@@ -39,6 +39,8 @@ export type DetailFaceContext = {
 	readonly config: ThemesConfig;
 	readonly deckThemeId: string;
 	readonly typeAccents: boolean;
+	/** The Data source setting (readingSourceOff). */
+	readonly sourceMode?: SourceMode | undefined;
 	/** The opener's measurement options (decimals, °F, deck data units). */
 	readonly measure: MeasureOptions;
 	/** The opener's effective Text setting (own override else deck-wide). */
@@ -81,12 +83,12 @@ export function composeBackFace(state: DeviceDetailState, status: PollerStatus, 
 	if (screen !== null) {
 		return renderStatusKey({ ...screen, returnMark: true });
 	}
-	const { snapshot } = status as Extract<PollerStatus, { state: "ok" }>;
+	const { snapshot, source } = status as Extract<PollerStatus, { state: "ok" }>;
 	const reading = snapshot.byKey.get(state.primaryKey);
-	if (reading === undefined) {
-		return renderStatusKey({ ...missingReadingScreen(), returnMark: true });
-	}
 	const p = state.presentation;
+	if (reading === undefined) {
+		return renderStatusKey({ ...missingReadingScreen(keyLabel(p.label, ""), readingSourceOff(state.primaryKey, source, ctx.sourceMode)), returnMark: true });
+	}
 	const shown = ctx.openerAlert?.(alertIdentityOf(reading));
 	const level = shown?.level ?? immediateLevel(parseAlertConfig(p), reading, 0, ctx.measure.fahrenheit);
 	const accent = ctx.typeAccents ? classifyTypeAccent(reading.type, reading.unit, reading.label) : null;

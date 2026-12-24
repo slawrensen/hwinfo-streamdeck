@@ -245,6 +245,18 @@ try {
 			noWrites(`${language} ${panel} (own Dusk)`);
 		}
 	}
+	// An empty key's card, built by script: every word of it is the
+	// catalog's, a cut reading name aside nothing is cut, and it fits.
+	for (const [language, locale] of [["english", null], ["pseudo", { language: "x-pseudo", strings: PSEUDO }]]) {
+		await setLocale(locale);
+		await open("key-empty", { keysBeside: { b: { at: { column: 1, row: 0 }, settings: {} } } });
+		await frames();
+		const said = (key, params = {}) => (locale === null ? englishOf(key, PANEL) : pseudoOf(key)).replace(/\{(\w+)\}/g, (_, name) => params[name]);
+		const card = await b.evaluate(`(() => { const vw = document.documentElement.clientWidth; const words = [...document.querySelectorAll(".hw-guide-title, .hw-guide-name, .hw-guide-foot button")].filter((el) => el.getClientRects().length > 0); return { words: words.map((el) => el.textContent), cut: words.filter((el) => el.scrollWidth > el.clientWidth + 1 && el.clientWidth > 0).map((el) => el.textContent), past: [...document.querySelectorAll(".hw-guide *")].filter((el) => el.getBoundingClientRect().right > vw + 0.5).length, sideways: document.documentElement.scrollWidth - vw }; })()`);
+		const roles = ["cpuTemperature", "cpuUsage", "cpuPower", "gpuTemperature", "gpuUsage", "gpuPower", "fanOrPump", "fanOrPump"].map((key) => said(`pi.guide.${key}`));
+		check(`${language} sensor-reading.html: an empty key's card is in the panel's language, whole and inside ${WIDTH} px`, JSON.stringify(card.words) === JSON.stringify([said("pi.guide.pressAReading"), ...roles, said("pi.guide.fillKeys", { count: 2 }), said("pi.guide.searchAll")]) && card.cut.length === 0 && card.past === 0 && card.sideways <= 0, JSON.stringify(card));
+		noWrites(`${language} sensor-reading.html (an empty key)`);
+	}
 	await setLocale(null);
 	check("no page errors", pageErrors.length === 0, pageErrors.slice(0, 3).join(" | "));
 } catch (error) {

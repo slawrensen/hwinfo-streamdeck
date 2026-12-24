@@ -15,13 +15,16 @@
 	// Build stamp: the panel names the code it actually runs, because the
 	// webview outlives on-disk refreshes and caches sub-resources. Read
 	// window.__hwPiVersion (or the console line) before trusting a repro.
-	const PI_BUILD = "1.8.1.0-55";
+	const PI_BUILD = "1.9.0.0-3";
 	window.__hwPiVersion = PI_BUILD;
 	console.log(`hwinfo PI build ${PI_BUILD}`);
 
 	const { streamDeckClient, useSettings, useGlobalSettings } = SDPIComponents;
 	const hw = hwShell;
 	const model = hw.model;
+	/** A panel string (ui/pi-strings.js), or the English written here when
+	 * that script is not loaded (the unit suites). */
+	const T = (key, english, params = {}) => (typeof hwT === "function" ? hwT(key, english, params) : english.replace(/\{(\w+)\}/g, (whole, name) => (Object.hasOwn(params, name) ? String(params[name]) : whole)));
 
 	const galleryEl = document.getElementById("theme-gallery");
 	const rotationSetEl = document.getElementById("rotation-set"); // dial PI only
@@ -48,6 +51,10 @@
 	// the row's `keys`. A row's own key always wins over another row's
 	// alias. Rebuilt with the tree, so every lookup below is one map read.
 	let treeIndex = new Map();
+	// A saved key HWiNFO no longer lists, mapped to the key of the reading
+	// that shows in its place now (the tree's standIns). Such a key resolves
+	// through that reading's row, but it is not a spelling of that reading.
+	let treeStandIns = new Map();
 	let treeFetchedOk = false; // last sensorTree arrived while HWiNFO was up
 	let treeHasSnapshot = false; // ok or stale, unlike an unavailable empty tree
 	let detailsSupported = null; // the plugin's one-shot detail-view answer for this deck
@@ -59,9 +66,10 @@
 		streamDeckClient.send("sendToPlugin", { event: "getSensorTree" });
 	}
 
-	function setTree(groups) {
+	function setTree(groups, standIns) {
 		tree = groups;
 		treeIndex = new Map();
+		treeStandIns = new Map();
 		if (tree === null) return;
 		for (const group of tree) {
 			for (const reading of group.readings) treeIndex.set(reading.key, { group, reading });
@@ -73,6 +81,12 @@
 				}
 			}
 		}
+		for (const pair of Array.isArray(standIns) ? standIns : []) {
+			const shown = treeIndex.get(pair?.to);
+			if (shown === undefined || typeof pair.from !== "string" || treeIndex.has(pair.from)) continue;
+			treeIndex.set(pair.from, shown);
+			treeStandIns.set(pair.from, pair.to);
+		}
 	}
 
 	// All value formatting comes from the plugin (its measurement authority):
@@ -81,9 +95,10 @@
 
 	/** The tree row a saved key resolves to ({ group, reading }), or null:
 	 * the row keyed by it, else the row whose alias list carries it. What
-	 * the runtime resolves through a confirmed link, this panel names,
-	 * ticks and colors through the same row. The saved key itself is never
-	 * rewritten and no name matching happens: a key no row lists is absent. */
+	 * the runtime resolves through a confirmed link, or to the reading
+	 * shown in place of a missing one, this panel names, ticks and colors
+	 * through the same row. The saved key itself is never rewritten and no
+	 * name matching happens: a key no row lists is absent. */
 	function treeEntryOf(key) {
 		return typeof key === "string" ? (treeIndex.get(key) ?? null) : null;
 	}
@@ -110,6 +125,11 @@
 	function readingLabelOf(key) {
 		return treeEntryOf(key)?.reading.label ?? null;
 	}
+
+	// The label a reading is picked under is saved with the pick, in one
+	// write: staged here, sent by the save of the setting that holds the key.
+	const [, stageSavedAs] = useSettings("savedAs", undefined, null, false);
+	const keepLabelOf = (key, settings) => stageSavedAs(model.savedAsWith(settings, key, treeEntryOf(key)?.reading ?? null));
 
 	/** A saved key the last snapshot does not list, including a held stale
 	 * snapshot, just like the live preview's missing-reading check. The
@@ -155,12 +175,14 @@
 	 * resolves: the reading is not in the current HWiNFO layout, or the tree
 	 * has not arrived yet. An unnamed hex key in the document is itself the
 	 * signal that the reading is missing; a Gadget key names its reading
-	 * already and stays bare. */
+	 * already and stays bare. A key another reading shows in place of is
+	 * marked as replaced: that reading's name is not this key's name. */
 	function namedKey(value) {
 		const key = bareKey(value);
 		if (typeof key !== "string" || key === "" || key.startsWith("g:")) return key;
 		const label = readingLabelOf(key);
-		return label === null ? key : `${key}  ${label}`;
+		if (label === null) return key;
+		return `${key}  ${treeStandIns.has(key) ? (typeof hwT === "function" ? hwT("pi.links.replacedBy", "replaced by {name}", { name: label }) : `replaced by ${label}`) : label}`;
 	}
 
 	/** Runs `fn` over every reading key in a settings document, leaving every
@@ -302,11 +324,15 @@
 
 	/** A key and its aliases are one member: the dial steps a measurement
 	 * once however many of its keys the set holds, so a live row whose
-	 * saved twin is in the set ticks as in. */
-	function memberOfRotation(key) {
+	 * saved twin is in the set ticks as in, and so does the row of a reading
+	 * that shows in place of a member HWiNFO no longer lists. */
+	function memberTest(key) {
 		const keys = readingKeysOf(key);
-		const holds = (list) => list.some((k) => keys.includes(k));
-		return rotationGroups !== null ? rotationGroups.some((g) => holds(g.keys)) : holds(rotationKeys);
+		return (member) => keys.includes(member) || treeStandIns.get(member) === key;
+	}
+	function memberOfRotation(key) {
+		const isMember = memberTest(key);
+		return rotationGroups !== null ? rotationGroups.some((g) => g.keys.some(isMember)) : rotationKeys.some(isMember);
 	}
 
 	/** A reading's per-member name: saved under the key it shows as, else
@@ -352,11 +378,11 @@
 		// Already in through the key or an alias of it: nothing to write; a
 		// second endpoint would only be a duplicate the runtime collapses.
 		if (present === memberOfRotation(key)) return;
-		// Leaving takes the key and every alias of its reading out, so one
-		// untick never leaves the same measurement in under another key.
-		const keys = readingKeysOf(key);
+		// Leaving takes out every member the row ticks for, so one untick
+		// never leaves the same measurement in under another key.
+		const isMember = memberTest(key);
 		if (rotationGroups === null) {
-			rotationKeys = present ? [...rotationKeys, key] : rotationKeys.filter((k) => !keys.includes(k));
+			rotationKeys = present ? [...rotationKeys, key] : rotationKeys.filter((k) => !isMember(k));
 		} else if (present) {
 			// New ticks land in the marked collector group.
 			const target = rotationGroups[collectorIndex];
@@ -364,9 +390,10 @@
 		} else {
 			// Unticking removes the reading from every group holding it.
 			for (const group of rotationGroups) {
-				group.keys = group.keys.filter((k) => !keys.includes(k));
+				group.keys = group.keys.filter((k) => !isMember(k));
 			}
 		}
+		if (present) keepLabelOf(key, hw.state.settings);
 		writeRotation(rotationGroups !== null);
 	}
 
@@ -3066,7 +3093,9 @@
 	// is a search box over a native checklist: every row is a real checkbox
 	// with its label, so nothing interactive hides inside a listbox option.
 	// Every matching reading renders: no row budget, so a deep selection is
-	// always reachable and visible when the list opens.
+	// always reachable and visible when the list opens. While a search is
+	// typed, the CPU, RAM, GPU and cooling readings it finds come first, under
+	// Suggested (pi-model.js rolesOf); each stays under its own source too.
 	const pickers = [];
 	let optionSeq = 0;
 
@@ -3123,7 +3152,9 @@
 		// the box is programmatically rewritten, so a stale display text can
 		// never filter the list.
 		let searchTyped = false;
-		let activeKey = ""; // the highlighted option (combobox only)
+		// The highlighted option (combobox only), by its row: a Suggested
+		// reading has two, told apart by data-at.
+		let activeKey = "";
 		// One id per reading key, numbered as keys appear: an encoded key
 		// could throw (a lone surrogate) or collide ("Core 0" and "Core_200")
 		// (external review AX75, AX76).
@@ -3187,7 +3218,7 @@
 				// The box is 198 px wide at the shipped panel width, so the cue is
 				// short enough to read whole and the title carries the rest.
 				searchEl.value = "";
-				searchEl.placeholder = "Saved reading not found. Search to pick another";
+				searchEl.placeholder = T("pi.guide.pickAnother", "{state}. Search to pick another", { state: model.missingWord(selectedKey, treeSource, hw.state.globals.source) });
 				searchEl.title = "The reading saved here is not in HWiNFO's current list. Search to pick another.";
 				searchEl.classList.add("missing");
 			} else if (selectedKey !== "" && tree !== null) {
@@ -3241,17 +3272,21 @@
 		// keystroke toggles `hidden` on the rows whose match changed and
 		// repaints nothing else, so typing stays fast with thousands of
 		// readings and never loses the list's scroll position.
-		let built = null; // { tree, rows: [{ key, el, box, hay, tick, badge }], byKey, boxes: [{ box, rows }], none }
+		let built = null; // { tree, byKey (by data-at), boxes: [{ box, rows: [{ key, el, hay, tick, badge }], suggested }], none }
 		const ROW_PX = 28; // a rendered .hw-row: 24 px content plus its padding
 		const GROUP_HEAD_PX = 27; // .hw-group line plus padding
 
 		function build() {
 			const frag = document.createDocumentFragment();
-			const rows = [];
 			const byKey = new Map();
 			const boxes = [];
-			for (let gi = 0; gi < tree.length; gi++) {
-				const group = tree[gi];
+			const { find, gpus } = model.rolesOf(tree);
+			const suggested = [...find.keys()].map(treeEntryOf);
+			const folder = (gi) => ({ name: tree[gi].name, entries: tree[gi].readings.map((reading) => ({ group: tree[gi], reading })) });
+			for (let gi = -1; gi < tree.length; gi++) {
+				// The readings a search suggests are in one group ahead of the sources.
+				const repeats = gi < 0;
+				const group = repeats ? { name: T("pi.guide.suggested", "Suggested"), entries: suggested } : folder(gi);
 				const box = document.createElement("div");
 				box.className = "hw-optgroup";
 				const header = document.createElement("div");
@@ -3266,7 +3301,7 @@
 				box.setAttribute("role", "group");
 				box.setAttribute("aria-labelledby", header.id);
 				header.setAttribute("role", "presentation");
-				if (config.onGroupAdd !== undefined) {
+				if (config.onGroupAdd !== undefined && !repeats) {
 					// "Add this whole source" in one press. Bound by position in
 					// the rendered tree, not by name: source names are not unique
 					// (identical hardware, user renames, the orphan fallback).
@@ -3280,16 +3315,16 @@
 					header.appendChild(addAll);
 				}
 				box.appendChild(header);
-				const groupLower = group.name.toLowerCase();
 				const members = [];
-				for (const reading of group.readings) {
+				for (const { group: source, reading } of group.entries) {
+					const at = repeats ? `suggested ${reading.key}` : reading.key;
 					const typeName = SENSOR_TYPE_NAMES[reading.type] || "";
 					let row;
 					let tick = null;
 					if (combobox) {
 						row = document.createElement("div");
 						row.setAttribute("role", "option");
-						row.id = optionId(reading.key);
+						row.id = optionId(at);
 						row.setAttribute("aria-selected", "false");
 						row.className = "hw-row";
 					} else {
@@ -3306,25 +3341,28 @@
 						row.appendChild(tick);
 					}
 					row.dataset.key = reading.key;
+					row.dataset.at = at;
 					const label = document.createElement("span");
 					label.className = "hw-label";
-					label.textContent = reading.label;
+					// Two cards' "GPU Temperature" are told apart by the card.
+					const twin = repeats && suggested.some((other) => other.reading !== reading && other.reading.label === reading.label);
+					label.textContent = twin ? `${reading.label} · ${gpus.find((gpu) => gpu.name === source.name)?.short ?? model.gpuName(source.name)}` : reading.label;
+					if (repeats) row.title = `${reading.label} · ${source.name}`;
 					const val = document.createElement("span");
 					val.className = "hw-val";
 					val.textContent = `${reading.display ?? ""}${typeName ? " · " + typeName : ""}`;
 					row.append(label, val);
-					if (tick !== null) tick.setAttribute("aria-label", [reading.label, group.name, reading.display ?? "", typeName].filter((part) => part !== "").join(", "));
+					if (tick !== null) tick.setAttribute("aria-label", [reading.label, source.name, reading.display ?? "", typeName].filter((part) => part !== "").join(", "));
 					box.appendChild(row);
-					const entry = { key: reading.key, el: row, hay: `${groupLower} ${reading.label.toLowerCase()}`, tick, badge: null, selected: false, marker: "" };
-					rows.push(entry);
+					const entry = { key: reading.key, el: row, hay: model.searchText(source, reading, find), tick, badge: null, selected: false, marker: "" };
 					members.push(entry);
-					byKey.set(reading.key, entry);
+					byKey.set(at, entry);
 				}
 				// Off-screen groups skip rendering (content-visibility in
 				// pi.css); their placeholder height is estimated from the real
 				// row geometry so a scroll to a deep row lands on it.
 				box.style.containIntrinsicSize = `auto ${GROUP_HEAD_PX + members.length * ROW_PX}px`;
-				boxes.push({ box, rows: members });
+				boxes.push({ box, rows: members, repeats });
 				frag.appendChild(box);
 			}
 			const none = document.createElement("div");
@@ -3337,7 +3375,7 @@
 			}
 			frag.appendChild(none);
 			listEl.replaceChildren(frag);
-			built = { tree, rows, byKey, boxes, none };
+			built = { tree, byKey, boxes, none };
 		}
 
 		function renderList() {
@@ -3362,14 +3400,15 @@
 			// Alias-aware: a saved key the tree lists under a linked key
 			// highlights the live row it names.
 			const selectedRowKey = findSelected()?.reading.key ?? selectedKey;
-			for (const { box, rows } of built.boxes) {
+			for (const { box, rows, repeats } of built.boxes) {
 				let inBox = 0;
 				for (const row of rows) {
-					const visible = tokens.length === 0 || tokens.every((t) => row.hay.includes(t));
+					const visible = tokens.length === 0 ? !repeats : tokens.every((t) => row.hay.includes(t));
 					if (row.el.hidden === visible) row.el.hidden = !visible;
 					if (visible) inBox++;
 					if (combobox) {
-						const selected = row.key === selectedRowKey;
+						// The reading's own row alone wears the saved choice.
+						const selected = !repeats && row.key === selectedRowKey;
 						if (row.selected !== selected) {
 							row.selected = selected;
 							row.el.classList.toggle("selected", selected);
@@ -3479,6 +3518,7 @@
 		function commit(key) {
 			if (!combobox || !key) return;
 			config.onCommit?.(key); // a pick made here, never an echo
+			if (key !== selectedKey) keepLabelOf(key, { ...hw.state.settings, [config.setting]: key });
 			selectedKey = key;
 			setKey(selectedKey);
 			closeList();
@@ -3567,10 +3607,10 @@
 				openList(ev.key === "ArrowDown");
 				const rows = options();
 				if (rows.length === 0) return;
-				const at = rows.findIndex((r) => r.dataset.key === activeKey);
+				const at = rows.findIndex((r) => r.dataset.at === activeKey);
 				const step = ev.key === "ArrowDown" ? 1 : ev.key === "ArrowUp" ? -1 : ev.key === "PageDown" ? 10 : -10;
 				const next = at < 0 ? (step > 0 ? 0 : rows.length - 1) : Math.max(0, Math.min(rows.length - 1, at + step));
-				setActive(rows[next].dataset.key);
+				setActive(rows[next].dataset.at);
 			} else if (ev.key === "Enter" && listOpen) {
 				ev.preventDefault();
 				// Enter commits the highlighted option. With no highlight, it
@@ -3578,7 +3618,7 @@
 				// otherwise the list is the whole unfiltered tree, whose top row
 				// is unrelated, and picking it would silently swap the saved
 				// reading. Just close instead.
-				if (activeKey !== "") commit(activeKey);
+				if (activeKey !== "") commit(built?.byKey.get(activeKey)?.key ?? activeKey);
 				else if (searchTyped && searchEl.value !== "") commit(options()[0]?.dataset.key);
 				else closeList();
 			} else if (ev.key === "Tab" && listOpen) {
@@ -3632,7 +3672,9 @@
 				const tick = ev.target;
 				if (!(tick instanceof HTMLInputElement) || !tick.classList.contains("hw-tick") || tick.disabled) return;
 				const row = tick.closest(".hw-row");
-				if (row?.dataset.key) config.onTick(row.dataset.key, tick.checked);
+				if (!row?.dataset.key) return;
+				config.onTick(row.dataset.key, tick.checked);
+				renderList(); // a Suggested reading's other row follows
 			});
 			listEl.addEventListener("keydown", (ev) => {
 				if (ev.key === "Escape") {
@@ -4969,8 +5011,6 @@
 		const accentSetting = keyPanel ? "keyAccentWords" : "dialAccentWords";
 		const starsSetting = keyPanel ? "keyStars" : "dialStars";
 		const toneSetting = keyPanel ? "keySkyColor" : "dialSkyColor";
-		// The panel catalog (ui/pi-strings.js), English where it is absent.
-		const T = (key, english) => (typeof hwT === "function" ? hwT(key, english) : english);
 		const LOOK_NAMES = { theme: "Theme", glass: "Glass", tint: "Tint", outline: "Outline", clear: "Clear", stars: "Stars", dusk: "Dusk", nebula: "Nebula" };
 		const toneText = (name) => T(`pi.keyBackground.${model.TONE_TEXT[name][0]}`, model.TONE_TEXT[name][1]);
 		let own = { look: undefined, words: undefined, stars: undefined, tone: undefined };
@@ -5614,8 +5654,6 @@
 		const scopeWordOf = () => (inStrip() ? "strip" : hw.kind === "key" ? "key" : "dial");
 		const KEPT = "\u0000kept";
 		const BYTE_ONLY = "Fixed units are for byte readings (MB, GB and similar).";
-		// The panel catalog (ui/pi-strings.js), English where it is absent.
-		const T = (key, english, params) => (typeof hwT === "function" ? hwT(key, english, params) : english.replace(/\{(\w+)\}/g, (m, name) => (Object.hasOwn(params, name) ? String(params[name]) : m)));
 		/** A row's note while the face draws its reading past its own text:
 		 * what it shows on this key or dial (the row's name line names the
 		 * reading, and the note stays one line), then the unit or the
@@ -6668,7 +6706,7 @@
 			return;
 		}
 		if (p.event === "sensorTree") {
-			setTree(Array.isArray(p.groups) ? p.groups : []);
+			setTree(Array.isArray(p.groups) ? p.groups : [], p.standIns);
 			treeSource = p.source;
 			treeFetchedOk = p.state === "ok";
 			treeHasSnapshot = p.state === "ok" || p.state === "stale";
@@ -7431,7 +7469,7 @@
 	// and tree changes; a tick that changes nothing rewrites nothing.
 	const labelFor = (key) => readingLabelOf(key);
 	if (hw.kind === "key" || hw.kind === "dial") {
-		hw.summary("reading", (st) => model.readingSummary(hw.kind, st.settings, st.preview, labelFor));
+		hw.summary("reading", (st) => model.readingSummary(hw.kind, st.settings, st.preview, labelFor, st.globals.source));
 		hw.summary("display", (st) => {
 			if (!hw.redirected("textMode")) return model.displaySummary(hw.kind, st.settings, st.globals, st.preview);
 			// On a strip: the strip's text, decimals, °F and look, no dial view.

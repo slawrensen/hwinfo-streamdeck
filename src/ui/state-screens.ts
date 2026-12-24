@@ -1,6 +1,8 @@
 /** Maps poller/selection states to key art and short dial texts. */
 import { t } from "../i18n";
-import type { PollerStatus } from "../poller";
+import type { PollerStatus, SourceMode } from "../poller";
+import { keyProducerOf } from "../hwinfo/key-namespace";
+import type { SnapshotSource } from "../hwinfo/provider";
 import type { StatusKeyOptions } from "./key-renderer";
 
 const BLUE = "#4cc2ff";
@@ -49,8 +51,18 @@ export function noSelectionScreen(): StatusKeyOptions {
 	return { icon: "target", accent: BLUE, lines: [t("face.noSelection.title"), t("face.noSelection.hint")] };
 }
 
-export function missingReadingScreen(): StatusKeyOptions {
-	return { icon: "question", accent: AMBER, lines: [t("face.missing.title"), t("face.missing.hint")] };
+/** A Shared Memory reading while the plugin reads Gadget is not gone: its
+ * source is off, as a stopped Shared Memory says. With Data source set to
+ * Gadget (`mode`) HWiNFO may well be sharing, so nothing is off there. */
+export function readingSourceOff(key: string, source: SnapshotSource, mode?: SourceMode): boolean {
+	return source === "gadget" && mode !== "gadget" && keyProducerOf(key) === "shared-memory";
+}
+
+/** A saved reading HWiNFO does not list, under the key's own `name` for it
+ * when it has one, or one whose source is off. */
+export function missingReadingScreen(name = "", sourceOff = false): StatusKeyOptions {
+	if (sourceOff) return { icon: "warning", accent: AMBER, lines: [t("face.disabled.title"), t("face.disabled.hint")] };
+	return { icon: "question", accent: AMBER, lines: [t("face.missing.title"), name || t("face.missing.hint")] };
 }
 
 /** The placeholder row label for a configured key the snapshot does not

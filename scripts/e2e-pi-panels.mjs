@@ -1406,7 +1406,9 @@ try {
 
 	// ---- keyboard: combobox, rotation reorder, IME ---------------------------
 	await open("key-empty");
-	const bandOf = () => b.evaluate(`({ current: document.getElementById("theme-current").textContent, help: document.getElementById("theme-help").textContent, readingTop: Math.round(document.getElementById("sec-reading").getBoundingClientRect().top + scrollY) })`);
+	// Reading's place is measured from the band: the empty key's card above
+	// both goes with the pick, and takes neither along in steps.
+	const bandOf = () => b.evaluate(`({ current: document.getElementById("theme-current").textContent, help: document.getElementById("theme-help").textContent, readingTop: Math.round(document.getElementById("sec-reading").getBoundingClientRect().top - document.getElementById("sec-theme").getBoundingClientRect().top) })`);
 	const emptyBand = await bandOf();
 	check("theme band: a key with no reading says when its theme will show", emptyBand.current === "Default (shared: Void)" && emptyBand.help === "Shows on the key once a reading is picked.", JSON.stringify(emptyBand));
 	await b.evaluate(`document.getElementById("picker-search").focus()`);
@@ -2882,7 +2884,7 @@ try {
 			await b.viewport(400, 900, 1);
 		}
 		const roomLines = ["name: GPU Memory Junction Temperature", "name: GPU Power", "name: GPU Temperature", "source: GPU [#0]: Example Graphics 24GB"];
-		check("H3: while a dial's saved reading is missing its header keeps no room, so no blank gap opens under its lines, at 378, 302, 252 and 189 px and in high contrast, writing nothing", missing.every((m) => m.state === "Saved reading not found" && m.unseen.length === 0 && m.gaps.every((g) => g === 0)) && wrote === 0, JSON.stringify({ wrong: missing.filter((m) => m.state !== "Saved reading not found" || m.unseen.length > 0 || m.gaps.some((g) => g !== 0)).slice(0, 4), wrote }));
+		check("H3: while a dial's saved reading is missing its header keeps no room, so no blank gap opens under its lines, at 378, 302, 252 and 189 px and in high contrast, writing nothing", missing.every((m) => m.state === "Sensor missing" && m.unseen.length === 0 && m.gaps.every((g) => g === 0)) && wrote === 0, JSON.stringify({ wrong: missing.filter((m) => m.state !== "Sensor missing" || m.unseen.length > 0 || m.gaps.some((g) => g !== 0)).slice(0, 4), wrote }));
 		check("H3: when the reading comes back the header keeps the room of every name the rotation brings again", back.every((m) => m.state === "Live · Shared Memory" && same(m.unseen, roomLines)), JSON.stringify(back.filter((m) => m.state !== "Live · Shared Memory" || !same(m.unseen, roomLines)).slice(0, 3)));
 	}
 	// Advanced > "Shared defaults" on the built-in defaults, at the width
@@ -3157,7 +3159,7 @@ try {
 		await open("dial-configured");
 		await b.click("#picker-search");
 		await sleep(250);
-		const p = await b.evaluate(`(() => { const el = document.querySelector("#p1-1"); el.scrollIntoView({ block: "center" }); const r = el.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), key: el.dataset.key }; })()`);
+		const p = await b.evaluate(`(() => { const el = [...document.querySelectorAll("#picker-list .hw-row")].filter((row) => row.getClientRects().length > 0)[1]; el.scrollIntoView({ block: "center" }); const r = el.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), key: el.dataset.key }; })()`);
 		await sleep(100);
 		const w0 = sim.writes.length;
 		await b.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: p.x, y: p.y });
@@ -4210,8 +4212,8 @@ try {
 		await open("key-missing");
 		await b.evaluate("window.scrollTo(0, 0)");
 		const savedKey = sim.settings.readingKey;
-		await doubleAt('#reading-status [data-status-action="pick"]');
-		check("re-review: a double click on Pick another reading opens the picker and keeps the saved reading", sim.writes.length === 0 && sim.settings.readingKey === savedKey && (await b.evaluate(`document.activeElement?.id`)) === "picker-search", JSON.stringify(writes()));
+		await doubleAt('.hw-guide [data-status-action="pick"]');
+		check("re-review: a double click on Pick another for this key only opens the picker and keeps the saved reading", sim.writes.length === 0 && sim.settings.readingKey === savedKey && (await b.evaluate(`document.activeElement?.id`)) === "picker-search", JSON.stringify(writes()));
 		await b.viewport(400, 900, 1);
 
 		// A held Enter arms a group remove once and never confirms it.
@@ -4314,11 +4316,11 @@ try {
 	// ---- truth: data states --------------------------------------------------
 	await open("key-unavailable");
 	const down = await b.evaluate(`({ ph: document.getElementById("picker-search").placeholder, missing: document.getElementById("picker-search").classList.contains("missing"), tone: document.getElementById("reading-status").dataset.tone, state: document.getElementById("head-state").textContent })`);
-	check("truth: an unavailable source never reads as a missing reading", !/not found/i.test(down.ph) && !down.missing && down.tone === "danger" && down.state === "No HWiNFO data", JSON.stringify(down));
+	check("truth: an unavailable source never reads as a missing reading", !/missing/i.test(down.ph) && !down.missing && down.tone === "danger" && down.state === "Start HWiNFO", JSON.stringify(down));
 	await b.click('#reading-status [data-status-action="setup"]');
 	await sleep(150);
 	const setup = await b.evaluate(`({ open: document.getElementById("setup-help").open, focus: document.activeElement === document.querySelector("#setup-help > summary") })`);
-	check("truth: HWiNFO setup steps opens the steps themselves and puts focus on them (one click, bench 2026-09-23)", setup.open && setup.focus, JSON.stringify(setup));
+	check("truth: All setup steps opens the steps themselves and puts focus on them (one click, bench 2026-09-23)", setup.open && setup.focus, JSON.stringify(setup));
 	// A source forced to one provider says so in the unavailable state and
 	// points at the setting; Auto (the fixture's globals) says nothing extra.
 	const autoLines = await b.evaluate(`[...document.querySelectorAll("#reading-status p")].map((p) => p.textContent).join(" ")`);
@@ -4336,13 +4338,13 @@ try {
 	check("truth: a held source reads Reopening, never Live", held.state === "Reopening source · key unchanged" && held.tone === "warn" && /reopening HWiNFO's data source/.test(held.status) && /up to 15 s/.test(held.status), JSON.stringify(held));
 	await open("key-missing");
 	const miss = await b.evaluate(`({ ph: document.getElementById("picker-search").placeholder, tone: document.getElementById("reading-status").dataset.tone, head: document.getElementById("head-reading").textContent, label: document.getElementById("f-label").value })`);
-	check("truth: a missing reading is named, its label kept, a repair offered", /not found/i.test(miss.ph) && miss.tone === "warn" && miss.head === "Old CPU" && miss.label === "Old CPU", JSON.stringify(miss));
-	// The status sits above the palette; its repair reaches the picker.
+	check("truth: a missing reading is named, its label kept, a repair offered", miss.ph === "Sensor missing. Search to pick another" && miss.tone === "warn" && miss.head === "Old CPU" && miss.label === "Old CPU", JSON.stringify(miss));
+	// The offer sits above the palette; its link reaches the picker.
 	await b.evaluate(`document.getElementById("sec-reading").open = false`);
-	await b.click('#reading-status [data-status-action="pick"]');
+	await b.click('.hw-guide [data-status-action="pick"]');
 	await sleep(200);
 	const picked = await b.evaluate(`({ focus: document.activeElement?.id ?? null, open: document.getElementById("sec-reading").open, list: document.getElementById("picker-list").hidden === false })`);
-	check("truth: Pick another reading opens Reading and puts focus in the picker, writing nothing", picked.focus === "picker-search" && picked.open === true && picked.list === true && sim.writes.length === 0, JSON.stringify(picked));
+	check("truth: Pick another for this key only opens Reading and puts focus in the picker, writing nothing", picked.focus === "picker-search" && picked.open === true && picked.list === true && sim.writes.length === 0, JSON.stringify(picked));
 	await open("key-stale");
 	// The fixture's evidence clock reads 42 s; the header carries that age
 	// (the face's own words, then how long), never "Live".
@@ -4479,7 +4481,7 @@ try {
 		const keyFace = await headFace();
 		const keyGone = await gone();
 		const keyStatus = await b.evaluate(`document.getElementById("picker-search").placeholder`);
-		check("stored (key): a remote PC's reading draws the plain missing state, and opening writes nothing", keyFace !== null && keyFace === sim.face() && keyFace.includes("Sensor missing") && /not found/i.test(keyStatus) && !keyGone.remote && !keyGone.words && sim.writes.length === 0 && sim.globalWrites.length === 0, JSON.stringify({ face: keyFace?.length ?? null, missing: keyFace?.includes("Sensor missing"), keyStatus, keyGone, writes: writes() }));
+		check("stored (key): a remote PC's reading draws the plain missing state, and opening writes nothing", keyFace !== null && keyFace === sim.face() && keyFace.includes("Sensor missing") && /^Sensor missing/.test(keyStatus) && !keyGone.remote && !keyGone.words && sim.writes.length === 0 && sim.globalWrites.length === 0, JSON.stringify({ face: keyFace?.length ?? null, missing: keyFace?.includes("Sensor missing"), keyStatus, keyGone, writes: writes() }));
 
 		await open("dial-configured", { settings: { readingKey: remoteKey, futureBlob: FUTURE_BLOB } });
 		await sleep(250);

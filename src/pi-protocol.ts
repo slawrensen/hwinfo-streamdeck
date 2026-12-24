@@ -16,9 +16,13 @@ import { detailProfileFor, type ManagedDetailProfile, type SlotCell } from "./de
 import { previewDetailPage, type DetailPreviewDraft } from "./detail/placement";
 import { deviceCapabilities } from "./devices";
 import { buildSupportReport } from "./diagnostics";
+import { drawnReadingKeys, drawnUses, type DrawnKey } from "./drawn-readings";
 import { handleEditorRequest } from "./editors/editor-runtime";
-import type { Reading } from "./hwinfo/types";
+import { latestGlobalSettings } from "./global-settings";
+import { globalFieldSignature } from "./global-writer";
+import type { HwinfoUnavailableReason, Reading } from "./hwinfo/types";
 import { t } from "./i18n";
+import type { PageView } from "./page-fill";
 import { panelFolds, panelKindOf } from "./panel-folds";
 import type { SensorSnapshot } from "./hwinfo/types";
 import { poller, type PollerStatus } from "./poller";
@@ -31,7 +35,7 @@ import { formatMeasurement, formatStat, type MeasureOptions } from "./ui/measure
 import { fixedUnitsFor, measureFor } from "./ui/reading-format";
 import { ownLooksCount } from "./ui/shared-looks";
 import { formatFallbackOf, type DialStatView, type FormatFallback } from "./ui/reading-format-fit";
-import { statusSentence } from "./ui/state-screens";
+import { statusDialText, statusSentence } from "./ui/state-screens";
 import { appliedTextMode, parseTextSettings, resolveTextColors } from "./ui/text-colors";
 import { effectiveTextFor, effectiveThemeFor, getDataUnits, getDeckTheme, measureOptionsFrom, typeAccentsEnabled } from "./ui/theme-store";
 import { loadThemes, resolvePalette } from "./ui/themes";
@@ -104,6 +108,11 @@ type SensorTreePayload = {
 	source?: string;
 	/** Guidance sentence when data is unavailable; empty when ok via shared memory. */
 	hint: string;
+	/** The saved keys HWiNFO no longer lists that another reading shows in
+	 * place of now (src/hwinfo/stand-ins.ts), kept apart from a row's
+	 * `keys`: the panel resolves `from` through the row of `to`, and never
+	 * takes `from` for a spelling of that reading. Absent when none. */
+	standIns?: { from: string; to: string }[];
 };
 
 type PreviewPayload = {
@@ -112,6 +121,11 @@ type PreviewPayload = {
 	/** Active data source ("shared-memory" | "gadget"); absent when unavailable. */
 	source?: string;
 	hint: string;
+	/** What a face says first while the data is not current ("Start HWiNFO",
+	 * "Not updating"); absent while it is. The panel's state line uses it. */
+	title?: string;
+	/** Why there is no data; the panel offers what helps against it. */
+	reason?: HwinfoUnavailableReason;
 	/** The preview line exactly as the face would show it: value and stats
 	 * formatted with the action's effective settings, colored by its resolved
 	 * theme and Text setting. Absent when nothing valid is selected or the
@@ -126,6 +140,20 @@ type PreviewPayload = {
 	};
 	/** True when a reading is selected but absent from the current snapshot. */
 	missing: boolean;
+	/** Every reading this action draws that the snapshot does not list (at
+	 * most 8), with where it sits (DrawnKey). Absent when none; the flag
+	 * above still speaks for the first reading alone. */
+	missingKeys?: DrawnKey[];
+	/** How many there are, once that is more than missingKeys carries. */
+	missingCount?: number;
+	/** With missingKeys: how many keys and dials on screen draw the first. */
+	uses?: { keys: number; dials: number };
+	/** The readings of this action that another reading shows in place of
+	 * now. Absent when none. */
+	standIn?: { from: string; to: string }[];
+	/** With missingKeys or standIn: the basis an editStandIn press sends
+	 * (the signature of the stored readingStandIns). */
+	standInBasis?: string;
 	/** Present (true) while the poller rides out a transient source failure
 	 * on the last values: the state still reads ok or stale, but nothing new
 	 * is being read, so the panel must not call it live. */
@@ -153,6 +181,11 @@ type PreviewPayload = {
 	 * `status` is "joined" the face is this dial's strip slice and the
 	 * individual reading above is dormant. */
 	strip?: PreviewStrip;
+	/** An empty key only, while data is live: its page, for the card. */
+	page?: PageView;
+	/** A fill on this deck that can still be taken back: how many keys hold
+	 * what it wrote, and how many it left empty. */
+	undo?: { count: number; left: number };
 };
 
 /** A dial's strip role, for the panel's header and status. */
@@ -327,6 +360,15 @@ export type PreviewExtras = {
 	alerts?: DialAlertView;
 	/** Dial only, for a dial holding a strip copy (see PreviewPayload.strip). */
 	strip?: PreviewStrip;
+	/** Key only (see PreviewPayload.page and undo). */
+	page?: PageView;
+	undo?: { count: number; left: number };
+	/** Dial only, joined to a strip: the readings the strip names, which
+	 * the dial draws in place of its own (drawnReadingKeys). */
+	stripKeys?: readonly string[];
+	/** The stored readingStandIns value, as the plugin last knows it: what
+	 * the basis of a press is taken from (PreviewPayload.standInBasis). */
+	standIns?: unknown;
 	/** Dial only: the instance's stat mode and session statistics, so the
 	 * format overflow note measures the number the face draws after a tap
 	 * (MIN/MAX/AVG), not only the live value. */
@@ -467,8 +509,42 @@ export function buildSensorTree(status: PollerStatus): SensorTreePayload {
 	const payload: SensorTreePayload = { event: "sensorTree", groups, state: status.state, hint: statusSentence(status) };
 	if (status.state !== "unavailable") {
 		payload.source = status.source;
+		const standIns: { from: string; to: string }[] = [];
+		for (const [from, reading] of status.snapshot.byKey) if (reading.standIn !== undefined) standIns.push({ from, to: reading.standIn[0] as string });
+		if (standIns.length > 0) payload.standIns = standIns;
 	}
 	return payload;
+}
+
+/** Previews name at most this many missing readings. */
+const MAX_GUIDE_KEYS = 8;
+/** The basis of the stored readingStandIns, worked out once per stored value. */
+let standInBasis: { of: unknown; signature: string } | undefined;
+
+/**
+ * What the panel's guide needs about the readings an action draws: the
+ * ones the snapshot does not list, how many keys and dials on screen draw
+ * the first, the ones another reading shows in place of, and the basis of
+ * a press. Nothing is added for an action whose readings are all listed,
+ * and nothing here changes from tick to tick.
+ */
+function guideFacts(payload: PreviewPayload, snapshot: SensorSnapshot, drawn: readonly DrawnKey[], stored: unknown): void {
+	const missing: DrawnKey[] = [];
+	const standIn: { from: string; to: string }[] = [];
+	for (const d of drawn) {
+		const reading = snapshot.byKey.get(d.key);
+		if (reading === undefined) missing.push(d);
+		else if (reading.standIn !== undefined) standIn.push({ from: d.key, to: reading.standIn[0] as string });
+	}
+	if (missing.length === 0 && standIn.length === 0) return;
+	if (missing.length > 0) {
+		payload.missingKeys = missing.slice(0, MAX_GUIDE_KEYS);
+		if (missing.length > MAX_GUIDE_KEYS) payload.missingCount = missing.length;
+		payload.uses = drawnUses((missing[0] as DrawnKey).key);
+	}
+	if (standIn.length > 0) payload.standIn = standIn;
+	if (standInBasis === undefined || standInBasis.of !== stored) standInBasis = { of: stored, signature: globalFieldSignature(stored) };
+	payload.standInBasis = standInBasis.signature;
 }
 
 /** Live preview of the selected reading — pushed to the open PI every tick,
@@ -485,6 +561,9 @@ export function buildPreview(status: PollerStatus, settings: PreviewSettings | u
 		hint: statusSentence(status),
 		missing: false
 	};
+	const face = statusDialText(status);
+	if (face !== null) payload.title = face.title;
+	if (status.state === "unavailable") payload.reason = status.reason;
 	if (extras.context !== undefined) {
 		payload.context = extras.context;
 	}
@@ -497,6 +576,8 @@ export function buildPreview(status: PollerStatus, settings: PreviewSettings | u
 	if (extras.strip !== undefined) {
 		payload.strip = extras.strip;
 	}
+	if (extras.page !== undefined) payload.page = extras.page;
+	if (extras.undo !== undefined) payload.undo = extras.undo;
 	if (status.state !== "unavailable") {
 		payload.source = status.source;
 		if (extras.holding === true) {
@@ -514,6 +595,9 @@ export function buildPreview(status: PollerStatus, settings: PreviewSettings | u
 		payload.effective = effectiveOf(settings, extras.kind, undefined, status.state === "unavailable" ? undefined : status.snapshot, extras);
 	}
 	const readingKey = settings?.readingKey;
+	if (status.state !== "unavailable" && settings !== undefined && extras.kind !== undefined) {
+		guideFacts(payload, status.snapshot, drawnReadingKeys(extras.kind, settings, extras.stripKeys), extras.standIns);
+	}
 	if (status.state === "unavailable" || settings === undefined || readingKey === undefined || readingKey === "") {
 		return payload;
 	}
@@ -747,7 +831,7 @@ export function forgetPanelFace(): void {
  *  (the manifestId check keeps each action class feeding only its own PI).
  *  `faceOf` reads the frame the action last sent to the device; nothing is
  *  rendered for the panel, so a closed panel costs no work at all. */
-export function pushPreviewToPi(status: PollerStatus, manifestId: string | undefined, instances: { get(id: string): { settings: PreviewSettings; alertShown?: DialAlertView } | undefined }, alertsRecolor: boolean, faceOf?: (id: string) => string | undefined, extrasOf?: (id: string) => Pick<PreviewExtras, "keyAlerts" | "strip" | "dialStats">): void {
+export function pushPreviewToPi(status: PollerStatus, manifestId: string | undefined, instances: { get(id: string): { settings: PreviewSettings; alertShown?: DialAlertView } | undefined }, alertsRecolor: boolean, faceOf?: (id: string) => string | undefined, extrasOf?: (id: string) => Pick<PreviewExtras, "keyAlerts" | "page" | "undo" | "strip" | "stripKeys" | "dialStats">): void {
 	const piAction = streamDeck.ui.action;
 	if (piAction === undefined || piAction.manifestId !== manifestId) {
 		return;
@@ -760,7 +844,7 @@ export function pushPreviewToPi(status: PollerStatus, manifestId: string | undef
 	}
 	const kind = alertsRecolor ? "key" : "dial";
 	const more = state === undefined ? {} : (extrasOf?.(piAction.id) ?? {});
-	const preview = buildPreview(status, state?.settings, alertsRecolor, { context: piAction.id, kind, face: changed ? current : undefined, holding: poller.isHolding(), alerts: alertsRecolor ? undefined : state?.alertShown, ...more });
+	const preview = buildPreview(status, state?.settings, alertsRecolor, { context: piAction.id, kind, face: changed ? current : undefined, holding: poller.isHolding(), alerts: alertsRecolor ? undefined : state?.alertShown, standIns: latestGlobalSettings()?.readingStandIns, ...more });
 	const body = JSON.stringify(preview);
 	if (body === lastPanelFace.preview) {
 		return; // nothing new for the panel this tick

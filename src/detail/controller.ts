@@ -10,7 +10,7 @@
  * authorities (theme-store) are only read, so everything above this line
  * is driven end-to-end by the mock-app e2e harness.
  */
-import type { PollerStatus } from "../poller";
+import type { PollerStatus, SourceMode } from "../poller";
 import type { SensorSnapshot } from "../hwinfo/types";
 import type { ShownAlert } from "../alerts/types";
 import { withArtSky } from "../ui/deck-art";
@@ -40,6 +40,7 @@ type SlotRegistration = {
 
 type ControllerDeps = {
 	getStatus: () => PollerStatus;
+	getSourceMode?: () => SourceMode;
 	log?: { warn(msg: string): void };
 	/** What the opener key (by action context) shows for one reading, or
 	 * undefined while that key is not being stepped (the Back tile then
@@ -319,6 +320,7 @@ export class DetailController {
 			config: loadThemes(),
 			deckThemeId: getDeckTheme(),
 			typeAccents: typeAccentsEnabled(),
+			sourceMode: this.deps.getSourceMode?.(),
 			measure: measureOptionsFrom(state.presentation),
 			text: effectiveTextFor(state.presentation),
 			...(opener !== undefined && lookup !== undefined ? { openerAlert: (identity: string) => lookup(opener, identity) } : {})

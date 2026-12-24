@@ -30,6 +30,9 @@ type GlobalSettings = {
 	/** Explicit cross-provider reading pairs: written by the plugin for the
 	 * panel's Reading links editor, or by hand through Config. */
 	readingLinks?: JsonValue;
+	/** Readings shown in place of ones HWiNFO no longer lists
+	 * (src/hwinfo/stand-ins.ts): written by the plugin on a press in the panel. */
+	readingStandIns?: JsonValue;
 	/** Plugin-side calculated readings (src/hwinfo/calculated.ts): written by
 	 * the plugin for the panel's Calculated readings editor. */
 	calculatedReadings?: JsonValue;
@@ -191,6 +194,7 @@ const detailNavigator = new DetailNavigator({
 });
 const detailController = new DetailController(detailNavigator, {
 	getStatus: () => poller.getStatus(),
+	getSourceMode: () => poller.getSourceMode(),
 	log: detailLog,
 	// The Back tile stands for the key that opened the view: it shows that
 	// key's live alert, and repaints when it changes with time alone.
@@ -259,6 +263,7 @@ streamDeck.devices.onDeviceDidDisconnect((ev) => {
 	// The strip members on that deck leave their groups with it; the rest
 	// keep drawing (a willDisappear may never come for a gone deck).
 	sensorDialAction.deviceDisconnected(ev.device.id);
+	sensorReadingAction.deviceDisconnected(ev.device.id);
 });
 // deviceDidChange (grid resizes on Mobile/Virtual decks) is a Stream Deck
 // 7.0 API and the SDK refuses to register it while the manifest floor is
@@ -296,6 +301,7 @@ if (traceEnabled()) {
 // calculation editors): the app does not echo a plugin's own write.
 const applyGlobals = (settings: GlobalSettings): void => {
 	poller.setReadingLinks(settings.readingLinks);
+	poller.setReadingStandIns(settings.readingStandIns);
 	poller.setCalculatedReadings(settings.calculatedReadings);
 	poller.setIntervalMs(parsePollInterval(settings.pollIntervalMs));
 	poller.setSourceMode(parseSourceMode(settings.source));

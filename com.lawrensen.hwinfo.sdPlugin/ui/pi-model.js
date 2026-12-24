@@ -334,18 +334,439 @@ self.hwModel = (() => {
 		return [settings.readingKey, settings.secondaryReadingKey, settings.quadReadingKey3, settings.quadReadingKey4];
 	}
 
+	// --- roles ------------------------------------------------------------------
+	// Build asks for its CPU and GPU readings by role: a sensor type plus
+	// words in the source and label, ranked. Nothing names a machine-specific
+	// key, and the panel shows what it found before anything is written. A
+	// role that must be `named` takes only a reading whose label says so,
+	// and one it `excludes` never. `find` is what people call the part when
+	// they search; its kind ("temp", "load") every row answers to already.
+	const TYPE = { temp: 1, fan: 3, power: 5, usage: 7, other: 8 };
+	const ROLES = {
+		gpuTemp: { find: "gpu graphics card", type: TYPE.temp, source: /\b(gpu|graphics|geforce|radeon|nvidia|arc)\b/i, label: /\bgpu\b/i, prefer: [/^gpu temperature$/i, /gpu (core )?temp/i], avoid: /hot ?spot|memory|junction|\bvrm?\b|mem\b/i },
+		// The GPU's own load: "GPU Core Load" (NVIDIA), "GPU Utilization"
+		// (AMD), "GPU D3D Usage" (Intel); never its memory, an engine, the
+		// bus or a fan's duty in %.
+		gpuLoad: { find: "gpu graphics card", type: TYPE.usage, source: /\b(gpu|graphics|geforce|radeon|nvidia|arc)\b/i, label: /\bgpu\b.*\b(load|usage|utili[sz]ation)\b/i, prefer: [/gpu core load/i, /gpu utili[sz]ation/i, /gpu (core )?usage/i, /gpu d3d usage/i], avoid: null, named: true, excludes: /memory|\bmem\b|controller|video|\bbus\b|encod|decod|\bfan|copy|comput/i },
+		// The card's own power: "GPU Power" (NVIDIA), "Total Board Power (TBP)"
+		// (AMD); never a limit, one rail of it or its memory.
+		gpuPower: { find: "gpu graphics card", type: TYPE.power, source: /\b(gpu|graphics|geforce|radeon|nvidia|arc)\b/i, label: /\bgpu\b.*\bpower\b|\bboard power\b/i, prefer: [/^gpu power$/i, /total board power/i, /asic power/i, /(core|chip|package) power/i], avoid: null, named: true, excludes: /limit|input|output|rail|misc|memory|\bmem\b|\bsoc\b|tdp/i },
+		cpuTemp: { find: "cpu processor", type: TYPE.temp, source: /\b(cpu|processor)\b/i, label: /\bcpu\b|tctl|tdie|package/i, prefer: [/tctl|tdie/i, /package/i, /^cpu$/i, /core max/i], avoid: /ccd|core \d|socket|vrm/i },
+		cpuUsage: { find: "cpu processor", type: TYPE.usage, source: /\b(cpu|processor)\b/i, label: /cpu usage|total cpu|max cpu/i, prefer: [/total cpu usage/i, /cpu usage/i], avoid: /thread|core \d/i },
+		cpuPower: { find: "cpu processor", type: TYPE.power, source: /\b(cpu|processor)\b/i, label: /package power|cpu power|ppt/i, prefer: [/package power/i, /cpu power/i], avoid: /core \d|soc|misc/i },
+		cooling: { find: "cooling", type: TYPE.fan, source: /.*/, label: /fan|pump|aio/i, prefer: [/pump|aio/i, /cpu fan/i, /gpu fan/i], avoid: null },
+		// The PC's memory in use: HWiNFO's "Physical Memory Load", an Other
+		// reading (8), never the page file's "Virtual Memory Load" or a GPU's
+		// memory.
+		ramLoad: { find: "ram memory usage load", type: TYPE.other, source: /.*/, label: /\b(physical memory|memory|ram) (load|usage)\b/i, prefer: [/^physical memory load$/i], avoid: null, named: true, excludes: /virtual|\bgpu\b|vram|d3d|dedicated|dynamic|commit|page|swap|controller|\bbus\b/i }
+	};
+
+	/** How well a reading fits a role, or -1 when it does not fit at all. */
+	function fit(role, group, reading) {
+		if (reading.type !== role.type) return -1;
+		if (role.excludes !== undefined && role.excludes.test(reading.label)) return -1;
+		const inSource = role.source.test(group.name);
+		const named = role.label.test(reading.label);
+		if (role.named === true ? !named : !inSource && !named) return -1;
+		let score = (inSource ? 4 : 0) + (named ? 2 : 0);
+		const at = role.prefer.findIndex((re) => re.test(reading.label));
+		if (at >= 0) score += 2 * (role.prefer.length - at);
+		if (role.avoid !== null && role.avoid.test(reading.label)) score -= 5;
+		return score;
+	}
+
+	/** The reading that fits a role best in `groups` (one not in `used`, and
+	 * never a Yes/No reading), as a pick; key null when none fits. */
+	function pickRole(roleId, groups, used) {
+		const role = ROLES[roleId];
+		let best = null;
+		for (const group of groups) {
+			for (const reading of Array.isArray(group.readings) ? group.readings : []) {
+				if (used.has(reading.key) || reading.unit === "Yes/No") continue;
+				const score = fit(role, group, reading);
+				if (score < 0) continue;
+				if (best === null || score > best.score) best = { score, group, reading };
+			}
+		}
+		if (best === null) return { role: roleId, key: null, label: "", source: "", unit: "" };
+		used.add(best.reading.key);
+		return { role: roleId, key: best.reading.key, label: best.reading.label, source: best.group.name, unit: best.reading.unit ?? "" };
+	}
+
+	/** This PC's readings once each (a linked alias counts once), with
+	 * their folder. */
+	function localReadings(groups) {
+		const out = [];
+		const seen = new Set();
+		for (const group of Array.isArray(groups) ? groups : []) {
+			if (!isPlainObject(group)) continue;
+			for (const r of Array.isArray(group.readings) ? group.readings : []) {
+				if (!isPlainObject(r) || typeof r.key !== "string" || seen.has(r.key)) continue;
+				for (const k of Array.isArray(r.keys) ? r.keys : []) seen.add(k);
+				seen.add(r.key);
+				out.push({ reading: r, group });
+			}
+		}
+		return out;
+	}
+
+	/** This PC's fans and pumps in RPM (none in `used`), the pump first, then
+	 * the CPU's and the GPU's fans, then the rest as HWiNFO lists them. */
+	function rankedFans(groups, used = new Set()) {
+		return localReadings(groups)
+			.filter(({ reading }) => reading.unit === "RPM" && !used.has(reading.key))
+			.map((f, at) => ({ ...f, at, score: fit(ROLES.cooling, f.group, { ...f.reading, type: ROLES.cooling.type }) }))
+			.sort((a, b) => b.score - a.score || a.at - b.at);
+	}
+
+	// A processor's own graphics, by HWiNFO's names for them.
+	const INTEGRATED_GPU = /\bigpu\b|\b(uhd|hd graphics|iris)\b|radeon(\(tm\))? (graphics|\d{3}m)\b/i;
+	const GPU_ROLES = ["gpuTemp", "gpuLoad", "gpuPower"];
+
+	/**
+	 * This PC's readings by role: the CPU's, the RAM's, each GPU's (`gpu` is
+	 * the one to start from: the first with its own temperature that is not
+	 * a processor's own graphics) and its fans and pumps. A GPU's `short`
+	 * name is numbered when two cards share it. Every GPU's picks
+	 * come from that GPU alone, so two cards never mix; with one, a role it
+	 * lacks may sit elsewhere (a laptop's embedded controller). `find` maps
+	 * each pick's key, in the order a search suggests them, to the part's
+	 * name in it.
+	 */
+	function findRoles(groups) {
+		const used = new Set();
+		const pick = (role, from = groups) => pickRole(role, from, used);
+		const cpu = [pick("cpuTemp"), pick("cpuUsage"), pick("cpuPower")];
+		const ram = pick("ramLoad");
+		// "CPU [#0]: AMD Ryzen 7 with Radeon Graphics" is the CPU.
+		const notCpu = groups.filter((g) => !/^\W*cpu\b/i.test(g.name));
+		const gpus = notCpu
+			.filter((g) => ROLES.gpuTemp.source.test(g.name))
+			.map((g) => ({ name: g.name, picks: GPU_ROLES.map((role) => pick(role, [g])) }))
+			.filter((g) => g.picks.some((p) => p.key !== null));
+		if (gpus.length < 2) {
+			const picks = gpus[0]?.picks ?? GPU_ROLES.map((role) => ({ role, key: null }));
+			gpus[0] = { name: gpus[0]?.name ?? "", picks: picks.map((p) => (p.key === null ? pick(p.role, notCpu) : p)) };
+		}
+		const names = gpus.map((g) => gpuName(g.name));
+		gpus.forEach((g, i) => (g.short = names.filter((name) => name === names[i]).length < 2 ? names[i] : `${names[i]} (${i + 1})`));
+		const warm = (g) => g.picks[0].key !== null;
+		const gpu = Math.max(0, gpus.findIndex((g) => warm(g) && !INTEGRATED_GPU.test(g.name)));
+		const fans = rankedFans(groups, used).map(({ reading, group }) => ({ role: "cooling", key: reading.key, label: reading.label, source: group.name, unit: reading.unit }));
+		const find = new Map([...cpu, ram, ...[gpus[gpu], ...gpus].flatMap((g) => g.picks), ...fans.slice(0, 1)].filter((p) => p.key !== null).map((p) => [p.key, ROLES[p.role].find]));
+		return { cpu, ram, gpus, gpu, fans, find };
+	}
+	const rolesFound = new WeakMap();
+	/** findRoles, once per reading list. */
+	function rolesOf(groups) {
+		if (!rolesFound.has(groups)) rolesFound.set(groups, findRoles(groups));
+		return rolesFound.get(groups);
+	}
+
+	/** What the card calls a role, before HWiNFO's own name for the reading. */
+	const roleWords = (role) =>
+		({
+			cpuTemp: T("pi.guide.cpuTemperature", "CPU temperature"),
+			cpuUsage: T("pi.guide.cpuUsage", "CPU usage"),
+			cpuPower: T("pi.guide.cpuPower", "CPU power"),
+			ramLoad: T("pi.guide.ramUsage", "RAM usage"),
+			gpuTemp: T("pi.guide.gpuTemperature", "GPU temperature"),
+			gpuLoad: T("pi.guide.gpuUsage", "GPU usage"),
+			gpuPower: T("pi.guide.gpuPower", "GPU power"),
+			cooling: T("pi.guide.fanOrPump", "Fan or pump")
+		})[role];
+	const OFFERS_MAX = 8;
+	/** What an empty key's card offers: one reading per role, for GPU number
+	 * `gpu` (the starting one when absent), without those in `shown` (on
+	 * this page already); more fans take the places left. */
+	function offersOf(groups, { gpu, shown = [] } = {}) {
+		const { cpu, ram, gpus, gpu: first, fans } = rolesOf(groups);
+		return [...cpu, ram, ...(gpus[gpu] ?? gpus[first]).picks, ...fans].filter((p) => p.key !== null && !shown.includes(p.key)).slice(0, OFFERS_MAX).map((p) => ({ ...p, words: roleWords(p.role) }));
+	}
+
+	// --- another reading in place of a missing one -------------------------------
+
+	/** The label and unit `key` was picked under (settings.savedAs,
+	 * src/saved-as.ts); the label is "" when none was saved. */
+	function savedUnder(savedAs, key) {
+		const { label, unit } = (isPlainObject(savedAs) && Object.hasOwn(savedAs, key) && savedAs[key]) || {};
+		return { label: typeof label === "string" ? label.trim() : "", unit };
+	}
+	/** A Shared Memory key's parts. HWiNFO's type of reading is the reading
+	 * number's high byte. */
+	function keyParts(key) {
+		const [sensor, , number] = key.toLowerCase().split(":");
+		return { sensor: sensor.padStart(8, "0"), number, type: parseInt(number, 16) >>> 24 };
+	}
+	/** The part a label names by itself, "" for none. A fan's says which
+	 * part it cools too. */
+	function roleOfLabel(label, type) {
+		const id = Object.keys(ROLES).find((r) => ROLES[r].type === type && ROLES[r].label.test(label) && !ROLES[r].excludes?.test(label) && !ROLES[r].avoid?.test(label));
+		return id === "cooling" ? `cooling ${ROLES.cooling.prefer.findIndex((re) => re.test(label))}` : (id ?? "");
+	}
+	const STAND_INS_MAX = 2;
+	function rankStandIns(groups, key, { label, unit }) {
+		const from = keyParts(key);
+		const role = roleOfLabel(label, from.type);
+		const rows = localReadings(groups)
+			// Other and None name no kind of quantity: there the saved unit must agree.
+			// The list in hand can be older than the preview and hold it still.
+			.filter(({ reading }) => reading.key !== key && SHARED_MEMORY_KEY.test(reading.key) && reading.type === from.type && ((from.type > 0 && from.type < 8) || reading.unit === unit))
+			.map(({ reading, group }) => {
+				const to = keyParts(reading.key);
+				const alike = [...from.sensor].findIndex((digit, i) => digit !== to.sensor[i]);
+				const near = alike < 0 ? 8 : alike;
+				const named = reading.label.trim().toLowerCase() === label.toLowerCase();
+				const plays = role !== "" && roleOfLabel(reading.label, from.type) === role;
+				return { row: { key: reading.key, label: reading.label, source: group.name }, order: [Number(named), plays ? 1 + fit(ROLES[role.split(" ")[0]], group, reading) : 0, to.number === from.number ? near : 0, near] };
+			});
+		// The number alone speaks only for a reading with no saved name: where
+		// the name fits nothing, the reading of that number is another part's.
+		const nearest = Math.max(1, ...rows.map(({ order }) => order[2]));
+		return rows
+			.filter(({ order }) => (label === "" ? order[2] === nearest : order[0] + order[1] > 0))
+			.sort((a, b) => b.order[0] - a.order[0] || b.order[1] - a.order[1] || b.order[2] - a.order[2] || b.order[3] - a.order[3])
+			.slice(0, STAND_INS_MAX)
+			.map(({ row }) => row);
+	}
+	const ranked = new WeakMap();
+	/**
+	 * The readings to offer in place of the missing Shared Memory reading
+	 * `key`, best first, once per reading list: of the same kind, with the
+	 * label it was picked under, or a label that names the same part; with no
+	 * label saved, the same reading number on the sensor whose id is most like
+	 * the old one's. A reading that is none of these is never offered. The
+	 * plugin checks a press again (src/hwinfo/stand-ins.ts).
+	 */
+	function standInsFor(groups, key, savedAs) {
+		if (!SHARED_MEMORY_KEY.test(key)) return [];
+		const saved = savedUnder(savedAs, key);
+		const of = JSON.stringify([key, saved]);
+		if (ranked.get(groups)?.of !== of) ranked.set(groups, { of, rows: rankStandIns(groups, key, saved) });
+		return ranked.get(groups).rows;
+	}
+
+	/** A missing reading's name: the label it was picked under, else the kind
+	 * its key tells. */
+	function lostName(settings, key) {
+		const { label } = savedUnder(settings.savedAs, key);
+		if (label !== "") return label;
+		const kinds = [
+			"",
+			T("pi.guide.lostTemperature", "a temperature saved here"),
+			T("pi.guide.lostVoltage", "a voltage saved here"),
+			T("pi.guide.lostFan", "a fan saved here"),
+			T("pi.guide.lostCurrent", "a current saved here"),
+			T("pi.guide.lostPower", "a power reading saved here"),
+			T("pi.guide.lostClock", "a clock saved here"),
+			T("pi.guide.lostUsage", "a usage saved here")
+		];
+		return (SHARED_MEMORY_KEY.test(key) && kinds[keyParts(key).type]) || T("pi.guide.lostReading", "a reading saved here");
+	}
+
+	/** The strip's graph or screen, as stored, draws `key`. Any part of it may
+	 * be junk the plugin reads past. */
+	const paneHolds = (pane, key) => [pane?.series, pane?.group?.keys].some((list) => Array.isArray(list) && list.some((s) => (s?.key ?? s) === key));
+	/** Where another reading is picked for the place `slot` a missing one sits
+	 * in: a list's search box (a strip's screens share one: pi-strip.js brings
+	 * the screen up first), or the strip's section when no graph has it. */
+	function pickAtOf(settings, { key, slot }) {
+		if (slot === "rotation") return "pickerr-search";
+		if (slot !== "strip") return slot === "1" ? "picker-search" : `picker${slot}-search`;
+		const { layout, panes, screens } = settings.stripGroup?.config ?? {};
+		if (layout === "split" && !paneHolds(panes?.[0], key)) return paneHolds(panes?.[1], key) ? "sp1-search" : "sec-strip";
+		return [panes?.[0], ...(Array.isArray(screens) ? screens : [])].some((pane) => paneHolds(pane, key)) ? "sp0-search" : "sec-strip";
+	}
+
+	/** How many keys and dials on screen a press reaches, "" when not known. */
+	function reachText({ keys, dials } = { keys: 0, dials: 0 }) {
+		const k = keys === 1 ? T("pi.guide.oneKey", "1 key") : T("pi.guide.manyKeys", "{count} keys", { count: keys });
+		const d = dials === 1 ? T("pi.guide.oneDial", "1 dial") : T("pi.guide.manyDials", "{count} dials", { count: dials });
+		if (keys + dials === 0) return "";
+		return T("pi.guide.onScreenNow", "On screen now: {list}.", { list: dials === 0 ? k : keys === 0 ? d : T("pi.guide.keysAndDials", "{keys} and {dials}", { keys: k, dials: d }) });
+	}
+
+	/** A GPU's name without HWiNFO's numbering and the board maker's half:
+	 * "dGPU [#0]: NVIDIA GeForce RTX 5080: GIGABYTE ..." is "NVIDIA GeForce
+	 * RTX 5080". */
+	const gpuName = (name) => name.replace(/^\w*gpu \[#\d+\]:\s*/i, "").split(": ")[0];
+
+	/** A kind of reading in the words people search by, by HWiNFO's type. */
+	const KIND_WORDS = ["", "temp temperature", "voltage", "fan rpm", "current", "power", "clock speed", "usage load"];
+	/** A fan no part of the PC claims is one of the case's. */
+	const caseWords = ({ type, label }) => (type === TYPE.fan && !/pump|aio|cpu|gpu|psu/i.test(label) ? "case chassis" : "");
+	/** What a typed search looks through on a reading's row. */
+	const searchText = (group, reading, find) => `${group.name} ${reading.label} ${KIND_WORDS[reading.type] ?? ""} ${caseWords(reading)} ${find.get(reading.key) ?? ""}`.toLowerCase();
+
+	// --- what this key or dial needs next -------------------------------------
+
+	const SHARED_MEMORY_KEY = /^[0-9a-f]{1,8}:\d{1,10}:[0-9a-f]{1,8}$/i;
+	/** A Shared Memory reading while the plugin reads Gadget: its source is
+	 * off, the reading is not gone. */
+	const sourceOff = (key, source) => source === "gadget" && SHARED_MEMORY_KEY.test(key);
+	/** The face's own words for a saved reading it cannot show
+	 * (src/ui/state-screens.ts), for every place in the panel that says so;
+	 * `mode` is the Data source setting. */
+	const missingWord = (key, source, mode) => (mode !== "gadget" && sourceOff(key, source) ? T("pi.guide.sharedMemoryOff", "Shared Memory off") : T("pi.guide.sensorMissing", "Sensor missing"));
+
+	/** A stale Shared Memory age in words, from the plugin's evidence clock
+	 * (whole seconds). Coarser as it grows, so a long outage repaints the
+	 * header once a minute instead of every second. */
+	function ageText(ms) {
+		const s = Math.floor(ms / 1000);
+		if (s < 60) return `${s} s`;
+		const m = Math.floor(s / 60);
+		return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
+	}
+	/** The longest age ageText writes under 100 h ("99 h 59 min"): the
+	 * state line keeps its room while it counts, so a longer age does not
+	 * wrap it onto one more line. Its digits are tabular (pi.css
+	 * .hw-state), so every shorter age fits; from 100 h 10 min the age is
+	 * a digit longer. Four days and more of frozen data is past what the
+	 * room is for. */
+	const AGE_ROOM_MS = (99 * 60 + 59) * 60_000;
+
+	/** The plugin says this dial draws its part of a strip. */
+	const stripJoined = (kind, preview) => kind === "dial" && isPlainObject(preview?.strip) && preview.strip.status === "joined";
+
+	// A source forced to one provider never tries the other, which the
+	// plugin's own sentence cannot know.
+	const FORCED_SOURCE = {
+		gadget: "Data source is set to Gadget registry only, so Shared Memory is never read, even when enabled. Auto tries Shared Memory first, then Gadget.",
+		"shared-memory": "Data source is set to Shared Memory only, so the Gadget registry is never read. Auto falls back to Gadget."
+	};
+
+	const NOTHING_LISTED = "HWiNFO is running but publishes no readings.";
+
+	/**
+	 * What the panel says about its data and this action's reading: exactly
+	 * one state, the first that holds, with the header's state line (`head`),
+	 * the lines of the box under the header (a list is steps to take) and the
+	 * buttons that can help, each [action, words, "link" for a quiet one]. The
+	 * shell draws it and decides nothing. The empty state has no lines: its
+	 * card is pi-guide.js's, and so is the row that undoes a press, which
+	 * shows beside any state. A missing reading may be any the key, dial or
+	 * strip draws, the first in their order; `offer` is what pi-guide.js
+	 * offers in its place, under the box.
+	 */
+	function statusOf({ kind, settings, preview: p, tree, source, silent }) {
+		const what = kind === "dial" ? "dial" : "key";
+		const picked = nonEmpty(settings.readingKey);
+		/** The first reading drawn here that HWiNFO does not list, and its place. */
+		const lostAt = p?.missingKeys?.[0] ?? (picked && p?.missing === true && !stripJoined(kind, p) ? { key: settings.readingKey, slot: "1" } : null);
+		const missing = lostAt !== null;
+		const state = (id, text, tone, box = {}) => ({ id, head: { text, tone }, tone: "", lines: [], actions: [], ...box });
+		const again = ["retry", T("pi.guide.checkAgain", "Check again")];
+		const steps = ["setup", T("pi.guide.allSetupSteps", "All setup steps"), "link"];
+		const forced = Object.hasOwn(FORCED_SOURCE, source) ? { lines: [FORCED_SOURCE[source]], actions: [["source", "Data source setting"]] } : { lines: [], actions: [] };
+
+		if (p === null) {
+			if (!silent) return state("waiting", "Connecting to the plugin", "muted");
+			return state("silent", "The plugin is not responding", "danger", { tone: "danger", lines: ["The HWiNFO Sensors plugin is not answering this panel. Settings you change here are still saved; restarting the Stream Deck app restarts the plugin."] });
+		}
+
+		if (p.state === "unavailable") {
+			const kept = picked ? "Your reading and every setting stay saved. Display settings can still be changed; they apply when data returns." : "Readings appear under Reading once HWiNFO publishes data.";
+			const [lines, actions] =
+				p.reason === "not-running"
+					? // With Gadget forced, sharing would change nothing.
+						[[...(source === "gadget" ? [] : [[T("pi.guide.openHwinfo", "Open HWiNFO."), T("pi.guide.tickSharing", "In its Settings, tick Shared Memory Support.")]]), ...forced.lines, T("pi.guide.goesOn", "This panel goes on by itself when readings arrive.")], [again, steps]]
+					: p.reason === "disabled"
+						? [forced.lines, [again, steps]]
+						: [[...forced.lines, kept], p.reason === "gadget-empty" ? [again, steps] : p.reason === "busy" ? [again] : [["support", "Copy support report"], again]];
+			return state("no-data", p.title, "danger", { tone: "danger", lines: [p.hint, ...lines], actions: [...actions.filter((a) => a !== steps), ...forced.actions, ...actions.filter((a) => a === steps)] });
+		}
+
+		// The poller is riding out a source reopen on the last values.
+		if (p.holding === true && lostAt?.slot !== "1") {
+			if (!picked) return state("reopening", "Reopening HWiNFO's source", "warn");
+			return state("reopening", `Reopening source · ${what} unchanged`, "warn", { tone: "warn", lines: [`The plugin is reopening HWiNFO's data source (a sensor layout change, an HWiNFO restart or a busy source). The ${what} stays as it was for up to 15 s after the last new data, then shows live values or the problem. Your reading and settings are unchanged.`] });
+		}
+
+		const listed = tree?.state === "ok" && Array.isArray(tree.groups) ? tree.groups.length : null;
+		const lost = { lines: [], actions: [], pickAt: missing ? pickAtOf(settings, lostAt) : undefined, lost: lostAt?.key };
+		if (missing && lostAt.key.startsWith("calc:")) {
+			// A calculated reading lives in the plugin's own settings, not in
+			// HWiNFO's list: no sensor wake or restart brings it back.
+			lost.lines.push("The saved calculated reading is no longer defined: it was deleted, or it came from another computer's settings. It stays saved with its label and colors until you pick another reading.");
+			lost.actions.push(["pick", "Pick another reading"], ["calc", "Calculated readings"]);
+		} else if (missing && sourceOff(lostAt.key, p.source)) {
+			lost.lines.push(...(source === "gadget" ? forced.lines : [T("pi.guide.sourceOff", "This reading comes from Shared Memory, which HWiNFO is not sharing now. Turn Shared Memory Support on again, or link it to a Gadget reading.")]));
+			lost.actions.push(["pair", "Link it to a Gadget reading"], ...(source === "gadget" ? forced.actions : [again]));
+		} else if (missing) {
+			const strip = lostAt.slot === "strip";
+			const more = (p.missingCount ?? p.missingKeys?.length ?? 1) - 1;
+			const others = more === 0 ? "" : strip ? T("pi.guide.stripMisses", "This strip misses {count} more.", { count: more }) : kind === "dial" ? T("pi.guide.dialMisses", "This dial misses {count} more.", { count: more }) : T("pi.guide.keyMisses", "This key misses {count} more.", { count: more });
+			lost.lines.push([T("pi.guide.notListed", "HWiNFO no longer lists {name}. If it comes back, it shows again by itself.", { name: lostName(settings, lostAt.key) }), others].join(" ").trim());
+			if (listed === 0) lost.lines.push(NOTHING_LISTED);
+			const pick = strip ? T("pi.guide.pickForStrip", "Pick another for this strip only") : kind === "dial" ? T("pi.guide.pickForDial", "Pick another for this dial only") : T("pi.guide.pickForKey", "Pick another for this key only");
+			// Judged by what HWiNFO lists now, so never while that is old or held.
+			const rows = p.state === "ok" && p.holding !== true && p.source === "shared-memory" && listed > 0 ? standInsFor(tree.groups, lostAt.key, settings.savedAs) : [];
+			// A Reading link carries a Gadget reading over to Shared Memory.
+			if (/^g2?:/.test(lostAt.key) && p.source === "shared-memory") lost.actions.push(["pair", "Link it to a Shared Memory reading"]);
+			if (rows.length > 0) lost.offer = { from: lostAt.key, rows, pick, title: T("pi.guide.showAnother", "Show another in its place, on every page."), notes: [T("pi.guide.looksStay", "Labels, colors and alerts stay."), reachText(p.uses)] };
+			else lost.actions.push(listed === 0 ? steps : ["pick", pick, "link"]);
+		}
+
+		if (p.state === "stale") {
+			// The words follow the plugin's evidence-based status. Gadget's
+			// hint is fixed text (its freshness cannot be measured), so it is
+			// shown as sent; the Shared Memory hint counts seconds, and a live
+			// region that changed every tick would be read out every tick, so
+			// that line stays fixed here.
+			const why = p.source === "gadget" ? p.hint : "No new Shared Memory measurements are arriving. Check HWiNFO and Shared Memory Support; a busy connection can also prevent reads.";
+			const box = missing ? { ...lost, lines: [...lost.lines, why], actions: [again, ...lost.actions.filter((a) => a !== again)] } : { lines: [why, `The ${what} shows "${p.title}" until new data arrives. Your reading and settings are unchanged.`], actions: [again] };
+			const stale = state("stale", p.title, "warn", { tone: "warn", ...box });
+			// Gadget cannot measure an age. A counting one keeps its line's room.
+			return typeof p.staleForMs !== "number" ? stale : { ...stale, head: { text: `${p.title} for ${ageText(p.staleForMs)}`, tone: "warn", room: [`${p.title} for ${ageText(AGE_ROOM_MS)}`] } };
+		}
+
+		const from = p.source === "gadget" ? "Gadget registry" : "Shared Memory";
+		// With no reading the heading says so; this line says there is data to
+		// pick from. A dial in a strip draws its slice, not its own reading.
+		const [text, tone] = picked ? [`Live · ${from}`, "ok"] : [`HWiNFO ready · ${from}`, "muted"];
+		// The header speaks for the first reading alone, which may be live.
+		if (missing) return state("missing", ...(lostAt.slot === "1" ? [missingWord(lostAt.key, p.source, source), "warn"] : [text, tone]), { tone: "warn", ...lost });
+		if (kind === "key" && !picked && settings.detailRole !== "back" && listed > 0) return state("empty", text, tone);
+		if (listed === 0) return state("no-readings", text, tone, { tone: "warn", lines: [NOTHING_LISTED], actions: [steps] });
+		// One line on every healthy Gadget panel; the plugin's whole account
+		// sits under Advanced > Connection (#source-now). A withheld-reading
+		// note asks the person to act, so when the plugin sends one the whole
+		// hint stays here (round 3, R11).
+		if (p.source === "gadget" && p.hint) return state("info", text, tone, { tone: "info", lines: [/withheld/.test(p.hint) ? p.hint : "Gadget registry: current values only, no min, max or average."] });
+		return state("ok", text, tone);
+	}
+
+	// Most labels an action keeps (src/saved-as.ts too).
+	const SAVED_AS_MAX = 64;
+	/**
+	 * `savedAs` for the save that puts the reading `key` on an action whose
+	 * settings are then `settings`: the labels its other readings were picked
+	 * under, without those it no longer holds, and this one's label and unit,
+	 * which name it once HWiNFO stops listing it. A Shared Memory reading
+	 * only: a Gadget key carries its name. src/saved-as.ts writes the same for
+	 * a fill.
+	 */
+	function savedAsWith(settings, key, reading) {
+		const groups = Array.isArray(settings.rotationGroups) ? settings.rotationGroups.map((g) => g?.keys) : [];
+		const held = [...slotKeys(settings), ...[settings.rotationKeys, ...groups].flatMap((keys) => (Array.isArray(keys) ? keys : []))];
+		const kept = Object.entries(isPlainObject(settings.savedAs) ? settings.savedAs : {}).filter(([k]) => k !== key && held.includes(k));
+		const all = SHARED_MEMORY_KEY.test(key) && reading !== null ? [...kept.slice(0, SAVED_AS_MAX - 1), [key, { label: reading.label, unit: reading.unit }]] : kept;
+		return all.length === 0 ? undefined : Object.fromEntries(all);
+	}
+
 	// --- summaries ---------------------------------------------------------
 
 	/** The Reading section's line. `labelOf(key)` resolves a tree label or
 	 * null. A dial's line names its rotation and never the reading on the
 	 * dial: the header names that, and a step changes it, so the line has
 	 * one text through every step and never rewraps under one. */
-	function readingSummary(kind, settings, preview, labelOf) {
+	function readingSummary(kind, settings, preview, labelOf, mode) {
 		const primary = settings.readingKey;
 		if (!nonEmpty(primary)) return "No reading selected";
 		const name = preview?.reading?.label ?? labelOf(primary);
 		const own = typeof settings.label === "string" && settings.label.trim() !== "" ? settings.label.trim() : null;
-		if (preview?.missing === true || (name === null && preview?.state === "ok")) return "Saved reading not found in HWiNFO";
+		if (preview?.missing === true || (name === null && preview?.state === "ok")) return missingWord(primary, preview.source, mode);
 		if (kind === "dial") {
 			// The runtime's rules (rotation.ts): groups count only when two or
 			// more hold a key no earlier group claimed; otherwise any stored
@@ -1244,7 +1665,7 @@ self.hwModel = (() => {
 
 	/**
 	 * The shell's guard for the global fields only the plugin writes
-	 * (readingLinks, calculatedReadings). The panel's settings store saves
+	 * (readingLinks, readingStandIns, calculatedReadings). The panel's settings store saves
 	 * the WHOLE global document on any shared edit, from its own copy, so
 	 * a copy taken before the plugin's commit would put the old field back.
 	 * While an apply is in flight the panel's whole-document writes are
@@ -1437,6 +1858,21 @@ self.hwModel = (() => {
 		alertRowPlan,
 		patchKeyAlertRule,
 		detailMode,
+		pickRole,
+		localReadings,
+		rankedFans,
+		stripJoined,
+		missingWord,
+		statusOf,
+		standInsFor,
+		lostName,
+		savedUnder,
+		paneHolds,
+		savedAsWith,
+		rolesOf,
+		offersOf,
+		gpuName,
+		searchText,
 		detailFilterAlternatives,
 		detailFilterPattern,
 		detailFilterGlob,

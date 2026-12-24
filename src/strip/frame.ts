@@ -17,6 +17,7 @@
  *   effective config of the frame, never the stored copy.
  */
 import type { HistoryReader, HistoryWindowId } from "../history/types";
+import { runKeysOf } from "../hwinfo/stand-ins";
 import type { PollerStatus } from "../poller";
 import { withArtSky, type ArtSky } from "../ui/deck-art";
 import type { DialBackground } from "../ui/dial-background";
@@ -148,7 +149,7 @@ export function paneSeriesInputs(config: StripConfigV1, encoders: StripEncoders,
 	return drawn.map((s, i) => {
 		const reading = readings[i];
 		const state: StripSeriesInput["state"] = status.state === "unavailable" ? "unavailable" : reading === undefined ? "missing" : status.state === "stale" ? "stale" : "ok";
-		const history = width > 0 ? sources.history.view(s.key, window, width, at, reading?.linkedKeys) : undefined;
+		const history = width > 0 ? sources.history.view(s.key, window, width, at, reading && runKeysOf(reading)) : undefined;
 		// The budget refused this window: no line will draw, and the strip
 		// says why instead of leaving an empty graph.
 		const noRoom = history === undefined && sources.history.refused?.(s.key, window) === true;

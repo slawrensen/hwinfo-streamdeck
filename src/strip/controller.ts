@@ -64,7 +64,7 @@ import { alignedNow, historyWidthFor, renderLogical, WINDOW_MS, type LogicalScen
 import { formatValue } from "../ui/format";
 import { AggregateBudget, GroupScheduler, MIN_FRAME_MS, systemClock, type FrameMember, type InvalidateReason, type SchedulerClock } from "./scheduler";
 import { SCREEN_NAME_MS, screenCritical, screenHasData, screenLabelOf, screenNeedsRule, screensColumnOf, screenStep, wipeOrder, autoScreenName } from "./screens";
-import { activePanes, drawnSeries, HISTORY_WINDOWS, isRuleStyle, mintStripId, paneWindowOf, screenCountOf, screenKeysOf, screensOf, STRIP_PASTED_FIELD, type StripConfigV1, type StripPaneV1 } from "./settings";
+import { activePanes, drawnSeries, HISTORY_WINDOWS, isRuleStyle, mintStripId, paneWindowOf, screenCountOf, screenKeysOf, screensOf, STRIP_PASTED_FIELD, stripReadingKeysOf, type StripConfigV1, type StripPaneV1 } from "./settings";
 import { feedbackUri, HOLD_PROBE_FRAMES, sliceStrip } from "./slicer";
 
 /** What the controller needs from one visible Sensor Dial (the SDK's
@@ -472,6 +472,14 @@ export class StripController implements StripPiPort {
 		const group = slot === undefined ? undefined : this.groups.get(slot.group.key);
 		const mode = group === undefined || slot === undefined ? "live" : group.view.panes[slot.pane].mode;
 		return { status, column: member.column, groupId: member.copy.id, rev: member.copy.rev, layout: member.copy.config.layout, mode };
+	}
+
+	/** The readings a joined member's strip names (stripReadingKeysOf):
+	 * what that dial draws in place of its own reading. Undefined for a
+	 * dial that draws its own face. */
+	readingKeysOf(context: string): string[] | undefined {
+		const copy = this.claims(context) ? this.registry.member(context)?.copy : undefined;
+		return copy === undefined ? undefined : stripReadingKeysOf(copy.config);
 	}
 
 	// ---- input ----------------------------------------------------------------

@@ -25,11 +25,15 @@ import { PressEngine } from "../detail/press-engine";
 import { tickSignature } from "../detail/tick-signature";
 import type { DetailNavigator, DeviceDetailState } from "../detail/navigation";
 import { deviceCapabilities } from "../devices";
+import { drawnOnScreen, drawnReadingKeys } from "../drawn-readings";
 import type { HistoryWindowId } from "../history/types";
 import { parseHistoryWindow } from "../history/window";
+import { PageFill } from "../page-fill";
 import { buildThemesPayload, forgetPanelFace, handlePiRequest, pushPreviewToPi } from "../pi-protocol";
 import { poller, type PollerStatus } from "../poller";
+import { savedLabelOf } from "../saved-as";
 import { sortedJson } from "../sorted-json";
+import { runKeysOf } from "../hwinfo/stand-ins";
 import type { Reading, SensorSnapshot } from "../hwinfo/types";
 import { convertUnit, isStatMode, nextStatMode, parseThreshold, readingStatBadge, sharedStatBadge, statValue, type AlertLevel, type DecimalsSetting, type StatMode } from "../ui/format";
 import { computeGauge, drawnZones, ZONE_BG_BLEND } from "../ui/gauge";
@@ -38,7 +42,7 @@ import { measureFor } from "../ui/reading-format";
 import { KEY_TREND_WIDTH_PX, QUAD_DEFAULT_COLORS, quadIdentityOf, renderDualKey, renderQuadKey, renderReadingKey, renderStatusKey, renderTripleKey, type DrawnZone, type QuadKeyCell } from "../ui/key-renderer";
 import { renderDetailBlankKey, renderDetailIdleBackKey } from "../ui/detail-renderer";
 import { drawnKeyLayout, nonEmptyKey } from "../ui/key-layout";
-import { keyLabel, missingReadingScreen, missingRowLabel, noSelectionScreen, statusScreen } from "../ui/state-screens";
+import { keyLabel, missingReadingScreen, missingRowLabel, noSelectionScreen, readingSourceOff, statusScreen } from "../ui/state-screens";
 import { artPlace, paintArt, withArtSky } from "../ui/deck-art";
 import { lookOn } from "../ui/dial-background";
 import { backgroundOption, keyIdentitySurface, keyLookOf } from "../ui/key-background";
@@ -231,6 +235,14 @@ export type ReadingSettings = {
 	 * by the plugin; display only (alerts, gauges and history never read it).
 	 */
 	readingFormats?: JsonValue;
+	/**
+	 * The label and unit each Shared Memory reading was picked under
+	 * (`{ "<reading key>": { label, unit } }`, src/saved-as.ts): what names a
+	 * reading HWiNFO no longer lists. Written only with a pick or a fill in
+	 * the panel, read only for a missing reading, never drawn on a healthy
+	 * face.
+	 */
+	savedAs?: JsonValue;
 };
 
 type InstanceState = {
@@ -280,8 +292,22 @@ export class SensorReadingAction extends SingletonAction<ReadingSettings> {
 		void (outcome === "hold" ? this.openDetails(contextId) : snooze ? this.snooze(contextId) : this.cycleStat(contextId));
 	});
 
+	/** The panel's fill of a page's empty keys, and its undo. */
+	private readonly pageFill = new PageFill({
+		keys: () =>
+			[...this.actions].flatMap((act) => {
+				const state = this.instances.get(act.id);
+				if (state === undefined || !act.isKey()) return [];
+				return [{ context: act.id, deviceId: act.device.id, at: act.isInMultiAction() ? undefined : act.coordinates, onDetailPage: onDetailPage(this.pageView(state)), settings: state.settings }];
+			}),
+		write: (contextId, settings) => this.writeKey(contextId, settings),
+		now: monotonicNow
+	});
+
 	constructor(private readonly detailNavigator: DetailNavigator) {
 		super();
+		// The panel's count of the keys on screen that draw a reading.
+		drawnOnScreen("key", () => [...this.instances.values()].map((state) => drawnReadingKeys("key", state.settings)));
 		// Advanced, Shared defaults: the count line and "Use it everywhere".
 		registerLooksPort({
 			count: () => {
@@ -353,7 +379,7 @@ export class SensorReadingAction extends SingletonAction<ReadingSettings> {
 		// everywhere" goes now, in one write (src/ui/shared-looks.ts); with
 		// none, appearing writes nothing.
 		const looksReset = staleLooksReset(ev.payload.settings, "key");
-		if (looksReset !== undefined) this.writeLooks(ev.action, looksReset);
+		if (looksReset !== undefined) this.save(ev.action, looksReset);
 		this.instances.set(ev.action.id, {
 			settings: (looksReset as ReadingSettings | undefined) ?? ev.payload.settings,
 			deviceId: ev.action.device.id,
@@ -397,9 +423,23 @@ export class SensorReadingAction extends SingletonAction<ReadingSettings> {
 		this.settingsArrived(ev.action.id, ev.payload.settings);
 	}
 
-	/** One looks-reset write (src/ui/shared-looks.ts). */
-	private writeLooks(action: { setSettings(settings: JsonObject): Promise<void> }, doc: Record<string, unknown>): void {
-		void action.setSettings(doc as JsonObject).catch((err: unknown) => streamDeck.logger.warn(`looks reset write failed: ${String(err)}`));
+	/** One settings write of the plugin's own, after a press in the panel. */
+	private save(action: { setSettings(settings: JsonObject): Promise<void> }, doc: Record<string, unknown>): void {
+		void action.setSettings(doc as JsonObject).catch((err: unknown) => streamDeck.logger.warn(`key settings write failed: ${String(err)}`));
+	}
+
+	/** Saves a visible key's settings and adopts them at once: the app sends
+	 * the plugin no echo of its own write. */
+	private writeKey(contextId: string, doc: Record<string, unknown>): void {
+		const action = this.actionById(contextId);
+		if (action === undefined) return;
+		this.save(action, doc);
+		this.settingsArrived(contextId, doc as ReadingSettings);
+	}
+
+	/** deviceDidDisconnect: its keys may never say they left. */
+	deviceDisconnected(deviceId: string): void {
+		this.pageFill.deviceGone(deviceId);
 	}
 
 	/** "Use it everywhere": every visible key's own Background and Words
@@ -408,10 +448,7 @@ export class SensorReadingAction extends SingletonAction<ReadingSettings> {
 	private sweepLooks(gen: number): void {
 		for (const [contextId, state] of [...this.instances]) {
 			const doc = staleLooksReset(state.settings, "key", gen);
-			const action = doc === undefined ? undefined : streamDeck.actions.getActionById(contextId);
-			if (doc === undefined || action === undefined) continue;
-			this.writeLooks(action, doc);
-			this.settingsArrived(contextId, doc as ReadingSettings);
+			if (doc !== undefined) this.writeKey(contextId, doc);
 		}
 	}
 
@@ -606,6 +643,12 @@ export class SensorReadingAction extends SingletonAction<ReadingSettings> {
 	override onSendToPlugin(ev: SendToPluginEvent<JsonValue, ReadingSettings>): void {
 		const payload = ev.payload;
 		if (typeof payload === "object" && payload !== null && !Array.isArray(payload)) {
+			const filled = this.pageFill.answer(ev.action.id, payload, poller.getStatus());
+			if (filled !== undefined) {
+				void streamDeck.ui.sendToPropertyInspector(JSON.parse(JSON.stringify(filled)) as JsonObject);
+				this.pushPanelPreview(poller.getStatus());
+				return;
+			}
 			if (payload.event === "getPreview") {
 				// A freshly loaded panel asks once: resend the face even when it
 				// has not changed since the previous panel on this context.
@@ -682,7 +725,11 @@ export class SensorReadingAction extends SingletonAction<ReadingSettings> {
 			// What the key's alerts resolve to, for the panel's rows, notes
 			// and summaries (read only, nothing written).
 			const settings = this.instances.get(id)?.settings ?? {};
-			return { keyAlerts: keyAlertPanelOf(settings, status.state === "unavailable" ? null : status.snapshot, keyAlerts.view(id)) };
+			return {
+				keyAlerts: keyAlertPanelOf(settings, status.state === "unavailable" ? null : status.snapshot, keyAlerts.view(id)),
+				page: status.state === "ok" ? this.pageFill.page(id, status.snapshot) : undefined,
+				undo: this.pageFill.offer(id)
+			};
 		});
 	}
 
@@ -897,10 +944,16 @@ function composeFace(settings: ReadingSettings, status: PollerStatus, returnMark
 	if (screen !== null) {
 		return renderStatusKey({ ...screen, returnMark });
 	}
-	const { snapshot } = status as Extract<PollerStatus, { state: "ok" }>;
+	const { snapshot, source } = status as Extract<PollerStatus, { state: "ok" }>;
 	const primaryKey = nonEmptyKey(settings.readingKey);
 	if (primaryKey === undefined) {
 		return renderStatusKey({ ...noSelectionScreen(), returnMark });
+	}
+	// None of the readings the layout draws is listed: one screen for every
+	// layout, named by the key's own label for the first, else by the label
+	// it was picked under.
+	if (!referencedSlotKeys(settings).some((key) => key !== undefined && snapshot.byKey.has(key))) {
+		return renderStatusKey({ ...missingReadingScreen(keyLabel(settings.label, savedLabelOf(settings.savedAs, primaryKey)), readingSourceOff(primaryKey, source, poller.getSourceMode())), returnMark });
 	}
 	const view = alerts ?? immediateKeyView(settings, snapshot);
 	// The layout gate lives in drawnKeyLayout (shared with the settings
@@ -921,10 +974,7 @@ function composeFace(settings: ReadingSettings, status: PollerStatus, returnMark
 	if (layout === "dual" && secondaryKey !== undefined) {
 		return composeDual(settings, snapshot, primaryKey, secondaryKey, view, returnMark);
 	}
-	const reading = snapshot.byKey.get(primaryKey);
-	if (reading === undefined) {
-		return renderStatusKey({ ...missingReadingScreen(), returnMark });
-	}
+	const reading = snapshot.byKey.get(primaryKey) as Reading; // the one drawn, listed above
 
 	const fahrenheit = settings.fahrenheit === true;
 	const mode = isStatMode(settings.statMode) ? settings.statMode : "current";
@@ -941,7 +991,7 @@ function composeFace(settings: ReadingSettings, status: PollerStatus, returnMark
 	// A Trend window draws its time axis; with none, or one the history
 	// budget refused, the strip keeps the recent-samples line.
 	const window = historyWindowOf(settings);
-	const timeline = window === undefined ? undefined : poller.history.view(primaryKey, window, KEY_TREND_WIDTH_PX, now, reading.linkedKeys);
+	const timeline = window === undefined ? undefined : poller.history.view(primaryKey, window, KEY_TREND_WIDTH_PX, now, runKeysOf(reading));
 	const band = snoozeBandOf(view, config, palette);
 	return renderReadingKey({
 		label: keyLabel(settings.label, reading.label),
@@ -1086,9 +1136,6 @@ function rowValueColor(view: KeyAlertView, slot: number, unitColor: string): str
 function composeDual(settings: ReadingSettings, snapshot: SensorSnapshot, primaryKey: string, secondaryKey: string, view: KeyAlertView, returnMark = false): string {
 	const primary = snapshot.byKey.get(primaryKey);
 	const secondary = snapshot.byKey.get(secondaryKey);
-	if (primary === undefined && secondary === undefined) {
-		return renderStatusKey({ ...missingReadingScreen(), returnMark });
-	}
 	const measureOpts = measureOptionsFrom(settings);
 	const config = loadThemes();
 	const { level, themeId, accent } = primaryContext(settings, primary, view);
@@ -1130,9 +1177,6 @@ function composeDual(settings: ReadingSettings, snapshot: SensorSnapshot, primar
  */
 function composeTriple(settings: ReadingSettings, snapshot: SensorSnapshot, slotKeys: ReadonlyArray<string | undefined>, view: KeyAlertView, returnMark = false): string {
 	const readings = slotKeys.map((key) => (key === undefined ? undefined : snapshot.byKey.get(key)));
-	if (readings.every((r) => r === undefined)) {
-		return renderStatusKey({ ...missingReadingScreen(), returnMark });
-	}
 	const measureOpts = measureOptionsFrom(settings);
 	const config = loadThemes();
 	const { level, themeId, accent } = primaryContext(settings, readings[0], view);
@@ -1169,9 +1213,6 @@ function composeTriple(settings: ReadingSettings, snapshot: SensorSnapshot, slot
  */
 function composeQuad(settings: ReadingSettings, snapshot: SensorSnapshot, slotKeys: ReadonlyArray<string | undefined>, view: KeyAlertView, returnMark = false): string {
 	const readings = slotKeys.map((key) => (key === undefined ? undefined : snapshot.byKey.get(key)));
-	if (readings.every((r) => r === undefined)) {
-		return renderStatusKey({ ...missingReadingScreen(), returnMark });
-	}
 	const measureOpts = measureOptionsFrom(settings);
 	const config = loadThemes();
 	const { level, themeId, accent } = primaryContext(settings, readings[0], view);

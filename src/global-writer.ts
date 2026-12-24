@@ -1,7 +1,7 @@
 /**
  * The plugin's one write path for the global settings fields the settings
- * panel edits through the plugin (readingLinks and calculatedReadings):
- * a serialized compare-and-swap on a single field.
+ * panel edits through the plugin (readingLinks, readingStandIns and
+ * calculatedReadings): a serialized compare-and-swap on a single field.
  *
  * Every commit, in arrival order and one at a time:
  *   1. re-reads the latest global document (never a copy a panel or an

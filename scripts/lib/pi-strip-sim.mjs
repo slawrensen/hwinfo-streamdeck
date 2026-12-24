@@ -66,7 +66,9 @@ export function createStripRig(sim, spec) {
 	const dials = new Map();
 	let quiet = true; // no host pushes while the rig builds itself
 	let n = 0;
-	let status = { state: "ok", snapshot: tickSnapshot(sim.snapshot, 0), source: "shared-memory" };
+	// The view the plugin publishes: the shared links, stand-ins and calculated readings applied.
+	const live = (snapshot) => ({ state: "ok", snapshot: sim.derived(snapshot), source: "shared-memory" });
+	let status = live(tickSnapshot(sim.snapshot, 0));
 	const rig = {
 		pluginWrites: [],
 		/** Holds back the host's didReceiveSettings for a plugin write to the
@@ -109,7 +111,7 @@ export function createStripRig(sim, spec) {
 		n += 1;
 		const snapshot = tickSnapshot(sim.snapshot, n);
 		history.ingest({ kind: "ok", at, snapshot, source: "shared-memory", evidence: true, stampAdvanced: true, evidenceAgeMs: 0 });
-		status = { state: "ok", snapshot, source: "shared-memory" };
+		status = live(snapshot);
 	};
 	// A minute and a half of history already collected, so previews draw.
 	const now = monotonicNow();

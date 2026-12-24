@@ -172,6 +172,11 @@
 //   compare   Compare is offered only for readings in one unit, says why in
 //             its option otherwise, and a stored mixed Compare says to use
 //             Lanes, with Use Lanes one edit
+//   lacking   a strip that lacks a reading HWiNFO no longer lists offers
+//             another in its place under the header, for the whole strip:
+//             one press, no dial written and no strip edit; the line with
+//             Remove stands in this section; Pick another opens the half's
+//             list
 //   narrow    no horizontal overflow at 320 and 189 px; the dial row with a
 //             missing dial stays one line; at 378 and 189 px Build screens
 //             sits with Add a screen, and the rows that fit share a line
@@ -4104,6 +4109,59 @@ try {
 		await waitCaption(/^On the deck now/);
 		const untouched = await useOnFirstPair();
 		check("fill's start (its dial left): the start the strip was made with goes at once, though the dial it came from left the strip", !untouched.ask.shown && untouched.sent === 1 && sim.strip.settings.get(maker)?.stripGroup?.joined === false, JSON.stringify(untouched));
+	}
+
+	// ---- a strip that lacks a reading: another in its place, on every page ----
+	{
+		const K = sim.keys;
+		const GONE = "e0001000:0:1000000"; // the old card's temperature, which HWiNFO lists no longer
+		const PAIR = { from: GONE, to: K.gpu, unit: "°C", sensorType: 1 };
+		const strip = { type: 7, column: 1, dials: [[0, { readingKey: K.cpu }], [2, { readingKey: K.hot }], [3, { readingKey: K.gpuPower }]], create: { layout: "split", from: 1, patch: [{ op: "set", path: "panes.0.series", value: [{ key: K.cpu }] }, { op: "set", path: "panes.1.style", value: "trend" }, { op: "set", path: "panes.1.series", value: [{ key: GONE }] }] } };
+		await b.viewport(373, 410);
+		await open("dial-strip-plus", { settings: { readingKey: K.cpu, savedAs: { [GONE]: { label: "GPU Temperature", unit: "°C" } } }, strip });
+		await waitCaption(/^On the deck now/);
+		const shown = () => b.evaluate(`(() => { const on = (el) => el !== null && el.getClientRects().length > 0; const text = (el) => (on(el) ? el.innerText.replace(/\\s+/g, " ").trim() : null); const line = document.getElementById("reading-standin"); return { box: text(document.getElementById("reading-status")), offer: text(document.getElementById("offer-title")?.parentElement ?? null), done: text(document.querySelector(".hw-guide-done")), line: text(line), lineIn: line.closest("details").id, focus: document.activeElement === document.body ? "the page" : (document.activeElement.textContent.trim() || document.activeElement.id) }; })()`);
+		const docs = JSON.stringify([...sim.strip.settings]);
+		const writes0 = pluginWrites() + panelWrites();
+		const e0 = edits().length;
+		let s = await shown();
+		check("lacking: a strip that lacks a reading says so under its header, for the whole strip, with the reach of a press", s.box === "HWiNFO no longer lists GPU Temperature. If it comes back, it shows again by itself." && s.offer?.includes("On screen now: 4 dials.") && s.offer.endsWith("Pick another for this strip only"), JSON.stringify(s));
+		check("lacking: and the strip itself says the reading is not found", sim.strip.slices().some((svg) => svg.includes("not found")));
+		await b.click(".hw-guide-pick button");
+		await sleep(1400);
+		sim.pushPreview();
+		await sleep(200);
+		s = await shown();
+		check("lacking: one press shows another in its place on the strip; no dial is written and the strip is not edited", same(sim.globals.readingStandIns, [PAIR]) && !sim.strip.slices().some((svg) => svg.includes("not found")) && JSON.stringify([...sim.strip.settings]) === docs && pluginWrites() + panelWrites() === writes0 && edits().length === e0, JSON.stringify({ stored: sim.globals.readingStandIns, writes: pluginWrites() + panelWrites() - writes0 }));
+		check("lacking: Undo has focus, and the line that says what it stands in for is in the Strip section, as Reading steps aside", s.done === "Shown in its place on every page. Undo" && s.focus === "Undo" && s.box === "" && s.line === "In place of GPU Temperature, which HWiNFO no longer lists. Remove on every page" && s.lineIn === "sec-strip", JSON.stringify(s));
+		await b.click("#reading-standin button");
+		await sleep(300);
+		s = await shown();
+		check("lacking: Remove takes it out in one press, and focus is on the offer that returned", same(sim.globals.readingStandIns, []) && s.line === null && s.offer !== null && s.focus === "Show this instead", JSON.stringify(s));
+		await b.evaluate(`window.scrollTo(0, 0)`);
+		await b.click('.hw-guide [data-status-action="pick"]');
+		await sleep(200);
+		check("lacking: Pick another opens the list of the half that lacks it", (await b.evaluate(`document.activeElement?.id`)) === "sp1-search" && edits().length === e0);
+
+		// A Whole strip of three screens, the last two of which lack it.
+		const lacks = (n) => [{ op: "addScreen", at: n, from: "group" }, { op: "set", path: `screens.${n - 1}.style`, value: "trend" }, { op: "set", path: `screens.${n - 1}.series`, value: [{ key: GONE }] }];
+		await open("dial-strip-plus", { settings: { readingKey: K.cpu }, strip: { ...strip, create: { layout: "whole", from: 1, patch: [{ op: "set", path: "panes.0.series", value: [{ key: K.cpu }] }, ...lacks(1), ...lacks(2)] } } });
+		await waitCaption(/^On the deck now/);
+		const screen = () => b.evaluate(`document.getElementById("strip-screen-select").selectedIndex`);
+		const pick = async () => {
+			await b.evaluate(`window.scrollTo(0, 0)`);
+			await b.click('[data-status-action="pick"]');
+			await sleep(200);
+			return { screen: await screen(), focus: await b.evaluate(`document.activeElement?.id`), series: await series(0) };
+		};
+		const e1 = edits().length;
+		const before = await screen();
+		const first = await pick();
+		check("lacking: from a screen that lacks nothing, Pick another shows the first screen that does, on the list that names it, and edits nothing", before === 0 && first.screen === 1 && first.focus === "sp0-search" && /not in HWiNFO/.test(first.series.join()) && edits().length === e1, JSON.stringify({ before, first }));
+		await b.evaluate(`(() => { const s = document.getElementById("strip-screen-select"); s.selectedIndex = 2; s.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+		await sleep(300);
+		check("lacking: from another screen that lacks it, it stays there", (await pick()).screen === 2);
+		await b.viewport(400, 900);
 	}
 
 	check("no page errors", pageErrors.length === 0, pageErrors.slice(0, 3).join(" | "));

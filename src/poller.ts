@@ -53,6 +53,7 @@ import { GadgetRegistryProvider } from "./hwinfo/gadget-registry";
 import { ReadingCatalog } from "./hwinfo/link-pairing";
 import { applyReadingLinks, parseReadingLinks, readingLinksSignature, type ReadingLink } from "./hwinfo/reading-links";
 import { SharedMemoryProvider, type SnapshotProvider, type SnapshotSource } from "./hwinfo/provider";
+import { applyStandIns, parseStandIns, standInsSignature, type ReadingStandIn } from "./hwinfo/stand-ins";
 import { HwinfoError, type HwinfoUnavailableReason, type Reading, type SensorSnapshot } from "./hwinfo/types";
 import { pushSample } from "./series";
 
@@ -175,8 +176,12 @@ class HwinfoPoller extends EventEmitter {
 	/** The empty list's signature, so the first delivery of an absent or
 	 * empty document (every launch) is not a pairing change. */
 	private readingLinksSignature = readingLinksSignature([]);
+	/** The readings shown in place of ones HWiNFO no longer lists
+	 * (src/hwinfo/stand-ins.ts), applied after the links. */
+	private standIns: readonly ReadingStandIn[] = [];
+	private standInsSignature = standInsSignature([]);
 	/** The plugin-side calculated readings (src/hwinfo/calculated.ts),
-	 * derived after links on every published snapshot. */
+	 * derived after links and stand-ins on every published snapshot. */
 	private calculated: CalculatedPlan = NO_CALCULATED_READINGS;
 	/** The empty plan's signature, so an absent or empty first delivery is
 	 * not a change (the readingLinks rule). */
@@ -269,6 +274,23 @@ class HwinfoPoller extends EventEmitter {
 	}
 
 	/**
+	 * Adopts the deck's readings shown in place of missing ones (the global
+	 * readingStandIns list), by the links' rules: compared by meaning, and a
+	 * real change republishes the held observation at once, with no read. A
+	 * key saved under a missing reading then stands for another measurement,
+	 * so its ring, session and history run start again.
+	 */
+	setReadingStandIns(raw: unknown): void {
+		const rows = parseStandIns(raw);
+		const signature = standInsSignature(rows);
+		if (signature === this.standInsSignature) return;
+		this.standInsSignature = signature;
+		this.standIns = rows;
+		this.bindingRevision++;
+		this.republish();
+	}
+
+	/**
 	 * Adopts the deck's calculated readings (the global calculatedReadings
 	 * list), compared by meaning like the links: a re-delivery of the same
 	 * definitions, or of a document that differs only in fields the parser
@@ -303,12 +325,18 @@ class HwinfoPoller extends EventEmitter {
 		return this.lastRaw;
 	}
 
-	/** The held observation with the links in force applied, and no
-	 * calculated readings: what the calculation editor evaluates a draft
-	 * over (with its own plan). Null while unavailable. Read-only. */
+	/** The held observation with the links and stand-ins in force applied,
+	 * and no calculated readings: what the calculation editor evaluates a
+	 * draft over (with its own plan). Null while unavailable. Read-only. */
 	getLinkedObservation(): SensorSnapshot | null {
 		if (this.lastRaw === null || this.status.state === "unavailable") return null;
-		return applyReadingLinks(this.lastRaw.snapshot, this.readingLinks, this.bindingRevision);
+		return this.linked(this.lastRaw.snapshot);
+	}
+
+	/** A provider's own snapshot under the links, then the stand-ins over
+	 * that linked view. */
+	private linked(raw: SensorSnapshot): SensorSnapshot {
+		return applyStandIns(applyReadingLinks(raw, this.readingLinks, this.bindingRevision), this.standIns);
 	}
 
 	/** The Data source preference (Auto, or one provider forced). */
@@ -334,12 +362,14 @@ class HwinfoPoller extends EventEmitter {
 
 	/**
 	 * The published view of a raw local observation: the reading links,
-	 * then the calculated readings over the linked view (so an input saved
-	 * as either endpoint of a pair resolves). With no links and no
-	 * definitions this is the provider's snapshot itself, the same instance.
+	 * the stand-ins, then the calculated readings over that view (so an
+	 * input saved as either endpoint of a pair, or under a missing reading
+	 * another one shows for, resolves). With no links, no stand-in in force
+	 * and no definitions this is the provider's snapshot itself, the same
+	 * instance.
 	 */
 	private derive(raw: { snapshot: SensorSnapshot; source: SnapshotSource }): SensorSnapshot {
-		return withCalculatedReadings(applyReadingLinks(raw.snapshot, this.readingLinks, this.bindingRevision), this.calculated);
+		return withCalculatedReadings(this.linked(raw.snapshot), this.calculated);
 	}
 
 	/**

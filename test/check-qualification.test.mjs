@@ -127,7 +127,7 @@ describe("an honest complete qualification", () => {
 		assert.equal(result.outcome, "SOFTWARE_QUALIFIED", JSON.stringify(result, null, 1));
 		assert.deepEqual(result.reasons, []);
 		assert.ok(result.facts.includes(`container: the very file the record qualified (${f.candidateSha})`), result.facts.join("\n"));
-		assert.ok(result.facts.some((fact) => fact === "members: 53 of 53 equal to the record"), result.facts.join("\n"));
+		assert.ok(result.facts.some((fact) => fact === "members: 54 of 54 equal to the record"), result.facts.join("\n"));
 	});
 
 	it("accepts a repack with identical members, and says it is a repack", (t) => {

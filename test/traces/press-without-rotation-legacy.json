@@ -8,6 +8,6 @@
 		{ "context": "ctx1", "event": "dialUp", "mono": 1200 }
 	],
 	"expect": {
-		"ctx1": { "commands": ["resetStats"], "selection": "a:0:1" }
+		"ctx1": { "commands": ["resetStats"], "selection": "a:0:1", "hints": null }
 	}
 }

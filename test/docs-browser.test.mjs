@@ -1186,26 +1186,10 @@ test("essential content and navigation work without JavaScript", options, async 
 });
 
 for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
-	test(`current and legacy documentation have visible native return paths at ${viewport.width}px`, options, async t => {
+	test(`an archived page leads back to its current page at ${viewport.width}px`, options, async t => {
 		const page = await pageFor(t, { viewport, javaScriptEnabled: false });
 		for (const route of ["", "sensor-dial.html"]) {
-			await page.goto(siteUrl(route));
-			if (isPreview) {
-				const stable = page.getByRole("link", { name: /^Stable docs/ });
-				assert.equal(new URL(await stable.getAttribute("href"), page.url()).href, "https://docs.slawrensen.com/hwinfo-streamdeck/");
-				await page.goto(siteUrl(`legacy/${route}`));
-			} else {
-				const legacy = page.getByRole("link", { name: /^Legacy docs/ });
-				const box = await legacy.boundingBox();
-				// Centering a 44px target inside a bordered 44px bar can place
-				// its edge on a half pixel. Allow only rounding-level tolerance.
-				assert.ok(box && box.y >= -1 && box.y + box.height <= viewport.height + 1, "the legacy link is visible before scrolling");
-				assert.ok(box.height >= 44, "the edition switch retains a usable touch target");
-				assert.equal(new URL(await legacy.getAttribute("href"), page.url()).href, siteUrl(`legacy/${route}`), "the edition switch retains the current page");
-				await legacy.focus();
-				await page.keyboard.press("Enter");
-			}
-			await page.waitForURL(siteUrl(`legacy/${route}`));
+			await page.goto(siteUrl(`legacy/${route}`));
 			const current = page.getByRole("link", { name: /^Current docs/ });
 			assert.equal(new URL(await current.getAttribute("href"), page.url()).href, siteUrl(route), "the native return link points to the corresponding current page");
 			const banner = page.locator(".legacy-banner");
@@ -1214,24 +1198,24 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
 			assert.ok(box && box.y >= 0 && box.y + box.height <= viewport.height, "legacy identity and its return link stay visible on entry");
 			assert.ok(await current.isVisible());
 			assert.ok((await current.boundingBox()).height >= 44, "the current documentation return link retains a usable touch target");
-			assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), true, "the edition bar must not cause page overflow");
+			assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), true, "the archive's own bar must not cause page overflow");
 			await current.focus();
 			await page.keyboard.press("Enter");
 			await page.waitForURL(siteUrl(route));
 			assert.equal(await page.locator("h1").count(), 1);
 		}
-		if (!isPreview) {
-			await page.goto(siteUrl("404.html"));
-			const legacy = page.getByRole("link", { name: /^Legacy docs/ });
-			assert.equal(new URL(await legacy.getAttribute("href"), page.url()).href, siteUrl("legacy/"), "new pages without an archived counterpart link to the legacy homepage");
-			await legacy.click();
-			await page.waitForURL(siteUrl("legacy/"));
-			await page.goto(siteUrl("strip-display.html"));
-			const newer = page.getByRole("link", { name: /^Legacy docs/ });
-			assert.equal(new URL(await newer.getAttribute("href"), page.url()).href, siteUrl("legacy/"), "a page added after the archive links to the legacy homepage, not to a missing archived page");
-		}
 	});
 }
+
+test("the 1.7.1 documentation is linked where going back to it is explained", options, async t => {
+	const page = await pageFor(t, { javaScriptEnabled: false });
+	await page.goto(siteUrl("whats-new-1.8.html"));
+	const links = page.locator('a[href*="/legacy/"]');
+	assert.equal(await links.count(), 1, "one link, in the text, and none in the frame around every page");
+	if (isPreview) assert.equal(await page.getByRole("link", { name: "Stable docs", exact: true }).getAttribute("href"), "https://docs.slawrensen.com/hwinfo-streamdeck/");
+	await links.click();
+	await page.waitForURL(siteUrl("legacy/"));
+});
 
 test("only preview and archived documentation are excluded from indexing", options, async t => {
 	const page = await pageFor(t);

@@ -236,6 +236,7 @@ describe("a name HWiNFO gave takes short words before it is cut", () => {
 		const quad = { readingKey: a, secondaryReadingKey: b, quadReadingKey3: c, quadReadingKey4: d, keyLayout: "quad", quadLabels: true };
 		assert.deepEqual(micros(key(s, quad)), ["MEM", "PKG", "AVG", "CORE"]);
 		assert.deepEqual(micros(key(s, { ...quad, label: "Memory" })), ["MEMO", "PKG", "AVG", "CORE"], "a typed label keeps its first four letters");
+		assert.deepEqual(micros(key(s, { ...quad, label: "GPU%" })), ["GPU%", "PKG", "AVG", "CORE"], "and its last sign");
 		assert.deepEqual(micros(composeChunkFace(DETAIL, [a, b, c, d], "current", okOf(s), DETAIL_CTX)), ["MEM", "PKG", "AVG", "CORE"]);
 		const ring = snapshotOf([["Package/Ring Thermal Throttling", "Yes/No", 0]]);
 		assert.deepEqual(micros(key(ring, { readingKey: a, secondaryReadingKey: "x", keyLayout: "quad", quadLabels: true })), ["PKG"]);

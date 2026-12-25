@@ -22,6 +22,7 @@
  */
 import { faceFont } from "../ui/face-font";
 import { estimateKeyTextWidth, inkSpan } from "../ui/format";
+import { shortWord } from "../ui/short-names";
 import { besideOf, SPREAD_PAD, underOf, type SpreadCell } from "./geometry";
 
 /** Digit outlines in em: the top of the tallest digit above the baseline,
@@ -463,24 +464,6 @@ export function onlyStacks(readings: number, slots: number): number[][] {
 	return out;
 }
 
-/** Common words a reading name can lose or shorten and still say what it
- * is ("CPU Package Temperature" to "CPU Pkg Temp" to "CPU Pkg"). */
-const SHORT_WORDS: Readonly<Record<string, string>> = {
-	temperature: "Temp",
-	package: "Pkg",
-	average: "Avg",
-	maximum: "Max",
-	minimum: "Min",
-	utilization: "Util",
-	memory: "Mem",
-	frequency: "Freq",
-	voltage: "Volt",
-	controller: "Ctrl",
-	effective: "Eff",
-	processor: "CPU",
-	graphics: "GPU",
-	total: "Total"
-};
 /** Words a unit already says, dropped last-but-one (never the only word). */
 const UNIT_WORDS = /^(temp|temperature|usage|load|power|speed|clock|freq|frequency|voltage|volt|rpm)$/i;
 
@@ -514,7 +497,7 @@ const JOINING_WORDS = /^(and|or|of|with|for|in|on|at|to|the|a|&|\+|·|-|\||\/|,)
 export function phraseRungs(name: string): string[] {
 	const words = (s: string): string[] => s.split(/\s+/).filter((w) => w !== "");
 	const plain = words(name.replace(/\([^)]*\)|\[[^\]]*\]/g, " ")).join(" ");
-	const short = words(plain).map((w) => SHORT_WORDS[w.toLowerCase()] ?? w);
+	const short = words(plain).map(shortWord);
 	const out: string[] = [name.trim(), plain, short.join(" ")];
 	for (let n = short.length - 1; n >= 1; n--) {
 		const head = short.slice(0, n);
@@ -527,7 +510,7 @@ export function phraseRungs(name: string): string[] {
 function readingRungs(name: string, peers: readonly string[]): string[] {
 	const words = (s: string): string[] => s.split(/\s+/).filter((w) => w !== "");
 	const plain = (s: string): string => words(s.replace(/\([^)]*\)|\[[^\]]*\]/g, " ")).join(" ");
-	const short = (s: string): string => words(s).map((w) => SHORT_WORDS[w.toLowerCase()] ?? w).join(" ");
+	const short = (s: string): string => words(s).map(shortWord).join(" ");
 	const out: string[] = [name.trim()];
 	const shortened = short(plain(name));
 	out.push(plain(name), shortened);

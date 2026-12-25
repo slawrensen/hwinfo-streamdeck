@@ -197,7 +197,7 @@ Check these first:
 3. **A dial rotated to a different unit.** Warn/critical values are anchored to the unit they were typed against, so `80` typed while a °C reading was on screen stands down on the 3000 RPM fan you rotate to; the manual **Bar from** / **Bar to** stand down with it and the bar falls back to the session low/high. Edit the threshold while the reading you want is on screen and it re-anchors to that reading's unit. Thresholds saved before this behavior existed keep their old apply-everywhere reach until you next edit one. See [Dial controls & presets](controls.md#thresholds-and-mixed-units).
 4. **A key that now shows another kind of reading.** Since 1.9, limits typed in 1.8 or later are off while the key's reading has another unit, such as a fan in place of a temperature. The settings say so under **Warn at**; type the limits again there.
 5. **Another reading on the same key.** With two to four readings on a key, **Warn at** and **Critical at** are the first reading's. Each other reading has [its own row](thresholds-alerts.md#limits-for-each-reading-on-a-key) under them.
-6. **A wait is set, or the dial is in a strip.** **Alerts → Timing → Alert after** holds an alert back for up to 30 seconds. A dial in a [strip](strip-display.md) shows the strip's alert bands, not its own limits.
+6. **A wait is set, or the dial is in a strip.** The **Alert after** choice under **Alerts → Timing** holds an alert back for up to 30 seconds. A dial in a [strip](strip-display.md) shows the strip's alert bands, not its own limits.
 
 Other notes:
 - Alerts always track the **live** value, even while the key is showing MIN/MAX/AVG (a key press cycles the *displayed* stat, not what's tested).

@@ -200,6 +200,14 @@ describe("a name HWiNFO gave takes short words before it is cut", () => {
 		assert.deepEqual(title("Core 10 Clock (perf #11)", "MHz", 5412)[0], "Core 10 Clock");
 		assert.deepEqual(title("CPU CCD2 (Tdie)", "°C", 45.3), ["CPU CCD2", 20]);
 		assert.deepEqual(title("CPU Die (average)", "°C", 52.2)[0], "CPU Die (avg)");
+		// Words the strip does not shorten come last: "Mem Clock" stays where it fits.
+		assert.deepEqual(title("GPU Memory Clock", "MHz", 2750), ["GPU Mem Clock", 16]);
+		assert.deepEqual(title("GPU Memory Available", "GB", 13.5), ["GPU Mem Avail", 16]);
+		assert.deepEqual(title("GPU Memory Allocated", "GB", 2.85), ["GPU Mem Alloc", 16]);
+		assert.deepEqual(title("GPU Memory Usage", "%", 17.5), ["GPU Mem Use", 18]);
+		assert.deepEqual(title("Virtual Memory Load", "%", 62.5), ["Virt Mem Load", 18]);
+		assert.deepEqual(title("Core 3 T1 Effective Clock", "MHz", 90), ["Core 3 T1 Eff Clk", 16]);
+		assert.deepEqual(title("CPU PACKAGE TEMPERATURE", "°C", 52.2)[0], "CPU PKG TEMP");
 		for (const layout of ["one reading", "three readings", "details tile", "details tile of three"]) assert.ok(face(layout, ["GPU Temperature", "°C", 45.8]).includes("GPU Temp"), layout);
 		assert.ok(face("two readings", ["Core 0 T0 Effective Clock", "MHz", 90]).includes("Core 0 T0 Eff Clock"));
 		assert.ok(face("two readings, a stat each", ["Physical Memory Load", "%", 40.8]).includes("Memory Load"));
@@ -229,6 +237,8 @@ describe("a name HWiNFO gave takes short words before it is cut", () => {
 		assert.deepEqual(micros(key(s, quad)), ["MEM", "PKG", "AVG", "CORE"]);
 		assert.deepEqual(micros(key(s, { ...quad, label: "Memory" })), ["MEMO", "PKG", "AVG", "CORE"], "a typed label keeps its first four letters");
 		assert.deepEqual(micros(composeChunkFace(DETAIL, [a, b, c, d], "current", okOf(s), DETAIL_CTX)), ["MEM", "PKG", "AVG", "CORE"]);
+		const ring = snapshotOf([["Package/Ring Thermal Throttling", "Yes/No", 0]]);
+		assert.deepEqual(micros(key(ring, { readingKey: a, secondaryReadingKey: "x", keyLayout: "quad", quadLabels: true })), ["PKG"]);
 	});
 
 	it("on a missing reading's key, by the name it was picked under", () => {
@@ -262,12 +272,18 @@ describe("a name HWiNFO gave takes short words before it is cut", () => {
 		setFaceFont("tahoma");
 	});
 
+	it("draws a name that is nothing but a part it leaves out", () => {
+		setFaceFont("tahoma");
+		assert.ok(face("three readings", [" [% of TDP]", "%", 52]).some((w) => /^ ?\[% of/.test(w)));
+	});
+
 	it("tells apart every two readings of one list that the whole name told apart before", () => {
 		// The pairs a dropped or shortened word could have made one.
-		const close = ["CPU", "CPU (Tctl)", "CPU (Tdie)", "CPU CCD1 (Tdie)", "CPU CCD2 (Tdie)", "CPU Core Voltage", "CPU Core Voltage (SVI2 TFN)", "CPU Core Current (SVI2 TFN)", "Virtual Memory Load", "Physical Memory Load", "Physical Memory Used", "GPU Power Limit (rated)", "GPU Power Limit (max)", "Framerate (avg)", "Framerate (1% Low)", "Framerate (0.1% Low)", "GPU Hot Spot Temperature", "GPU Memory Junction Temperature", "GPU Memory Temperature", "GPU Temperature", "DRAM Read Bandwidth", "DRAM Write Bandwidth", "Core 0 T0 Effective Clock", "Core 0 T1 Effective Clock", "Total GPU Power [% of TDP]", "Total GPU Power (normalized) [% of TDP]", "Total Graphics Power (TGP)"];
+		const close = ["CPU", "CPU (Tctl)", "CPU (Tdie)", "CPU CCD1 (Tdie)", "CPU CCD2 (Tdie)", "CPU Core Voltage", "CPU Core Voltage (SVI2 TFN)", "CPU Core Current (SVI2 TFN)", "Virtual Memory Load", "Physical Memory Load", "Physical Memory Used", "GPU Power Limit (rated)", "GPU Power Limit (max)", "Framerate (avg)", "Framerate (1% Low)", "Framerate (0.1% Low)", "GPU Hot Spot Temperature", "GPU Memory Junction Temperature", "GPU Memory Temperature", "GPU Temperature", "DRAM Read Bandwidth", "DRAM Write Bandwidth", "Core 0 T0 Effective Clock", "Core 0 T1 Effective Clock", "Total GPU Power [% of TDP]", "Total GPU Power (normalized) [% of TDP]", "Total Graphics Power (TGP)", "GPU Memory Available", "GPU Memory Allocated", "GPU Memory Usage", "GPU Memory Clock", "GPU Memory Controller Load", "Virtual Memory Available", "Virtual Memory Committed"];
+		const timings = ["Memory Clock", "Memory Clock Ratio", "Memory Controller Clock (UCLK)", "Infinity Fabric Clock (FCLK)", "Command Rate"];
 		for (const font of ["tahoma", "segoe-ui"] as const) {
 			setFaceFont(font);
-			for (const [pc, names] of [["close names", close], ...Object.entries(CATALOGS).map(([pc, groups]) => [pc, [...new Set(groups.flatMap((g) => g.readings.map((r) => r.label)))]])] as [string, string[]][]) {
+			for (const [pc, names] of [["close names", close], ["memory timings", timings], ...Object.entries(CATALOGS).map(([pc, groups]) => [pc, [...new Set(groups.flatMap((g) => g.readings.map((r) => r.label)))]])] as [string, string[]][]) {
 				for (const [layout, draw] of Object.entries(FACES)) {
 					// One value everywhere, so only the names can differ.
 					const drawAll = (typed: boolean): string[] => names.map((name) => {

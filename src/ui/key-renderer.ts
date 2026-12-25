@@ -1322,8 +1322,10 @@ export function renderQuadKey(opts: QuadKeyOptions): string {
 		if (labeled) {
 			// Uppercase before the cut: locale expansions (ß to SS) must never
 			// push a micro-label past its 4-glyph budget.
-			const word = nameFor(cell.label.trim(), cell.hwinfoName, (name) => Array.from(name.toUpperCase()).length <= QUAD_LABEL_MAX);
-			const micro = Array.from(word.toUpperCase()).slice(0, QUAD_LABEL_MAX).join("").trimEnd();
+			const name = cell.label.trim();
+			const word = nameFor(name, cell.hwinfoName, (line) => Array.from(line.toUpperCase()).length <= QUAD_LABEL_MAX);
+			// "Package/Ring" reads PKG, not PKG and a slash.
+			const micro = Array.from(word.toUpperCase()).slice(0, QUAD_LABEL_MAX).join("").replace(word === name ? /\s+$/ : /\W+$/, "");
 			if (micro !== "") {
 				// The 4-code-point cut above keeps the identity budget; the fit
 				// only picks the size (four bold Tahoma W's price 49.4 at 12,

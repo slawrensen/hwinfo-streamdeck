@@ -302,7 +302,7 @@ describe("history and sessions take the reading shown for a new measurement", ()
 
 describe("the row-scoped edit of a press", () => {
 	const listed = snap(rd(NEW_TEMP, "GPU Temperature", 44), rd(NEW_FAN, "GPU Fan", 1200, SensorType.Fan, "RPM"), rd(THIRD, "Board Temperature", 31));
-	const facts = (over: Partial<StandInFacts> = {}): StandInFacts => ({ view: listed, unitSeen: () => undefined, ...over });
+	const facts = (over: Partial<StandInFacts> = {}): StandInFacts => ({ view: listed, seen: () => undefined, ...over });
 	const set = (raw: unknown, from: string, to: string, live = facts()): ReturnType<typeof planStandInEdit> => planStandInEdit(raw, { op: "set", from, to }, live);
 
 	it("Set appends one row that carries the unit and type of the reading shown, and an absent list is an empty one", () => {
@@ -339,10 +339,13 @@ describe("the row-scoped edit of a press", () => {
 		assert.deepEqual(set([], OLD_TEMP, NEW_FAN), { ok: false, reason: "kind" });
 		assert.deepEqual(set([], OLD_FAN, NEW_TEMP), { ok: false, reason: "kind" });
 		assert.equal(set([], OLD_TEMP, NEW_TEMP).ok, true);
+		// What it reported this session speaks before the number in its key.
+		const sawFan = facts({ seen: () => ({ type: SensorType.Fan, unit: "RPM" }) });
+		assert.deepEqual([set([], OLD_TEMP, NEW_FAN, sawFan).ok, set([], OLD_TEMP, NEW_TEMP, sawFan)], [true, { ok: false, reason: "kind" }]);
 		// Other and None name no kind: there the unit this session saw has to be the same.
 		const [OLD_USED, NEW_USED] = ["e0001000:0:8000000", "e0002000:0:8000000"] as const;
 		const other = snap(rd(NEW_USED, "GPU Memory Used", 4096, SensorType.Other, "MB"));
-		const sawOther = (unit: string): StandInFacts => ({ view: other, unitSeen: () => unit });
+		const sawOther = (unit: string): StandInFacts => ({ view: other, seen: () => ({ type: SensorType.Other, unit }) });
 		assert.deepEqual(set([], OLD_USED, NEW_USED, sawOther("%")), { ok: false, reason: "kind" });
 		assert.equal(set([], OLD_USED, NEW_USED, sawOther("MB")).ok, true);
 		assert.equal(set([], OLD_USED, NEW_USED, facts({ view: other })).ok, true, "never seen: the panel's own list held it to the saved unit");

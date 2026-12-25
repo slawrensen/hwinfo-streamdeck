@@ -160,8 +160,8 @@ export type StandInRefusal =
 	| "listed"
 	/** HWiNFO does not list `to` itself. */
 	| "to-missing"
-	/** `from` is another kind of reading: by its key, or by the unit this
-	 * session saw it in. */
+	/** `from` is another kind of reading: by what this session saw it
+	 * report, else by its key. */
 	| "kind";
 
 export type StandInEdit = { readonly op: "set"; readonly from: string; readonly to: string } | { readonly op: "remove"; readonly from: string };
@@ -173,8 +173,8 @@ export interface StandInFacts {
 	/** The published view while Shared Memory is the source and its data is
 	 * live; null otherwise. */
 	readonly view: Pick<SensorSnapshot, "byKey"> | null;
-	/** The unit this plugin session saw a key report in on Shared Memory. */
-	unitSeen(key: string): string | undefined;
+	/** What this plugin session saw a key report on Shared Memory. */
+	seen(key: string): { readonly type: SensorType; readonly unit: string } | undefined;
 }
 
 /**
@@ -201,12 +201,12 @@ export function planStandInEdit(raw: unknown, edit: StandInEdit, facts: StandInF
 	const to = listed(facts.view, edit.to);
 	// Only a reading Shared Memory lists itself: never a link's alias.
 	if (to === undefined || to.aliasOf !== undefined || to.unit.length > READING_LINK_UNIT_MAX) return { ok: false, reason: "to-missing" };
-	// The key itself tells the kind, also after a restart with another card,
-	// when no reading of the old one was ever seen. Other and None name no
-	// kind of quantity: there the unit this session saw must agree.
+	// The kind this session saw it report, else the one in its key: after a
+	// restart with another card nothing of the old one was ever seen. Other
+	// and None name no kind of quantity: there a unit seen must agree.
+	const seen = facts.seen(edit.from);
 	const named = to.type >= SensorType.Temperature && to.type <= SensorType.Usage;
-	const unit = facts.unitSeen(edit.from);
-	if (sensorTypeOfKey(edit.from) !== to.type || (!named && unit !== undefined && unit !== to.unit)) return { ok: false, reason: "kind" };
+	if ((seen?.type ?? sensorTypeOfKey(edit.from)) !== to.type || (!named && seen !== undefined && seen.unit !== to.unit)) return { ok: false, reason: "kind" };
 	const row: ReadingStandIn = { from: edit.from, to: edit.to, unit: to.unit, sensorType: to.type };
 	if (at < 0) return { ok: true, next: [...rows, row] as JsonValue[] };
 	// Rows that repeat this `from` voided each other: the press leaves one.

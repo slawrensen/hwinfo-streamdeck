@@ -102,7 +102,7 @@ export class StandInEditor {
 	 * HWiNFO lists at that moment: a Set needs live Shared Memory data. */
 	plan(current: unknown, edit: StandInEdit): StandInPlan {
 		const status = this.deps.status();
-		return planStandInEdit(current, edit, { view: status.state === "ok" && status.source === "shared-memory" ? status.snapshot : null, unitSeen: (key) => this.deps.catalog.get("shared-memory", key)?.unit });
+		return planStandInEdit(current, edit, { view: status.state === "ok" && status.source === "shared-memory" ? status.snapshot : null, seen: (key) => this.deps.catalog.get("shared-memory", key) });
 	}
 }
 

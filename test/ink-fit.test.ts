@@ -245,9 +245,9 @@ describe("a name HWiNFO gave takes short words before it is cut", () => {
 		assert.equal(at(key(calc, { readingKey: "calc:AAAAAAAAAAAAAAAAAAAAAA" }), 32).text, "CPU Package…");
 	});
 
-	it("leaves a name that fits, one with no word to shorten, and one in another language, byte for byte as it was", () => {
-		const other: Row[] = [["Température ambiante (Zürich)", "°C", 24.5], ["Temperatur der Grafikkarte", "°C", 51], ["Physischer Speicher belegt", "MB", 18342], ["Загрузка процессора", "%", 12], ["電力消費量テスト計測値", "W", 142.8]];
-		const plain: Row[] = [["Chipset 1 (xHCI)", "°C", 54.6], ["Thermal Throttling (PROCHOT EXT)", "Yes/No", 0], ["Total Graphics Power (TGP)", "W", 212]];
+	it("leaves a name that fits, one with no word to shorten or longer than HWiNFO's own, and one in another language, byte for byte as it was", () => {
+		const other: Row[] = [["Température ambiante (Zürich)", "°C", 24.5], ["Temperatur der Grafikkarte", "°C", 51], ["Température maximum du processeur", "°C", 61], ["Physischer Speicher belegt", "MB", 18342], ["Загрузка процессора", "%", 12], ["電力消費量テスト計測値", "W", 142.8]];
+		const plain: Row[] = [["Chipset 1 (xHCI)", "°C", 54.6], ["Thermal Throttling (PROCHOT EXT)", "Yes/No", 0], ["Total Graphics Power (TGP)", "W", 212], ["GPU Memory Temperature ".repeat(6).trimEnd(), "°C", 51]];
 		const fits: Row[] = [["GPU Hot Spot", "°C", 51], ["Total CPU Usage", "%", 9.7], ["Memory Clock", "MHz", 3200], ["CPU Package", "°C", 59]];
 		for (const font of ["tahoma", "segoe-ui"] as const) {
 			setFaceFont(font);
@@ -264,7 +264,7 @@ describe("a name HWiNFO gave takes short words before it is cut", () => {
 
 	it("tells apart every two readings of one list that the whole name told apart before", () => {
 		// The pairs a dropped or shortened word could have made one.
-		const close = ["CPU (Tctl)", "CPU (Tdie)", "CPU CCD1 (Tdie)", "CPU CCD2 (Tdie)", "CPU Core Voltage", "CPU Core Voltage (SVI2 TFN)", "CPU Core Current (SVI2 TFN)", "Virtual Memory Load", "Physical Memory Load", "Physical Memory Used", "GPU Power Limit (rated)", "GPU Power Limit (max)", "Framerate (avg)", "Framerate (1% Low)", "Framerate (0.1% Low)", "GPU Hot Spot Temperature", "GPU Memory Junction Temperature", "GPU Memory Temperature", "GPU Temperature", "DRAM Read Bandwidth", "DRAM Write Bandwidth", "Core 0 T0 Effective Clock", "Core 0 T1 Effective Clock", "Total GPU Power [% of TDP]", "Total GPU Power (normalized) [% of TDP]", "Total Graphics Power (TGP)"];
+		const close = ["CPU", "CPU (Tctl)", "CPU (Tdie)", "CPU CCD1 (Tdie)", "CPU CCD2 (Tdie)", "CPU Core Voltage", "CPU Core Voltage (SVI2 TFN)", "CPU Core Current (SVI2 TFN)", "Virtual Memory Load", "Physical Memory Load", "Physical Memory Used", "GPU Power Limit (rated)", "GPU Power Limit (max)", "Framerate (avg)", "Framerate (1% Low)", "Framerate (0.1% Low)", "GPU Hot Spot Temperature", "GPU Memory Junction Temperature", "GPU Memory Temperature", "GPU Temperature", "DRAM Read Bandwidth", "DRAM Write Bandwidth", "Core 0 T0 Effective Clock", "Core 0 T1 Effective Clock", "Total GPU Power [% of TDP]", "Total GPU Power (normalized) [% of TDP]", "Total Graphics Power (TGP)"];
 		for (const font of ["tahoma", "segoe-ui"] as const) {
 			setFaceFont(font);
 			for (const [pc, names] of [["close names", close], ...Object.entries(CATALOGS).map(([pc, groups]) => [pc, [...new Set(groups.flatMap((g) => g.readings.map((r) => r.label)))]])] as [string, string[]][]) {

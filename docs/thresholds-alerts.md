@@ -71,7 +71,7 @@ With the box ticked, your **Warn at** / **Critical at** values become floors: th
 <a id="colors-are-global-and-colorblind-safe"></a>
 ## Alert colors
 
-Key alert palettes stay the same across themes: amber with black text for warning, red with white text for critical. Type accents and a **Custom color** text setting do not override them. Dial overview values use alert foreground colors adjusted for contrast against the row background.
+Key alert palettes stay the same across themes: amber with black text for warning, red with white text for critical. Type accents and a **Custom color** text setting do not override them. An alerting number on a dial, on one reading or in a row, uses an alert color adjusted for contrast against the background it stands on. Where the face or the row is filled instead, it has a key's alert colors.
 
 Physical recognition across devices and color-vision differences has not been established.
 

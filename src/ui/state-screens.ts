@@ -1,9 +1,11 @@
 /** Maps poller/selection states to key art and short dial texts. */
 import { t } from "../i18n";
 import type { PollerStatus, SourceMode } from "../poller";
-import { keyProducerOf } from "../hwinfo/key-namespace";
+import { CALCULATED_KEY_PREFIX, keyProducerOf } from "../hwinfo/key-namespace";
 import type { SnapshotSource } from "../hwinfo/provider";
+import type { Reading } from "../hwinfo/types";
 import type { StatusKeyOptions } from "./key-renderer";
+import type { ReadingLabel } from "./short-names";
 
 const BLUE = "#4cc2ff";
 const AMBER = "#f5a623";
@@ -58,11 +60,11 @@ export function readingSourceOff(key: string, source: SnapshotSource, mode?: Sou
 	return source === "gadget" && mode !== "gadget" && keyProducerOf(key) === "shared-memory";
 }
 
-/** A saved reading HWiNFO does not list, under the key's own `name` for it
- * when it has one, or one whose source is off. */
-export function missingReadingScreen(name = "", sourceOff = false): StatusKeyOptions {
+/** A saved reading HWiNFO does not list, under the key's own label for it,
+ * else under the name it was picked by, or one whose source is off. */
+export function missingReadingScreen(label = "", sourceOff = false, pickedAs = ""): StatusKeyOptions {
 	if (sourceOff) return { icon: "warning", accent: AMBER, lines: [t("face.disabled.title"), t("face.disabled.hint")] };
-	return { icon: "question", accent: AMBER, lines: [t("face.missing.title"), name || t("face.missing.hint")] };
+	return { icon: "question", accent: AMBER, lines: [t("face.missing.title"), label || pickedAs || t("face.missing.hint")], ...(label === "" && pickedAs !== "" ? { hwinfoName: true } : {}) };
 }
 
 /** The placeholder row label for a configured key the snapshot does not
@@ -145,4 +147,11 @@ export function statusSentence(status: PollerStatus): string {
  * instead of throwing mid-tick. */
 export function keyLabel(custom: unknown, fallback: string): string {
 	return typeof custom === "string" && custom.trim() !== "" ? custom.trim() : fallback;
+}
+
+/** The person's own label for a reading, else its name: HWiNFO's, unless the
+ * reading is a calculated one. */
+export function readingLabel(custom: unknown, reading: Pick<Reading, "key" | "label">): ReadingLabel {
+	const typed = keyLabel(custom, "");
+	return typed !== "" ? { label: typed } : { label: reading.label, hwinfoName: !reading.key.startsWith(CALCULATED_KEY_PREFIX) };
 }

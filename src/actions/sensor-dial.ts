@@ -60,12 +60,13 @@ import { countOwnLooks, dialAccentWordsFor, dialBackgroundFor, dialSkyFor, NO_OW
 import { DIAL_BAR_MIN_FILL, dialStatsLineFits, footerFits, overviewStatsFit, renderDial, renderDialOverview, renderDialTwoRow, type OverviewRow } from "../ui/dial-renderer";
 import { dialViewOf, overviewRowColors, rotationKeysOf, stepListOf } from "../ui/dial-overview";
 import { DIAL_ALERT_LOOK, dialAlertSurface, type DialAlertLook } from "../ui/dial-alert";
+import { nameFor } from "../ui/short-names";
 import { convertUnit, dedupeSharedLabelPrefix, nextStatMode, parseThreshold, STAT_BADGE, thresholdsApplyTo, type DecimalsSetting, type StatMode } from "../ui/format";
 import { computeGauge, drawnZones, ZONE_BG_BLEND } from "../ui/gauge";
 import { nonEmptyKey } from "../ui/key-layout";
 import { exactFallback, exactStatTexts, formatMeasurement, formatStat, isDataUnit, type MeasureOptions } from "../ui/measure";
 import { measureFor } from "../ui/reading-format";
-import { readingSourceOff, statusDialText } from "../ui/state-screens";
+import { readingLabel, readingSourceOff, statusDialText } from "../ui/state-screens";
 import { mixToward, resolveTextColors, themeTextColors, type TextColors } from "../ui/text-colors";
 import { decideLegacyDefault, effectiveTextFor, effectiveThemeFor, measureOptionsFrom, onThemeChange, typeAccentsEnabled } from "../ui/theme-store";
 import { alertValueColor, classifyTypeAccent, loadThemes, resolvePalette, type Palette, type ThemesConfig } from "../ui/themes";
@@ -1734,7 +1735,7 @@ function composeDialFace(state: DialRenderState, status: PollerStatus, historyOf
 
 	// Title precedence: the per-dial label (transient or fixed), then the
 	// reading's own per-member name, then HWiNFO's label.
-	const label = customLabelOf(settings) ?? readingNameOf(rotationNamesOf(settings), reading) ?? reading.label;
+	const { label, hwinfoName } = readingLabel(customLabelOf(settings) ?? readingNameOf(rotationNamesOf(settings), reading), reading);
 	// A transient hint owns the whole stats line for its moment (appending it
 	// to min/max would run past the 200 px canvas); persistent states replace
 	// only the trailing "session" tag. The renderer fits the line by its drawn
@@ -1754,6 +1755,7 @@ function composeDialFace(state: DialRenderState, status: PollerStatus, historyOf
 				: `▼ ${minText}   ▲ ${maxText}   ${stateTag}`;
 	return renderDial({
 		title: label,
+		hwinfoName,
 		valueText: shown.valueText,
 		unitText: `${shown.unitText}${badge !== "" ? " · " + badge : ""}`.trim(),
 		statsText: statsLine,
@@ -1864,15 +1866,16 @@ function composeOverviewSvg(state: DialRenderState, snapshot: SensorSnapshot, re
 	const customLabel = customLabelOf(settings);
 	const candidates = rows.map((member, index) => {
 		const override = index === selectedIndex && customLabel !== undefined ? customLabel : readingNameOf(names, member);
-		return { text: override ?? member.label, locked: override !== undefined };
+		return { ...readingLabel(override, member), locked: override !== undefined };
 	});
 	const shorten = settings.overviewLabels !== "full";
 	const deduped = shorten
 		? dedupeSharedLabelPrefix(
-				candidates.map((c) => c.text),
+				candidates.map((c) => c.label),
 				candidates.map((c) => c.locked)
 			)
-		: { labels: candidates.map((c) => c.text), prefix: "" };
+		: { labels: candidates.map((c) => c.label), prefix: "" };
+	const hwinfoPrefix = deduped.prefix !== "" && candidates.every((c) => c.locked || c.hwinfoName === true);
 
 	// The accent (selection bar) follows the reading on the dial, exactly
 	// like the single view's accent follows it.
@@ -1898,6 +1901,7 @@ function composeOverviewSvg(state: DialRenderState, snapshot: SensorSnapshot, re
 		const rowText = colors.surface !== null ? colors.text : dialPictureText(background, colors.text, colors.background, textSettings, accentWords);
 		return {
 			label: deduped.labels[index] ?? member.label,
+			hwinfoName: candidates[index]?.hwinfoName,
 			valueText: shown.valueText,
 			unitText: shown.unitText,
 			selected,
@@ -1940,7 +1944,8 @@ function composeOverviewSvg(state: DialRenderState, snapshot: SensorSnapshot, re
 		// (markers hugging their numbers) usually saves the whole text first.
 		const context = deduped.prefix !== "" ? `· ${deduped.prefix}` : "";
 		const roomy = [`▼ ${minText}`, `▲ ${maxText}`, tags, context].filter((part) => part !== "").join("  ");
-		const tight = [`▼${minText}`, `▲${maxText}`, tags, context].filter((part) => part !== "").join(" ");
+		const tightWith = (shared: string): string => [`▼${minText}`, `▲${maxText}`, tags, shared].filter((part) => part !== "").join(" ");
+		const tight = tightWith(nameFor(context, hwinfoPrefix, (shared) => footerFits(tightWith(shared))));
 		// A reading with its own format keeps its numbers whole: the tags and
 		// context give way first, then both numbers drop their decimals, then
 		// compact (exactStatTexts).
@@ -1964,6 +1969,7 @@ function composeOverviewSvg(state: DialRenderState, snapshot: SensorSnapshot, re
 	return renderDialOverview({
 		rows: overviewRows,
 		contextText,
+		contextNamed: hwinfoPrefix && !overlayActive,
 		statsText,
 		header: settings.overviewHeader === "bottom" ? "bottom" : "top",
 		separators: settings.overviewSeparators !== "off",

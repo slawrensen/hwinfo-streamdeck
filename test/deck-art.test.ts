@@ -1274,8 +1274,9 @@ function goldenFaces(): Record<string, string> {
  * now falls under a label is left out, as stars under words always are. A
  * fourth on 2026-11-04, in the same 14 slices and the 7 Dusk ones: the names
  * row of a Trend of two stopped repeating the value shown large, so the band
- * labels after it sit a little further left. */
-const STARS_NEBULA_DIGEST = "479897e92fe2a2637b61d309d6d9f8f77383d4df7458b0e952adb1b0af0f2b49";
+ * labels after it sit a little further left. A fifth on 2026-12-24, in the 14
+ * three-reading keys and the 7 Dusk ones: "CPU Pac…" reads "CPU Pkg". */
+const STARS_NEBULA_DIGEST = "7b661699e9bbe8d2bbe72863054f8b11548916d49ca24844c5a5ae984089efe7";
 
 describe("golden deck-art faces", () => {
 	it("Stars and Nebula keep their pinned bytes, whatever Dusk draws", () => {

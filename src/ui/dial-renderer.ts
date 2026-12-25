@@ -21,6 +21,7 @@ import { dialBackgroundTraits, dialFaceOpen, HALO_CLOSE, HALO_GROUP, haloRingCol
 import { barSegment, escapeXml, fontFamily, inlineGap, PRESERVE, sparklinePoints, sparklineSvg, type DrawnZone, type ExactTexts } from "./key-renderer";
 import type { Measurement } from "./measure";
 import { noDimmerThan, themeTextColors, type TextColors } from "./text-colors";
+import { fitName, type ReadingLabel } from "./short-names";
 import type { Palette } from "./themes";
 import { timelineSvg } from "./timeline";
 
@@ -205,8 +206,7 @@ function wideUnitShift(units: readonly string[]): number {
 	return Math.max(0, Math.round((WIDE.unitLeft + maxW - WIDE.unitRight) * 10) / 10);
 }
 
-export interface OverviewRow {
-	label: string;
+export interface OverviewRow extends ReadingLabel {
 	valueText: string;
 	unitText: string;
 	/** The reading on the dial right now; drawn as the rail thumb. */
@@ -232,6 +232,8 @@ export interface DialOverviewOptions {
 	/** The context line's left region: deduped shared name, state tags, or
 	 * a transient overlay. Yields to the stats; empty to omit. */
 	contextText: string;
+	/** The context line ends in words HWiNFO's names share (ReadingLabel). */
+	contextNamed?: boolean;
 	/** Session stats ("▼min ▲max"), right-anchored and ALWAYS in full; the
 	 * caller owns the format. Empty omits it and the context text reclaims
 	 * the width. */
@@ -265,7 +267,7 @@ export function overviewStatsFit(statsText: string): boolean {
  * paint past the left edge, exactly like the single view's stats cap. The
  * stats draw LAST so a hot name estimate paints under the numbers, and the
  * name budget keeps 2 px of slack against them. */
-function wideContextLine(baseline: number, contextText: string, statsText: string, colors: TextColors): string {
+function wideContextLine(baseline: number, { contextText, contextNamed, statsText }: DialOverviewOptions, colors: TextColors): string {
 	const stats = statsText === "" ? "" : fitFooter(statsText, WIDE.lineRight - WIDE.lineLeft);
 	const rightX = stats === "" ? WIDE.lineRight : WIDE.lineRight - estimateFooterWidth(stats) - WIDE.lineGap;
 	let out = "";
@@ -277,7 +279,7 @@ function wideContextLine(baseline: number, contextText: string, statsText: strin
 			const right = inkEdges([{ text: line, fontSize: size }], "start", WIDE.lineLeft).right;
 			return statsInk === null ? right <= DIAL_LAST_COL + INK_RIGHT_SLACK : right <= statsInk - INK_CLEAR_GAP;
 		};
-		const name = fitLadderBy(contextText, [13, 12], fits);
+		const name = fitName({ label: contextText, hwinfoName: contextNamed }, (line) => fitLadderBy(line, [13, 12], fits));
 		if (name.text !== "…") {
 			out += `<text x="${WIDE.lineLeft}" y="${baseline}" text-anchor="start" font-family="${fontFamily()}" font-size="${name.fontSize}" font-weight="600" fill="${colors.label}">${escapeXml(name.text)}</text>`;
 		}
@@ -285,9 +287,8 @@ function wideContextLine(baseline: number, contextText: string, statsText: strin
 		const maxW = rightX - WIDE.lineLeft - 2;
 		if (maxW > 8) {
 			// estimateFooterWidth is 12/600-calibrated; scale for the 13 px try.
-			const size = estimateFooterWidth(contextText) * (13 / 12) <= maxW ? 13 : 12;
-			const text = size === 13 ? contextText : fitFooter(contextText, maxW);
-			out += `<text x="${WIDE.lineLeft}" y="${baseline}" text-anchor="start" font-family="${fontFamily()}" font-size="${size}" font-weight="600" fill="${colors.label}">${escapeXml(text)}</text>`;
+			const name = fitName({ label: contextText, hwinfoName: contextNamed }, (line) => (estimateFooterWidth(line) * (13 / 12) <= maxW ? { text: line, fontSize: 13 } : { text: fitFooter(line, maxW), fontSize: 12 }));
+			out += `<text x="${WIDE.lineLeft}" y="${baseline}" text-anchor="start" font-family="${fontFamily()}" font-size="${name.fontSize}" font-weight="600" fill="${colors.label}">${escapeXml(name.text)}</text>`;
 		}
 	}
 	if (stats !== "") {
@@ -373,10 +374,12 @@ export function renderDialOverview(opts: DialOverviewOptions): string {
 		// estimate credits side bearings, so it keeps 2 px of slack.
 		const labelFits = (line: string): boolean => inkEdges([{ text: line, fontSize: 12, fallbackAdvance12: seeThrough }], "start", WIDE.labelX).right <= valueInk - INK_CLEAR_GAP;
 		const labelRoom = Math.max(0, labelRight - WIDE.labelX);
-		const tahomaLabel = isTahoma() ? fitLadderBy(row.label.toUpperCase(), [12], labelFits).text : "";
-		const label = isTahoma()
-			? traits.overflowRects || labelFits(tahomaLabel) ? tahomaLabel : ""
-			: traits.overflowRects ? fitTextLadder(row.label.toUpperCase(), labelRoom, [12], labelFit).text : fitOrDrop(row.label.toUpperCase(), labelRoom, 12, labelFit);
+		const labelOf = (line: string): string => {
+			if (!isTahoma()) return traits.overflowRects ? fitTextLadder(line, labelRoom, [12], labelFit).text : fitOrDrop(line, labelRoom, 12, labelFit);
+			const cut = fitLadderBy(line, [12], labelFits).text;
+			return traits.overflowRects || labelFits(cut) ? cut : "";
+		};
+		const label = fitName(row, (line) => ({ text: labelOf(line) }), (name) => name.toUpperCase()).text;
 		if (traits.overflowRects || label !== "") {
 			parts.push(`<text x="${WIDE.labelX}" y="${baseline}" text-anchor="start" font-family="${fontFamily()}" font-size="12" font-weight="600" fill="${row.selected ? ink.label : ink.unit}">${escapeXml(label)}</text>`);
 		}
@@ -392,7 +395,7 @@ export function renderDialOverview(opts: DialOverviewOptions): string {
 			parts.push(`<text x="${unitLeft}" y="${baseline}" text-anchor="start" font-family="${fontFamily()}" font-size="12" font-weight="600" fill="${ink.unit}">${escapeXml(row.unitText)}</text>`);
 		}
 	});
-	parts.push(wideContextLine(g.lineBaseline, opts.contextText, opts.statsText, text));
+	parts.push(wideContextLine(g.lineBaseline, opts, text));
 	parts.push(traits.halo ? HALO_CLOSE : "</svg>");
 	return parts.join("");
 }
@@ -426,7 +429,7 @@ export function twoRowValueFontSize(text: string): 26 | 20 | 16 {
 	return count <= 9 ? 20 : 16;
 }
 
-export interface TwoRowRow {
+export interface TwoRowRow extends ReadingLabel {
 	/** Units share the selected row's actual surface with its value. */
 	unitColor?: string;
 	/** This row's label fill when it is the selected row, resolved on the
@@ -435,7 +438,6 @@ export interface TwoRowRow {
 	 * unit token, which is the selection cue. Absent, the renderer lifts the
 	 * face label to read no dimmer than this row's unit on the band. */
 	selectedLabelColor?: string;
-	label: string;
 	valueText: string;
 	unitText: string;
 	selected: boolean;
@@ -575,7 +577,20 @@ export function renderDialTwoRow(opts: DialTwoRowOptions): string {
 		const room2 = isTahoma() ? rowInk - INK_CLEAR_GAP - 12 : valueStartEst - 20;
 		const line1Fits = (line: string): boolean => dialLineFits([{ text: line, fontSize: 13 }], 12);
 		const line2Fits = (line: string): boolean => inkEdges([{ text: line, fontSize: 13, fallbackAdvance12: seeThrough }], "start", 12).right <= rowInk - INK_CLEAR_GAP;
-		const lines = isTahoma() ? (room2 >= 40 ? wrapLabelTwoLinesBy(row.label, line1Fits, line2Fits) : [fitLadderBy(row.label, [13], line1Fits).text]) : wrapLabelTwoLines(row.label, TWO_ROW_LINE1_MAX, line2Max);
+		const linesOf = (name: string): string[] => {
+			if (isTahoma()) return room2 >= 40 ? wrapLabelTwoLinesBy(name, line1Fits, line2Fits) : [fitLadderBy(name, [13], line1Fits).text];
+			const [line1, line2] = wrapLabelTwoLines(name, TWO_ROW_LINE1_MAX, line2Max) as [string, string?];
+			// With no overflow rect Segoe UI's second line (its wrap counts code
+			// points) is cut by measured width to the room the value leaves,
+			// fallback glyphs priced wide, and left off if not even an ellipsis
+			// fits. Tahoma's ink wrap already fit line two to that room.
+			return line2 === undefined ? [line1] : [line1, traits.overflowRects ? line2 : fitOrDrop(line2, room2, 13, { fallbackAdvance12: seeThrough })];
+		};
+		const words = (line: string): string => line.replace(/\s+/g, " ").trim();
+		const { lines } = fitName(row, (name) => {
+			const lines = linesOf(name);
+			return { lines, text: words(lines.join(" ")) === words(name) ? name : "" };
+		});
 		// The label token marks the selected row; the unit token paints the
 		// other. The selected row sits on the track, where the face label
 		// can read dimmer than the row's own unit (Dim lifts units to the
@@ -587,11 +602,7 @@ export function renderDialTwoRow(opts: DialTwoRowOptions): string {
 			`<text x="12" y="${top + TWO_ROW.labelBaseline}" text-anchor="start" font-family="${fontFamily()}" font-size="13" font-weight="600" fill="${labelColor}">${escapeXml(lines[0] as string)}</text>`
 		);
 		if (lines.length > 1) {
-			// With no overflow rect Segoe UI's line (its wrap counts code
-			// points) is cut by measured width to the room the value leaves,
-			// fallback glyphs priced wide, and left off if not even an ellipsis
-			// fits. Tahoma's ink wrap already fit line two to that room.
-			const line2 = traits.overflowRects || isTahoma() ? (lines[1] as string) : fitOrDrop(lines[1] as string, room2, 13, { fallbackAdvance12: seeThrough });
+			const line2 = lines[1] as string;
 			if (traits.overflowRects || line2 !== "") {
 				parts.push(
 					`<text x="12" y="${top + TWO_ROW.valueBaseline}" text-anchor="start" font-family="${fontFamily()}" font-size="13" font-weight="600" fill="${labelColor}">${escapeXml(line2)}</text>`
@@ -641,6 +652,8 @@ export function renderDialTwoRow(opts: DialTwoRowOptions): string {
 
 export interface DialRenderOptions {
 	title: string;
+	/** The title is HWiNFO's name for the reading (ReadingLabel). */
+	hwinfoName?: boolean;
 	valueText: string;
 	/** Rendered inline after the value; empty to omit. */
 	unitText: string;
@@ -779,8 +792,9 @@ export function renderDial(opts: DialRenderOptions): string {
 	const { palette, barColor, background } = opts;
 	const traits = dialBackgroundTraits(background);
 	const text = opts.text ?? themeTextColors(palette);
+	const title = fitName({ label: opts.title, hwinfoName: opts.hwinfoName }, (name) => ({ text: isTahoma() ? fitDialLine(name, 12, 18) : truncateLabel(name, TITLE_MAX) })).text;
 	const texts: string[] = [
-		`<text x="12" y="24" text-anchor="start" font-family="${fontFamily()}" font-size="18" font-weight="600" fill="${text.label}">${escapeXml(isTahoma() ? fitDialLine(opts.title, 12, 18) : truncateLabel(opts.title, TITLE_MAX))}</text>`
+		`<text x="12" y="24" text-anchor="start" font-family="${fontFamily()}" font-size="18" font-weight="600" fill="${text.label}">${escapeXml(title)}</text>`
 	];
 	// A reading with its own format: its exact text where it fits, else the
 	// next of its texts; the last draws by the dial's own fit.

@@ -42,7 +42,7 @@ import { measureFor } from "../ui/reading-format";
 import { KEY_TREND_WIDTH_PX, QUAD_DEFAULT_COLORS, quadIdentityOf, renderDualKey, renderQuadKey, renderReadingKey, renderStatusKey, renderTripleKey, type DrawnZone, type QuadKeyCell } from "../ui/key-renderer";
 import { renderDetailBlankKey, renderDetailIdleBackKey } from "../ui/detail-renderer";
 import { drawnKeyLayout, nonEmptyKey } from "../ui/key-layout";
-import { keyLabel, missingReadingScreen, missingRowLabel, noSelectionScreen, readingSourceOff, statusScreen } from "../ui/state-screens";
+import { keyLabel, missingReadingScreen, missingRowLabel, noSelectionScreen, readingLabel, readingSourceOff, statusScreen } from "../ui/state-screens";
 import { artPlace, paintArt, withArtSky } from "../ui/deck-art";
 import { lookOn } from "../ui/dial-background";
 import { backgroundOption, keyIdentitySurface, keyLookOf } from "../ui/key-background";
@@ -953,7 +953,7 @@ function composeFace(settings: ReadingSettings, status: PollerStatus, returnMark
 	// layout, named by the key's own label for the first, else by the label
 	// it was picked under.
 	if (!referencedSlotKeys(settings).some((key) => key !== undefined && snapshot.byKey.has(key))) {
-		return renderStatusKey({ ...missingReadingScreen(keyLabel(settings.label, savedLabelOf(settings.savedAs, primaryKey)), readingSourceOff(primaryKey, source, poller.getSourceMode())), returnMark });
+		return renderStatusKey({ ...missingReadingScreen(keyLabel(settings.label, ""), readingSourceOff(primaryKey, source, poller.getSourceMode()), savedLabelOf(settings.savedAs, primaryKey)), returnMark });
 	}
 	const view = alerts ?? immediateKeyView(settings, snapshot);
 	// The layout gate lives in drawnKeyLayout (shared with the settings
@@ -994,7 +994,7 @@ function composeFace(settings: ReadingSettings, status: PollerStatus, returnMark
 	const timeline = window === undefined ? undefined : poller.history.view(primaryKey, window, KEY_TREND_WIDTH_PX, now, runKeysOf(reading));
 	const band = snoozeBandOf(view, config, palette);
 	return renderReadingKey({
-		label: keyLabel(settings.label, reading.label),
+		...readingLabel(settings.label, reading),
 		valueText: measured.valueText,
 		unitText: measured.unitText,
 		statBadge: badge,
@@ -1252,14 +1252,13 @@ function composeQuad(settings: ReadingSettings, snapshot: SensorSnapshot, slotKe
 function quadCell(reading: Reading | undefined, customLabel: string | undefined, labeled: boolean, mode: StatMode, measureOpts: MeasureOptions, color: string, valueColor?: string): QuadKeyCell {
 	// The micro-label falls back to the reading label's first word; the
 	// renderer hard-cuts to 4 code points and uppercases either source.
-	const fallbackLabel = reading === undefined ? "" : (reading.label.split(" ")[0] ?? "");
-	const label = labeled ? keyLabel(customLabel, fallbackLabel) : "";
+	const named = !labeled ? { label: "" } : reading === undefined ? { label: keyLabel(customLabel, "") } : readingLabel(customLabel, { key: reading.key, label: reading.label.split(" ")[0] ?? "" });
 	const own = valueColor === undefined ? {} : { valueColor };
 	if (reading === undefined) {
 		// The one permitted em dash: the key face's "no value" placeholder.
-		return { label, valueText: "—", unitText: "", color, ...own };
+		return { ...named, valueText: "—", unitText: "", color, ...own };
 	}
 	const value = statValue(reading, mode);
 	const measured = formatQuadMeasurement(value, reading.unit, measureOpts);
-	return { label, valueText: measured.valueText, unitText: measured.unitText, color, ...own, ...(measureOpts.exact === true ? { exact: true, fallback: exactFallback(value, reading.unit, measureOpts, true) } : {}) };
+	return { ...named, valueText: measured.valueText, unitText: measured.unitText, color, ...own, ...(measureOpts.exact === true ? { exact: true, fallback: exactFallback(value, reading.unit, measureOpts, true) } : {}) };
 }

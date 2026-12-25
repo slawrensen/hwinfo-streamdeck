@@ -4,8 +4,9 @@
  * composed for the same recorded tick sequence, while the history store
  * retains every window of the same readings beside the legacy rings. The
  * golden was produced by running test/history-legacy-driver.ts against the
- * v1.7.1 sources (tag v1.7.1, bb4aede). Runs in its own process: the driver
- * owns the poller singleton.
+ * v1.7.1 sources (tag v1.7.1, bb4aede). One face changed on purpose on
+ * 2026-12-24: the three-reading key's cut "CPU Pac…" reads "CPU Pkg". Runs
+ * in its own process: the driver owns the poller singleton.
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";

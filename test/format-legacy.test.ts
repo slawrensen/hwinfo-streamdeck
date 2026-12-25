@@ -10,6 +10,9 @@
  * 1024-based (12,100 MB reads 11.82 GiB, not 11.27; no rate moved), and the
  * 12 faces of a zero byte reading in Auto read "0 B", not "0.00 B" (a
  * shorter value can take a larger size and leave its label more room).
+ * Again on 2026-12-24: 153 faces that cut a name HWiNFO gave ("GPU
+ * Memory…") use short words for it (src/ui/short-names.ts); only that
+ * name's words and size moved, checked face by face.
  * Every other face is 1.7.1's. The same bytes must come out
  * when the settings carry a readingFormats field that holds nothing for the
  * readings on the face: empty, junk of every shape, entries for other

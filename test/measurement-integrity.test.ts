@@ -306,7 +306,7 @@ describe("an alert changes colors and nothing else: no severity mark, no text mo
 	const config = loadThemes();
 	const THRESHOLDS = { normal: { warnValue: "50", critValue: "60" }, warn: { warnValue: "30", critValue: "60" }, crit: { warnValue: "30", critValue: "35" } } as const;
 	// 27 characters: the two-row label line holds it whole, and the single
-	// view cuts it at 17. The second reading stays under every threshold.
+	// view cuts its short words at 17. The second reading stays under every threshold.
 	const hot: Reading = { ...reading, label: "Memory Junction Temp Sensor" };
 	const calm: Reading = { ...reading, key: "f0001234:0:1000002", id: 2, label: "GPU Hot Spot", value: 20 };
 	const both: SensorSnapshot = { ...snapshot(hot), readings: [hot, calm], byKey: new Map([[hot.key, hot], [calm.key, calm]]) };
@@ -353,7 +353,7 @@ describe("an alert changes colors and nothing else: no severity mark, no text mo
 		it(`${level}: the single view's title is cut exactly like a calm dial's`, () => {
 			const title = (svg: string): string | undefined => svg.match(/<text x="12" y="24"[^>]*>[^<]*<\/text>/)?.[0];
 			const svg = dial("single", level);
-			assert.ok(title(svg)?.endsWith(">Memory Junction …</text>"), `17-character cut expected, got ${title(svg)}`);
+			assert.ok(title(svg)?.endsWith(">Mem Junction Tem…</text>"), `17-character cut expected, got ${title(svg)}`);
 			assert.equal(title(svg), title(dial("single", "normal")));
 			// The thresholds move the bar's zones and the alert fills it; above
 			// the bar the number takes the alert color, and every other byte is

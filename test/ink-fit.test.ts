@@ -198,6 +198,7 @@ describe("a name HWiNFO gave takes short words before it is cut", () => {
 		assert.deepEqual(title("GPU Temperature", "°C", 45.8), ["GPU Temp", 20]);
 		assert.deepEqual(title("CPU Core Power (SVI3 TFN)", "W", 45.8)[0], "CPU Core Power");
 		assert.deepEqual(title("Core 10 Clock (perf #11)", "MHz", 5412)[0], "Core 10 Clock");
+		assert.deepEqual(title("CPU CCD2 (Tdie)", "°C", 45.3), ["CPU CCD2", 20]);
 		assert.deepEqual(title("CPU Die (average)", "°C", 52.2)[0], "CPU Die (avg)");
 		for (const layout of ["one reading", "three readings", "details tile", "details tile of three"]) assert.ok(face(layout, ["GPU Temperature", "°C", 45.8]).includes("GPU Temp"), layout);
 		assert.ok(face("two readings", ["Core 0 T0 Effective Clock", "MHz", 90]).includes("Core 0 T0 Eff Clock"));
@@ -262,12 +263,13 @@ describe("a name HWiNFO gave takes short words before it is cut", () => {
 	});
 
 	it("tells apart every two readings of one list that the whole name told apart before", () => {
+		// The pairs a dropped or shortened word could have made one.
+		const close = ["CPU (Tctl)", "CPU (Tdie)", "CPU CCD1 (Tdie)", "CPU CCD2 (Tdie)", "CPU Core Voltage", "CPU Core Voltage (SVI2 TFN)", "CPU Core Current (SVI2 TFN)", "Virtual Memory Load", "Physical Memory Load", "Physical Memory Used", "GPU Power Limit (rated)", "GPU Power Limit (max)", "Framerate (avg)", "Framerate (1% Low)", "Framerate (0.1% Low)", "GPU Hot Spot Temperature", "GPU Memory Junction Temperature", "GPU Memory Temperature", "GPU Temperature", "DRAM Read Bandwidth", "DRAM Write Bandwidth", "Core 0 T0 Effective Clock", "Core 0 T1 Effective Clock", "Total GPU Power [% of TDP]", "Total GPU Power (normalized) [% of TDP]", "Total Graphics Power (TGP)"];
 		for (const font of ["tahoma", "segoe-ui"] as const) {
 			setFaceFont(font);
-			for (const [pc, groups] of Object.entries(CATALOGS)) {
+			for (const [pc, names] of [["close names", close], ...Object.entries(CATALOGS).map(([pc, groups]) => [pc, [...new Set(groups.flatMap((g) => g.readings.map((r) => r.label)))]])] as [string, string[]][]) {
 				for (const [layout, draw] of Object.entries(FACES)) {
 					// One value everywhere, so only the names can differ.
-					const names = [...new Set(groups.flatMap((g) => g.readings.map((r) => r.label)))];
 					const drawAll = (typed: boolean): string[] => names.map((name) => {
 						const s = snapshotOf([[name, "MHz", 5412]]);
 						return words(draw(s, s.readings[0] as Reading, typed)).join("|");

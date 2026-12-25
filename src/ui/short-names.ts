@@ -33,11 +33,13 @@ export function shortWord(word: string): string {
 
 /**
  * Parts no two readings of one HWiNFO list differ by, left out before any
- * word is shortened: how AMD's power telemetry was read ("(SVI3 TFN)"), a
- * core's rank ("(perf #2)", its number stays), what a percentage is of (the
- * unit stays), and "Physical", because the other one says "Virtual".
+ * word is shortened: how AMD's current and power were read ("(SVI3 TFN)";
+ * a board's own "CPU Core Voltage" keeps that tag telling on a voltage), the
+ * "(Tdie)" every CCD's temperature carries, a core's rank ("(perf #2)", its
+ * number stays), what a percentage is of (the unit stays), and "Physical",
+ * because the other memory says "Virtual".
  */
-const SAYS_NOTHING = /(?<=Current|Power) \(SVI\d TFN\)| \(perf #[\d/]+\)| \[% of TDP\]|\bPhysical (?=Memory )/g;
+const SAYS_NOTHING = /(?<=Current|Power) \(SVI\d TFN\)|(?<=CCD\d) \(Tdie\)| \(perf #[\d/]+\)| \[% of TDP\]|\bPhysical (?=Memory )/g;
 
 /** HWiNFO's own English (and a dial line's "·"), up to the 128 bytes it keeps
  * a name in: a name in another language, and one of any length a registry

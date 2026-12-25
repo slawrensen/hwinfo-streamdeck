@@ -389,6 +389,7 @@ const MARKETING = [
 	["marketing/shot-10-strip.png", 1920, 960],
 	["marketing/shot-11-deck-backgrounds.png", 1920, 960],
 	["marketing/shot-12-key-backgrounds.png", 1920, 960],
+	["marketing/shot-13-fill.png", 1920, 960],
 ];
 for (const [rel, w, h] of MARKETING) {
 	if (!exists(rel)) { fail(rel, 0, "marketing asset missing"); continue; }

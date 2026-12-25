@@ -745,6 +745,17 @@ async function shotKeys(): Promise<Buffer> {
 
 const IMG = "docs/assets/img";
 
+/** The settings of an empty key (the capture What's new in 1.9 shows) beside the page its Fill button makes. */
+async function shotFill(): Promise<Buffer> {
+	const [w, h, card, gap, top] = [751, 672, 620, 90, 206];
+	const left = Math.round((SHOT.w - card - gap - w) / 2);
+	const elements = shotText("Eight empty keys, one press.", "An empty key's settings list this PC's readings: press one, or fill up to eight keys. Build screens does the same for the touch strip.", "settings panel and keys drawn by the plugin with sample values · device image: Elgato");
+	return flatten(SHOT.w, SHOT.h, SHOT_BG, elements, [
+		{ input: await sharp(`${IMG}/setup-card-1.9.png`).resize(card).png().toBuffer(), left, top: top + Math.round((h - (card * 792) / 800) / 2) },
+		{ input: await fit(await officialOnce(DECKS.filled), w, h), left: left + card + gap, top }
+	]);
+}
+
 export const BOARDS: readonly Board[] = [
 	deviceBoard(`${IMG}/deck-cliffs-1.8.jpg`, DECKS.cliffs, "Elgato's Stream Deck + XL image with Background Tint on every key and on a whole-strip Trend graph, over the Cosmic Cliffs as the page and strip picture, on Void."),
 	deviceBoard(`${IMG}/deck-nebula-1.8.jpg`, DECKS.nebula, "Elgato's Stream Deck + XL image with Background Nebula on every key and on a whole-strip Area graph, on Void."),
@@ -762,5 +773,6 @@ export const BOARDS: readonly Board[] = [
 	closeBoard(`${IMG}/showcase/key-backgrounds-detail.jpg`, DECKS.cliffs, 1, 4, "The home page tile: the two middle key rows of the Cosmic Cliffs deck on Elgato's device image, close up, from the fifth column."),
 	{ file: "marketing/shot-10-strip.png", shows: "Marketplace still: Trend, Lanes, Heat and Meters across a whole strip.", faces: () => SHOT_STRIPS.flatMap((n) => stripOf(rowOf(n).scene)), draw: shotStrip },
 	{ file: "marketing/shot-11-deck-backgrounds.png", shows: "Marketplace still: the Stars, Dusk and Nebula decks on Elgato's device image, side by side.", faces: () => SHOT_DECKS.flatMap((n) => facesOf(DECKS[n])), draw: shotDecks },
-	{ file: "marketing/shot-12-key-backgrounds.png", shows: "Marketplace still: the Tint deck over the Cosmic Cliffs, on Elgato's device image.", faces: () => facesOf(DECKS.cliffs), draw: shotKeys }
+	{ file: "marketing/shot-12-key-backgrounds.png", shows: "Marketplace still: the Tint deck over the Cosmic Cliffs, on Elgato's device image.", faces: () => facesOf(DECKS.cliffs), draw: shotKeys },
+	{ file: "marketing/shot-13-fill.png", shows: "Marketplace still: an empty key's settings beside the filled page, on Elgato's device image.", faces: () => facesOf(DECKS.filled), draw: shotFill }
 ];

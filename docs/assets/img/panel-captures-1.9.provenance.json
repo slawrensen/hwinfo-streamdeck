@@ -2,15 +2,15 @@
 	"command": "node scripts/capture-pi-guide.mjs",
 	"kind": "settings-panel capture",
 	"note": "The shipped panel files and the built plugin in a local test host with live HWiNFO, 400 CSS pixels at DPR 2; not a physical-device photograph. The missing reading is a saved key of a graphics card this PC does not have.",
-	"captureTime": "2026-12-24T23:14:16.378Z",
+	"captureTime": "2026-12-25T00:43:18.616Z",
 	"captures": [
 		{
 			"file": "setup-card-1.9.png",
 			"width": 800,
 			"height": 792,
-			"sha256": "30042c63574e35209cdb415f13b68f8ce7d2afcecf803041f913824d3dcb4e82",
+			"sha256": "55789ab61793b5a12b24ff04eec057a01d7feb7558d09addf565d405f8074a12",
 			"shows": "The settings of an empty Sensor Reading key on a page of eight empty keys: its header and the card with eight readings.",
-			"build": "1.9.0.0-7",
+			"build": "1.9.0.0-8",
 			"words": [
 				"Fill 8 empty keys on this page",
 				"Press a reading for this key",
@@ -29,9 +29,9 @@
 			"file": "replace-reading-1.9.png",
 			"width": 800,
 			"height": 620,
-			"sha256": "d25295b6e13d4294c27906bb9f6aff497db5b7b7feaa665b5430650b80d1ebee",
+			"sha256": "adc6691764b5119dd47740b01388a50ff4b240eeeddfb7c452d098295309b372",
 			"shows": "The settings of a Sensor Reading key whose saved GPU Temperature HWiNFO no longer lists: the status box and the card with a reading to show in its place.",
-			"build": "1.9.0.0-7",
+			"build": "1.9.0.0-8",
 			"words": [
 				"Sensor missing",
 				"Show this instead",

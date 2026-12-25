@@ -2,14 +2,14 @@
 	"command": "node scripts/capture-pi-reading-colors.mjs",
 	"kind": "Real property-inspector screenshot",
 	"note": "The shipped panel files, served byte for byte by a mock Stream Deck harness that adds only a page background style and the registration bootstrap the app would perform; cropped to the Display section. The external title bar reports the running page's build marker. Live HWiNFO Shared Memory readings. No installed app changes, hardware screenshot claim or sample readings.",
-	"captureTime": "2026-12-24T23:48:04.628Z",
+	"captureTime": "2026-12-25T00:43:33.998Z",
 	"panelSha256": "88f6a6a4a6a73d8bfc909351d597cea84fbd18789531bf1aabc6c7bb2e0ccffe",
 	"file": "pi-dial-reading-colors-1.7.png",
-	"sha256": "8dd16166a11ba19317734bea510cad1de2f26ed102fabe1aa2f1bb40d36a7c18",
+	"sha256": "1f565121ae8c84d3a032a4a723b07af99b9a71ee9cf50a3bfdec7a51f35b2b3f",
 	"width": 800,
 	"height": 1450,
 	"evidence": {
-		"build": "1.9.0.0-7",
+		"build": "1.9.0.0-8",
 		"rows": [
 			{
 				"key": "f0000501:0:1000000",
@@ -75,14 +75,14 @@
 			"textMode": "theme",
 			"source": "shared-memory"
 		},
-		"liveDialSha256": "bb24a7d58210d60ec24d7b4f318bcc69f7c66b066c8e38fab834971077e19ec1"
+		"liveDialSha256": "54bb34924b9717ff70fd9e3a67d65a396f1d3c3b1235a0529ab52717657f4834"
 	},
 	"sourceSha256": {
-		"com.lawrensen.hwinfo.sdPlugin/ui/sensor-dial.html": "099039d9a05b67fab977d4af3b24bb6c4dd784c72c6c703b33f044ec3453ba77",
-		"com.lawrensen.hwinfo.sdPlugin/ui/pi-model.js": "b645c7185d5fcce2edc5f844d1391f9860d426b4878ebca0eb8327730fa2beb1",
+		"com.lawrensen.hwinfo.sdPlugin/ui/sensor-dial.html": "9cf2f712122f6573bfb78ae41895e61c8960909a6704027b0cf942cb8a15041e",
+		"com.lawrensen.hwinfo.sdPlugin/ui/pi-model.js": "589a1d78b0c8576bcd1a5effd0683f064f5516c571b7897c42f35fd0b0dd5e94",
 		"com.lawrensen.hwinfo.sdPlugin/ui/pi-shell.js": "eff6bdcbcc3e48f0fffc5b529c9801bad34dc87d9295c842fe20b577fde2612a",
-		"com.lawrensen.hwinfo.sdPlugin/ui/pi-common.js": "4f9bb703af51f9aa4256bc3208e64a549885c04b937ba07c8b90225639d9bb33",
+		"com.lawrensen.hwinfo.sdPlugin/ui/pi-common.js": "8996050368ccb35b13ef40e331a2de4f8e33c7d344a2abcb3efbdbeb9476ac66",
 		"com.lawrensen.hwinfo.sdPlugin/ui/pi.css": "6d04512a1f53c188237282c87971e51d3f15ca3889429d71aa3f1efef8df9b57",
-		"com.lawrensen.hwinfo.sdPlugin/bin/plugin.js": "13bc45ac789c7e9e6b3a1613d07c9cc157ee94666a3d6ca8899205edfc4c65ef"
+		"com.lawrensen.hwinfo.sdPlugin/bin/plugin.js": "7602ef0068e7147961da26ca4c3cc4f1f4c2fb97f5c08870358e0eb40e2e7ca1"
 	}
 }

@@ -81,7 +81,8 @@ type Model = {
 	lostName(settings: Settings, key: string): string;
 	savedAsWith(settings: Settings, key: string, reading: { label: string; unit: string } | null): Settings | undefined;
 	statusOf(input: { kind: "key" | "dial"; settings: Settings; preview: unknown; tree: unknown; source?: unknown; silent?: boolean }): Status;
-	searchText(group: unknown, reading: unknown, find: Map<string, string>): string;
+	searchOf(group: unknown, reading: unknown, find: Map<string, string>): { text: string; words: string[] };
+	foundBy(search: { text: string; words: string[] }, typed: readonly string[]): boolean;
 };
 
 const source = readFileSync(fileURLToPath(new URL("../com.lawrensen.hwinfo.sdPlugin/ui/pi-model.js", import.meta.url)), "utf8");
@@ -882,7 +883,7 @@ describe("the words people search by", () => {
 	const found = (groups: readonly PanelGroup[], typed: string): PanelReading[] => {
 		const { find } = model.rolesOf(groups);
 		const tokens = typed.toLowerCase().split(" ");
-		const all = groups.flatMap((group) => group.readings.map((reading) => ({ reading, text: model.searchText(group, reading, find) }))).filter((row) => tokens.every((token) => row.text.includes(token)));
+		const all = groups.flatMap((group) => group.readings.map((reading) => ({ reading, search: model.searchOf(group, reading, find) }))).filter((row) => model.foundBy(row.search, tokens));
 		return [...[...find.keys()].flatMap((key) => all.filter((row) => row.reading.key === key)), ...all].map((row) => row.reading);
 	};
 	// The audit's list: the word typed, the reading it means on the AMD PC
@@ -939,6 +940,9 @@ describe("the words people search by", () => {
 		assert.deepEqual(shown("vram"), ["GPU Memory Usage", "GPU D3D Memory Dedicated"]);
 		assert.deepEqual(shown("disk"), ["Drive Temperature", "Read Activity"]);
 		assert.deepEqual([shown("download"), shown("upload")], [["Current DL rate"], ["Current UP rate"]]);
+		// Inside another word they mean something else.
+		assert.deepEqual(shown("ram").filter((label) => label.startsWith("GPU")), [], "not the graphics card's vram");
+		assert.deepEqual(shown("load"), ["GPU Memory Usage", "Read Activity"], "usage readings, not a download");
 	});
 
 	it("a word that means one part never brings up another's", () => {

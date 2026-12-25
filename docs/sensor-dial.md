@@ -160,7 +160,7 @@ measurement to avoid that.
 
 <a class="image-link" data-image-viewer href="{{ '/assets/img/pi-dial-reading-colors-1.7.png' | relative_url }}" aria-label="Enlarge image"><img src="{{ '/assets/img/pi-dial-reading-colors-1.7.png' | relative_url }}" width="800" height="1450" loading="lazy" decoding="async" alt="The Display section of the dial&#x27;s settings panel: Text color on Theme text, Background on Theme (shared), View on Overview (three rows), Row labels on Always full labels, Color numbers by sensor type unticked, and Reading colors on Signal (four hues), with a color well and an Auto button for each reading: CPU Temp blue, GPU Temp pink, Pump green, GPU Power gold and GPU Load blue."></a>
 
-*The **Display** section with **Reading colors** on **Signal**, at panel build 1.9.0.0-7.*
+*The **Display** section with **Reading colors** on **Signal**, at panel build 1.9.0.0-8.*
 
 <a class="image-link" data-image-viewer href="{{ '/assets/img/dial-reading-colors-1.7.png' | relative_url }}" aria-label="Enlarge image"><img src="{{ '/assets/img/dial-reading-colors-1.7.png' | relative_url }}" width="1340" height="838" loading="lazy" decoding="async" alt="Three-row and two-row dial examples comparing automatic text with individual reading colors. CPU temperature is blue, GPU temperature pink, pump speed green, GPU power gold and GPU load blue."></a>
 

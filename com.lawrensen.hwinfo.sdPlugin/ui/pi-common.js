@@ -15,7 +15,7 @@
 	// Build stamp: the panel names the code it actually runs, because the
 	// webview outlives on-disk refreshes and caches sub-resources. Read
 	// window.__hwPiVersion (or the console line) before trusting a repro.
-	const PI_BUILD = "1.9.0.0-7";
+	const PI_BUILD = "1.9.0.0-8";
 	window.__hwPiVersion = PI_BUILD;
 	console.log(`hwinfo PI build ${PI_BUILD}`);
 
@@ -3281,7 +3281,7 @@
 		// keystroke toggles `hidden` on the rows whose match changed and
 		// repaints nothing else, so typing stays fast with thousands of
 		// readings and never loses the list's scroll position.
-		let built = null; // { tree, byKey (by data-at), boxes: [{ box, rows: [{ key, el, source, reading, hay, tick, badge }], repeats }], none, searchable }
+		let built = null; // { tree, byKey (by data-at), boxes: [{ box, rows: [{ key, el, source, reading, search, tick, badge }], repeats }], none, searchable }
 		const ROW_PX = 28; // a rendered .hw-row: 24 px content plus its padding
 		const GROUP_HEAD_PX = 27; // .hw-group line plus padding
 
@@ -3356,7 +3356,7 @@
 				row.append(label, val);
 				if (tick !== null) tick.setAttribute("aria-label", [reading.label, source.name, reading.display ?? "", typeName].filter((part) => part !== "").join(", "));
 				box.appendChild(row);
-				const entry = { key: reading.key, el: row, source, reading, hay: "", tick, badge: null, selected: false, marker: "" };
+				const entry = { key: reading.key, el: row, source, reading, search: null, tick, badge: null, selected: false, marker: "" };
 				members.push(entry);
 				built.byKey.set(at, entry);
 			}
@@ -3389,7 +3389,7 @@
 			const suggested = boxOf(-1, T("pi.guide.suggested", "Suggested"), [...find.keys()].map(treeEntryOf), gpus);
 			built.boxes.unshift(suggested);
 			listEl.prepend(suggested.box);
-			for (const { rows } of built.boxes) for (const row of rows) row.hay = model.searchText(row.source, row.reading, find);
+			for (const { rows } of built.boxes) for (const row of rows) row.search = model.searchOf(row.source, row.reading, find);
 			built.searchable = true;
 		}
 
@@ -3419,7 +3419,7 @@
 			for (const { box, rows, repeats } of built.boxes) {
 				let inBox = 0;
 				for (const row of rows) {
-					const visible = tokens.length === 0 ? !repeats : tokens.every((t) => row.hay.includes(t));
+					const visible = tokens.length === 0 ? !repeats : model.foundBy(row.search, tokens);
 					if (row.el.hidden === visible) row.el.hidden = !visible;
 					if (visible) inBox++;
 					if (combobox) {

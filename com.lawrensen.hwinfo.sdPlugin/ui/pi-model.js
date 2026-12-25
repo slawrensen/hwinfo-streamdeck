@@ -608,7 +608,8 @@ self.hwModel = (() => {
 	/** A kind of reading in the words people search by, by HWiNFO's type. */
 	const KIND_WORDS = ["", "temp temperature", "voltage", "fan speed rpm", "current", "power", "clock speed", "usage load"];
 	/** What people call a part or a rate HWiNFO names otherwise, looked for in
-	 * the source and the label together. */
+	 * the source and the label together. They count from their start only:
+	 * "ram" is not a graphics card's "vram", nor "load" a "download". */
 	const OTHER_WORDS = [
 		[/\bGPU( D3D)? Memory\b/i, "vram"],
 		[/^(S\.M\.A\.R\.T\.|Drive)[: ]/i, "disk"],
@@ -617,14 +618,17 @@ self.hwModel = (() => {
 	];
 	/** A fan no part of the PC claims is one of the case's. */
 	const caseWords = ({ type, label }) => (type === TYPE.fan && !/pump|aio|cpu|gpu|psu/i.test(label) ? "case chassis" : "");
-	/** What a typed search looks through on a reading's row, its unit too: a
-	 * game's frame rate has FPS nowhere else. */
-	const searchText = (group, reading, find) => {
+	/** What a typed search looks through on a reading's row, its unit too (a
+	 * game's frame rate has FPS nowhere else), and the other words for it. */
+	const searchOf = (group, reading, find) => {
 		const named = `${group.name} ${reading.label}`;
-		let words = `${named} ${reading.unit ?? ""} ${KIND_WORDS[reading.type] ?? ""} ${caseWords(reading)} ${find.get(reading.key) ?? ""}`;
-		for (const [re, word] of OTHER_WORDS) if (re.test(named)) words += ` ${word}`;
-		return words.toLowerCase();
+		return {
+			text: `${named} ${reading.unit ?? ""} ${KIND_WORDS[reading.type] ?? ""} ${caseWords(reading)} ${find.get(reading.key) ?? ""}`.toLowerCase(),
+			words: OTHER_WORDS.flatMap(([re, word]) => (re.test(named) ? [word] : []))
+		};
 	};
+	/** Whether a row shows for the words typed, lower case: all of them. */
+	const foundBy = ({ text, words }, typed) => typed.every((t) => text.includes(t) || words.some((word) => word.startsWith(t)));
 
 	// --- what this key or dial needs next -------------------------------------
 
@@ -1900,7 +1904,8 @@ self.hwModel = (() => {
 		rolesOf,
 		offersOf,
 		gpuName,
-		searchText,
+		searchOf,
+		foundBy,
 		detailFilterAlternatives,
 		detailFilterPattern,
 		detailFilterGlob,

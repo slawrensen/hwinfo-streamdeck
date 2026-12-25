@@ -8,7 +8,8 @@ import { PressEngine } from "../src/detail/press-engine";
 import { IDLE_GESTURE } from "../src/gestures";
 import { gadgetReadingKey } from "../src/hwinfo/gadget-identity";
 import { applyReadingLinks, parseReadingLinks } from "../src/hwinfo/reading-links";
-import type { Reading, SensorSnapshot } from "../src/hwinfo/types";
+import { applyStandIns } from "../src/hwinfo/stand-ins";
+import { SensorType, type Reading, type SensorSnapshot } from "../src/hwinfo/types";
 import { poller, type PollerStatus } from "../src/poller";
 import { SessionStatsStore } from "../src/stats";
 import { convertUnit, readingStatBadge, statValue } from "../src/ui/format";
@@ -114,6 +115,32 @@ describe("dial press replay through the production action", () => {
 				await f.up(100);
 				assert.equal(f.state.stats.get("fixture:0:1"), undefined, "a fresh press runs the new command");
 			} finally { f.close(); }
+		}
+	});
+	it("a turn of a dial whose saved reading another shows in place of goes on to the next reading and never saves the one it shows", async () => {
+		const [GONE, SHOWN, NEXT] = ["e0001000:0:1000000", "e0002000:0:1000000", "e0003000:0:1000000"] as const;
+		const rd = (key: string, sensorIndex: number): Reading => ({ key, type: SensorType.Temperature, sensorIndex, id: 0, label: "Drive Temperature", unit: "°C", value: 40, valueMin: 40, valueMax: 40, valueAvg: 40 });
+		const readings = [rd("e0000500:0:1000000", 0), rd(SHOWN, 1), rd(NEXT, 2)];
+		const listing: SensorSnapshot = { pollTime: 1, version: 1, revision: 1, sensors: readings.map((_, index) => ({ index, id: index, instance: 0, name: `Drive ${index}` })), readings, byKey: new Map(readings.map((r) => [r.key, r])) };
+		const status: PollerStatus = { state: "ok", source: "shared-memory", snapshot: applyStandIns(listing, [{ from: GONE, to: SHOWN, unit: "°C", sensorType: SensorType.Temperature }]) };
+		const turns: [string, InstanceState["settings"], boolean][] = [
+			["the set lists the one shown first", { rotationKeys: [SHOWN, GONE, NEXT] }, false],
+			["the set lists the one shown alone", { rotationKeys: [SHOWN, NEXT] }, false],
+			["a jump to the next sensor, with no set", { controlPreset: "elite" }, true],
+			["a jump to the next group", { controlPreset: "elite", rotationGroups: [{ name: "", keys: [GONE] }, { name: "", keys: [SHOWN, NEXT] }] }, true]
+		];
+		for (const [name, settings, pressed] of turns) {
+			const f = fixture();
+			const live = mock.method(poller, "getStatus", () => status);
+			try {
+				f.state.settings = { readingKey: GONE, ...settings };
+				const saved: unknown[] = [];
+				await f.action.onDialRotate({ action: { id: "ctx", setSettings: async (doc: { readingKey?: unknown }) => void saved.push(doc.readingKey) }, payload: { ticks: 1, pressed } } as unknown as Parameters<SensorDialAction["onDialRotate"]>[0]);
+				assert.deepEqual(saved, [NEXT], name);
+			} finally {
+				live.mock.restore();
+				f.close();
+			}
 		}
 	});
 	it("a consumed legacy press cannot fire again after switching to Elite before release", async () => {
@@ -247,13 +274,23 @@ describe("readability through production action composition", () => {
 						stats: new SessionStatsStore(), statMode: "current", lastFeedback: "", nextCycleAt: null, cyclePaused: false, pinned: false, gesture: IDLE_GESTURE, overlay: null, overlayTimer: null, deviceId: "test", pendingAlertUnitStamp: false
 					};
 					const svg = composeDialSvg(state, { state: "ok", source: "shared-memory", snapshot: snapshot() });
-					const value = svg.match(/<text[^>]*font-weight="700" fill="(#[A-Fa-f0-9]{6})">40(?:\.0)?(?:<tspan|<\/text>)/);
+					const value = svg.match(/<text[^>]*y="([0-9.]+)"[^>]*font-weight="700" fill="(#[A-Fa-f0-9]{6})">40(?:\.0)?(?:<tspan|<\/text>)/);
 					assert.ok(value, "the actual composed numeric text exists");
-					assert.ok(contrast(value[1]!, dialView === "tworow" ? palette.track : palette.bg) >= 4.5, `${theme} ${dialView} ${level}: ${value[1]}`);
-					for (const element of svg.matchAll(/<(?:text|tspan)\b[^>]*\bfill="(#[A-Fa-f0-9]{6})"[^>]*>([^<]*)/g)) {
-						if (!/[0-9°]/.test(element[2]!)) continue;
-						const background = dialView === "tworow" && /y="40"/.test(element[0]) ? palette.track : palette.bg;
-						assert.ok(contrast(element[1]!, background) >= 4.5, `${theme} ${dialView} ${level} numeric/unit run: ${element[2]}`);
+					// The surface a line of text sits on: Ember's alert fills the
+					// face or the row, the selected two-row row has its band.
+					const field = theme === "ember" && level !== "normal" ? loadThemes().alerts[level].bg : undefined;
+					const under = (y: number): string => {
+						const onRow = y === Number(value[1]);
+						if (field !== undefined && (dialView === "single" || onRow)) return field;
+						return dialView === "tworow" && onRow ? palette.track : palette.bg;
+					};
+					assert.ok(contrast(value[2]!, under(Number(value[1]))) >= 4.5, `${theme} ${dialView} ${level}: ${value[2]}`);
+					for (const element of svg.matchAll(/<text\b[^>]*y="([0-9.]+)"[^>]*\bfill="(#[A-Fa-f0-9]{6})"[^>]*>([^<]*)(?:<tspan\b[^>]*\bfill="(#[A-Fa-f0-9]{6})"[^>]*>([^<]*))?/g)) {
+						const on = under(Number(element[1]));
+						for (const [color, run] of [[element[2], element[3]], [element[4], element[5]]]) {
+							if (color === undefined || run === undefined || !/[0-9°]/.test(run)) continue;
+							assert.ok(contrast(color, on) >= 4.5, `${theme} ${dialView} ${level} numeric/unit run: ${run}`);
+						}
 					}
 					assert.doesNotMatch(svg, /data-severity/, `${theme} ${dialView} ${level}: a dial alert is a color, never a drawn mark`);
 				}
@@ -269,7 +306,7 @@ describe("an alert changes colors and nothing else: no severity mark, no text mo
 	const config = loadThemes();
 	const THRESHOLDS = { normal: { warnValue: "50", critValue: "60" }, warn: { warnValue: "30", critValue: "60" }, crit: { warnValue: "30", critValue: "35" } } as const;
 	// 27 characters: the two-row label line holds it whole, and the single
-	// view cuts it at 17. The second reading stays under every threshold.
+	// view cuts its short words at 17. The second reading stays under every threshold.
 	const hot: Reading = { ...reading, label: "Memory Junction Temp Sensor" };
 	const calm: Reading = { ...reading, key: "f0001234:0:1000002", id: 2, label: "GPU Hot Spot", value: 20 };
 	const both: SensorSnapshot = { ...snapshot(hot), readings: [hot, calm], byKey: new Map([[hot.key, hot], [calm.key, calm]]) };
@@ -316,12 +353,15 @@ describe("an alert changes colors and nothing else: no severity mark, no text mo
 		it(`${level}: the single view's title is cut exactly like a calm dial's`, () => {
 			const title = (svg: string): string | undefined => svg.match(/<text x="12" y="24"[^>]*>[^<]*<\/text>/)?.[0];
 			const svg = dial("single", level);
-			assert.ok(title(svg)?.endsWith(">Memory Junction …</text>"), `17-character cut expected, got ${title(svg)}`);
+			assert.ok(title(svg)?.endsWith(">Mem Junction Tem…</text>"), `17-character cut expected, got ${title(svg)}`);
 			assert.equal(title(svg), title(dial("single", "normal")));
-			// The thresholds move the bar's zones and the alert fills it; every
-			// byte above the bar is the calm dial's, colors included.
+			// The thresholds move the bar's zones and the alert fills it; above
+			// the bar the number takes the alert color, and every other byte is
+			// the calm dial's, colors included.
 			const aboveBar = (face: string): string => face.replace(/<rect x="[0-9.]+" y="84"[^>]*\/>/g, "");
-			assert.equal(aboveBar(svg), aboveBar(dial("single", "normal")));
+			const number = alertValueColor(config, level, config.themes.void!.bg);
+			assert.equal(aboveBar(svg).split(`fill="${number}">40.0<`).length, 2, "the number is the alert's");
+			assert.equal(aboveBar(svg).replace(`fill="${number}">40.0<`, `fill="${config.themes.void!.value}">40.0<`), aboveBar(dial("single", "normal")));
 		});
 
 		it(`${level}: the two-row view keeps the alerting row's label whole on its own line at x=12, and its trend under it`, () => {

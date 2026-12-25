@@ -1,6 +1,6 @@
 {
 	"name": "a press spanning page navigation never classifies on the release after return",
-	"description": "willDisappear detaches the half-tracked press, so the dialUp after willAppear must execute nothing. Production pause survival across pages is the hidden-state cache, checked end to end in scripts/e2e-harness.mjs.",
+	"description": "willDisappear detaches the half-tracked press, so the dialUp after willAppear must execute nothing. The pause set before the page left is still there when it comes back.",
 	"contexts": {
 		"ctx1": { "settings": { "readingKey": "a:0:1", "controlPreset": "elite" }, "device": "devA" }
 	},

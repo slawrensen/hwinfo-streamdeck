@@ -3,9 +3,9 @@
 	<head>
 		<meta charset="utf-8" />
 		<title>Sensor Dial settings</title>
-		<script src="pi-client.js?v=1.8.0.0-54"></script>
+		<script src="pi-client.js?v=1.9.0.0-8"></script>
 		<!-- ?v= busts the webview cache; bump it with the plugin version. -->
-		<link rel="stylesheet" href="pi.css?v=1.8.0.0-54" />
+		<link rel="stylesheet" href="pi.css?v=1.9.0.0-8" />
 	</head>
 	<body data-kind="dial">
 		<header class="hw-head" id="hw-head" data-kind="dial" data-pin>
@@ -41,6 +41,9 @@
 		     right under the header's state line: above the palette, and in
 		     view even when Reading is folded. Empty (no space) when all is well. -->
 		<div class="hw-status hw-status-top" id="reading-status" role="status" aria-live="polite" aria-atomic="false" data-tone=""></div>
+		<!-- What can show in place of a missing reading, and the undo of a
+		     press there. -->
+		<div class="hw-guide" id="guide" hidden></div>
 
 		<!-- The palette, first under the face, folds like every section and
 		     opens on a first visit. Its theme line is the fold row: folded,
@@ -471,6 +474,9 @@
 					</div>
 					<p class="hw-help" id="picker-help"><span id="picker-moves">Turning the dial changes this too.</span><span class="hw-sr-only"> Arrow keys browse, Enter picks, Tab or a click elsewhere closes without changing anything.</span></p>
 				</div>
+				<!-- While another reading shows in place of a missing one; a dial
+				     in a strip shows it in the strip's section. -->
+				<p class="hw-help" id="reading-standin" hidden></p>
 
 				<fieldset class="hw-group-box" id="rotation-box">
 					<legend id="rotation-label">Rotation</legend>
@@ -673,7 +679,7 @@
 							<p class="hw-error" id="f-bar-max-error" hidden></p>
 						</div>
 					</div>
-					<p class="hw-help" id="bar-help">Blank ends follow the session low and high. Type ends in HWiNFO's unit for the reading.</p>
+					<p class="hw-help" id="bar-help">Blank ends follow the session low and high. Type ends in HWiNFO's unit for the reading, or in °F when the dial shows °F.</p>
 				</div>
 
 				<details class="hw-how">
@@ -690,12 +696,12 @@
 				<div class="hw-row2">
 					<div class="hw-field">
 						<label for="f-warn">Warn at</label>
-						<input id="f-warn" type="text" inputmode="decimal" data-setting="warnValue" data-validate="number" placeholder="Off (bar turns amber)" aria-describedby="alerts-help f-warn-error" autocomplete="off" />
+						<input id="f-warn" type="text" inputmode="decimal" data-setting="warnValue" data-validate="number" placeholder="Off (turns amber)" aria-describedby="alerts-help f-warn-error" autocomplete="off" />
 						<p class="hw-error" id="f-warn-error" hidden></p>
 					</div>
 					<div class="hw-field">
 						<label for="f-crit">Critical at</label>
-						<input id="f-crit" type="text" inputmode="decimal" data-setting="critValue" data-validate="number" placeholder="Off (bar turns red)" aria-describedby="alerts-help f-crit-error" autocomplete="off" />
+						<input id="f-crit" type="text" inputmode="decimal" data-setting="critValue" data-validate="number" placeholder="Off (turns red)" aria-describedby="alerts-help f-crit-error" autocomplete="off" />
 						<p class="hw-error" id="f-crit-error" hidden></p>
 					</div>
 				</div>
@@ -1052,6 +1058,7 @@
 						<div class="hw-actions"><button class="hw-btn" id="links-link" type="button" aria-disabled="true" aria-describedby="links-note" data-l10n="pi.links.link">Link</button></div>
 						<div class="hw-status" id="links-note" role="status" aria-live="polite" data-tone=""></div>
 						<ul class="hw-link-list" id="links-list" aria-label="Stored links" data-l10n-aria-label="pi.links.storedLinksLabel"></ul>
+						<ul class="hw-link-list" id="links-standins" aria-label="Readings shown in place of missing ones" data-l10n-aria-label="pi.links.inPlaceLabel" hidden></ul>
 						<ul class="hw-help hw-link-prereq" id="links-prereq" hidden></ul>
 					</div>
 				</details>
@@ -1129,14 +1136,15 @@
 			</div>
 		</details>
 
-		<script src="pi-model.js?v=1.8.0.0-54"></script>
-		<script src="pi-strings.js?v=1.8.0.0-54"></script>
-		<script src="pi-shell.js?v=1.8.0.0-54"></script>
-		<script src="pi-common.js?v=1.8.0.0-54"></script>
-		<script src="pi-control.js?v=1.8.0.0-54"></script>
-		<script src="pi-links.js?v=1.8.0.0-54"></script>
-		<script src="pi-calc.js?v=1.8.0.0-54"></script>
-		<script src="pi-strip-model.js?v=1.8.0.0-54"></script>
-		<script src="pi-strip.js?v=1.8.0.0-54"></script>
+		<script src="pi-model.js?v=1.9.0.0-8"></script>
+		<script src="pi-strings.js?v=1.9.0.0-8"></script>
+		<script src="pi-shell.js?v=1.9.0.0-8"></script>
+		<script src="pi-common.js?v=1.9.0.0-8"></script>
+		<script src="pi-guide.js?v=1.9.0.0-8"></script>
+		<script src="pi-control.js?v=1.9.0.0-8"></script>
+		<script src="pi-links.js?v=1.9.0.0-8"></script>
+		<script src="pi-calc.js?v=1.9.0.0-8"></script>
+		<script src="pi-strip-model.js?v=1.9.0.0-8"></script>
+		<script src="pi-strip.js?v=1.9.0.0-8"></script>
 	</body>
 </html>

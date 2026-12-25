@@ -172,6 +172,11 @@
 //   compare   Compare is offered only for readings in one unit, says why in
 //             its option otherwise, and a stored mixed Compare says to use
 //             Lanes, with Use Lanes one edit
+//   lacking   a strip that lacks a reading HWiNFO no longer lists offers
+//             another in its place under the header, for the whole strip:
+//             one press, no dial written and no strip edit; the line with
+//             Remove stands in this section; Pick another opens the half's
+//             list
 //   narrow    no horizontal overflow at 320 and 189 px; the dial row with a
 //             missing dial stays one line; at 378 and 189 px Build screens
 //             sits with Add a screen, and the rows that fit share a line
@@ -189,6 +194,14 @@
 //             the deck and nothing is remembered; with a pasted
 //             copy on the dial the reason names the choice that shows
 //             instead of Rejoin
+//   pasted    a dial that appears with another copy of a standing strip (one
+//             the plugin never saw, or the one that was there): its panel
+//             asks, and opening, pointing, Tab, a reload and a 320 px panel in
+//             forced colors write nothing; a held Enter on Use this dial's
+//             copy and a double click on Keep the strip's setup each go once,
+//             with the writes the strip runtime's contract names; a late
+//             answer after the person selected another dial shows nowhere
+//             but settles the dial that asked
 //   one press a held Enter presses once and a double click presses once:
 //             Build screens and its Cancel add no screen, the screen tools'
 //             Later moves once and Remove only arms, Every dial leaves stays
@@ -198,6 +211,8 @@
 //             it; a single press 300 ms after Use or Build screens, where it
 //             was, presses nothing in the question or the list that took
 //             its place
+//   arrows    three quick presses on Show the screen after go three screens
+//             on (stripShowScreen each, no edit, no write)
 //   moved     three quick presses on the screen tools' Earlier or Later move
 //             the same screen three places, the first screen of a strip
 //             never moved to another included, and a double click there
@@ -2411,6 +2426,36 @@ try {
 		check("ambient: gestures wrote nothing", pluginWrites() + panelWrites() === writes);
 	}
 
+	// ---- ambient with no stored rule: the panel shows the strip's own default -----------------------
+	{
+		const gsnap = groupSnapshot();
+		const inF = { ...gsnap, readings: gsnap.readings.map((r) => (r.unit === "°C" ? { ...r, unit: "°F", value: r.value * 1.8 + 32 } : r)) };
+		inF.byKey = new Map(inF.readings.map((r) => [r.key, r]));
+		const clock = gsnap.readings.find((r) => r.unit === "MHz").key;
+		const xl = sim.fixtures["dial-strip-xl"].strip;
+		const ambient = stripPaneOf({ style: "ambient" });
+		const pane0 = () => stored()?.config?.panes?.[0];
+		const unitShown = () => b.evaluate(`(() => { const s = document.getElementById("sp0-unit"); return s.options[s.selectedIndex]?.textContent ?? null; })()`);
+		// A hand-made or imported strip can hold Ambient over a clock with no rule.
+		const noRule = [{ op: "set", path: "panes.0.series", value: [{ key: clock }] }, { op: "set", path: "panes.0.style", value: "ambient" }];
+		for (const [name, snapshot, unit] of [["HWiNFO in °C", gsnap, "°C"], ["HWiNFO in °F", inF, "°F"]]) {
+			const drawn = resolveGroup(snapshot, ambient).sameUnit;
+			await open("dial-strip-xl", { snapshot, strip: { ...xl, create: { layout: "whole", from: 2, patch: noRule } } });
+			await waitFor("running strip editor", () => visible("strip-edit"));
+			await waitFor("count line", async () => new RegExp(`^${drawn} readings in ${unit}`).test((await text("sp0-check")) ?? ""), 4000).catch(() => {});
+			check(`ambient, no rule, ${name}: Unit and the count line name what the strip draws, ${drawn} readings in ${unit}`, drawn > 0 && (await unitShown()) === `${unit}, ${drawn} readings` && new RegExp(`^${drawn} readings in ${unit}`).test((await text("sp0-check")) ?? ""), JSON.stringify([await unitShown(), await text("sp0-check")]));
+			check(`ambient, no rule, ${name}: opening writes nothing`, edits().length === 0 && pane0()?.group === undefined && pane0()?.style === "ambient", JSON.stringify(pane0()));
+		}
+		await setSelect("sp0-unit", "MHz");
+		await settled(1);
+		check("ambient, no rule: a unit picked there is saved as the rule", same(pane0()?.group, { from: "unit", unit: "MHz", keys: [], view: "auto" }), JSON.stringify(pane0()?.group));
+		await open("dial-strip-xl", { snapshot: gsnap, strip: { ...xl, create: { layout: "whole", from: 2, patch: [noRule[0]] } } });
+		await waitFor("running strip editor", () => visible("strip-edit"));
+		await setSelect("sp0-style", "ambient");
+		await settled(1);
+		check("ambient: a graph switched to Ambient by hand starts on its first reading's unit", same(pane0()?.group, { from: "unit", unit: "MHz", keys: [], view: "auto" }), JSON.stringify(pane0()?.group));
+	}
+
 	// ---- Group over every reading in a unit: what Build's Cooling makes ------------------------
 	{
 		const gsnap = groupSnapshot();
@@ -3314,41 +3359,22 @@ try {
 			check(`${name}: a note that asks to tick Include has an Include box to tick`, !/Tick Include/.test(after.note ?? "") || after.include > 0, JSON.stringify(after));
 		}
 		// A new strip remembered on the dial that left (its panel previewed
-		// one): the panel opens on that draft, and Make the strip stays
-		// unavailable with a reason that names Rejoin; a press sends nothing.
+		// one): the panel does not take the draft over. It opens on
+		// Independent dials with the line that ends in Rejoin. The draft is the
+		// deck's, and is left for a dial that can make it.
 		await open("dial-strip-member");
 		await choose("independent");
 		await waitFor("the left line", () => visible("strip-restore"), 4000);
 		sim.strip.ctl.handlePi(sim.context, { event: "stripGet", requestId: "memo", draft: { layout: "whole", patch: [], baseRev: 0 } });
 		await sleep(200);
 		await open("dial-strip-member", undefined, { keep: true });
-		await waitFor("the remembered draft", async () => (await checked()) === "whole" && (await visible("strip-bar")), 4000);
-		const createsSent = () => sim.piMessages.filter((m) => m.event === "sendToPlugin" && m.payload?.event === "stripCreate").length;
-		const sent0 = createsSent();
-		check("back to a layout (a remembered draft): Make the strip is unavailable and the reason names the dials still in the strip and Rejoin", (await goDisabled()) && (await note()) === "Dials 1, 3 and 4 are still in the strip this dial left. Choose Independent dials, then Rejoin.", await note());
-		await b.click("#strip-go");
-		await sleep(300);
-		check("back to a layout (a remembered draft): a press on Make the strip sends no stripCreate", createsSent() === sent0, String(createsSent() - sent0));
-		// The dial row names the strip that holds those dials: the strip this
-		// dial left, not the one being made.
-		const rowNow = { status: await statusLine(), title: await statusTitle(), marks: (await marks()).map((m) => [m.label, m.look, m.needs]) };
-		check(
-			"back to a layout (a remembered draft): the dial row names the strip this dial left, and no mark says it is in this strip",
-			same(rowNow, {
-				status: "Dial 1 is still in the strip this dial left",
-				title: "Dial 1 is still in the strip this dial left",
-				marks: [
-					["Dial 1, still in the strip this dial left", "dot", true],
-					["Dial 2, left the strip, this dial", "hollow", false],
-					["Dial 3, still in the strip this dial left", "dot", true],
-					["Dial 4, still in the strip this dial left", "dot", true]
-				]
-			}),
-			JSON.stringify(rowNow)
-		);
-		// The strip's layout chosen there rejoins, and the draft goes with it:
-		// the panel shows the strip on the deck, the plugin drops the draft,
-		// and the next panel there opens with nothing remembered.
+		await waitFor("a new strip remembered on the dial that left: the left line, not the draft", async () => (await checked()) === "independent" && (await visible("strip-restore")), 4000).catch(() => {});
+		{
+			const opened = { checked: await checked(), restore: await visible("strip-restore"), rejoin: await visible("strip-rejoin"), bar: await visible("strip-bar"), box: await visible("strip-build-box"), note: await note(), draft: sim.strip.ctl.draftOf(sim.context) ?? null, memo: sim.strip.ctl.memoOf(sim.context) ?? null };
+			check("a new strip remembered on the dial that left: the panel opens on Independent dials with the line that ends in Rejoin, offers no strip to make, and the draft its own stale draft goes", opened.checked === "independent" && opened.restore && opened.rejoin && !opened.bar && !opened.box && opened.draft === null, JSON.stringify(opened));
+		}
+		// The strip's layout chosen there rejoins: the panel shows the strip
+		// on the deck, and the next panel there opens with nothing remembered.
 		const draftsSent = () => sim.piMessages.filter((m) => m.event === "sendToPlugin" && m.payload?.event === "stripGet" && "draft" in (m.payload ?? {})).map((m) => (m.payload.draft === null ? null : m.payload.draft.layout));
 		const fromDraft = async (name, layout, runs) => {
 			const restores0 = restoresSent().length;
@@ -3371,7 +3397,7 @@ try {
 			};
 			check(
 				`${name}: choosing ${layout === "whole" ? "Whole strip" : "Equal split"} rejoins, and the panel shows the strip on the deck, not the draft`,
-				same(after.restores, [[1]]) && after.joined === true && after.layout === layout && after.layoutEdits === (runs === layout ? 0 : 1) && after.checked === layout && /^On the deck now/.test(after.caption ?? "") && after.preview === "live" && same(after.drafts, [null]) && after.draft === null && after.note === "Applied. Dial 2 is back in the strip.",
+				same(after.restores, [[1]]) && after.joined === true && after.layout === layout && after.layoutEdits === (runs === layout ? 0 : 1) && after.checked === layout && /^On the deck now/.test(after.caption ?? "") && after.preview === "live" && after.drafts.every((d) => d === null) && after.draft === null && after.note === "Applied. Dial 2 is back in the strip.",
 				JSON.stringify(after)
 			);
 			// Leaving again: nothing of the draft is remembered for the next panel.
@@ -3383,22 +3409,24 @@ try {
 			check(`${name}: after leaving again, the next panel there opens on Independent dials with no draft`, reopened.memo === null && reopened.checked === "independent" && !reopened.bar, JSON.stringify(reopened));
 		};
 		await fromDraft("back to a layout (a remembered draft)", "split", "split");
-		// An Equal split remembered on the dial that left: Make the strip waits
-		// with the Rejoin reason; the other layout rejoins, and the strip takes
-		// it in one edit.
+		// An Equal split remembered on the dial that left: the same; the other
+		// layout rejoins, and the strip takes it in one edit.
 		await open("dial-strip-member");
 		await choose("independent");
 		await waitFor("the left line", () => visible("strip-restore"), 4000);
 		sim.strip.ctl.handlePi(sim.context, { event: "stripGet", requestId: "memo", draft: { layout: "split", patch: [], baseRev: 0 } });
 		await sleep(200);
 		await open("dial-strip-member", undefined, { keep: true });
-		await waitFor("the remembered split", async () => (await checked()) === "split" && (await visible("strip-bar")), 4000);
-		const quick = { checked: await checked(), bar: await visible("strip-bar"), goDisabled: await goDisabled(), note: await note(), caption: await text("strip-caption") };
-		check("back to a layout (a remembered Equal split): Make the strip waits with the Rejoin reason, and no list", quick.checked === "split" && quick.bar && quick.goDisabled && quick.note === "Dials 1, 3 and 4 are still in the strip this dial left. Choose Independent dials, then Rejoin." && quick.caption === "Preview of the new strip" && !(await visible("strip-build-box")), JSON.stringify(quick));
+		await waitFor("an Equal split remembered on the dial that left: the left line, not the draft", async () => (await checked()) === "independent" && (await visible("strip-restore")), 4000).catch(() => {});
+		{
+			const opened = { checked: await checked(), restore: await visible("strip-restore"), rejoin: await visible("strip-rejoin"), bar: await visible("strip-bar"), box: await visible("strip-build-box"), note: await note(), draft: sim.strip.ctl.draftOf(sim.context) ?? null, memo: sim.strip.ctl.memoOf(sim.context) ?? null };
+			check("an Equal split remembered on the dial that left: the panel opens on Independent dials with the line that ends in Rejoin, offers no strip to make, and the split its own stale draft goes", opened.checked === "independent" && opened.restore && opened.rejoin && !opened.bar && !opened.box && opened.draft === null, JSON.stringify(opened));
+		}
 		await fromDraft("back to a layout (a remembered Equal split)", "whole", "split");
 		// A dial that left and then holds a pasted copy of a strip setup has
-		// no Rejoin until that copy is settled: the reason names the choice
-		// that shows, and Keep the strip's setup brings Rejoin back.
+		// no Rejoin until that copy is settled: Whole strip and Equal split
+		// wait (their hint names the choice that shows), no strip is made
+		// there, and Keep the strip's setup brings Rejoin back.
 		await open("dial-strip-member");
 		await choose("independent");
 		await waitFor("the left line", () => visible("strip-restore"), 4000);
@@ -3406,15 +3434,262 @@ try {
 		sim.strip.panelWrote({ ...own, stripGroup: { ...own.stripGroup, rev: own.stripGroup.rev + 50, config: { ...own.stripGroup.config, window: "15m" } } });
 		await waitFor("the pasted copy's choice", () => visible("strip-resolve"), 4000);
 		const restores1 = restoresSent().length;
-		await choose("whole");
-		await sleep(400);
-		const pasted = { restores: restoresSent().length - restores1, bar: await visible("strip-bar"), goDisabled: await goDisabled(), note: await note(), rejoin: await visible("strip-rejoin"), keep: await visible("strip-keep-group"), use: await visible("strip-use-dial") };
-		check("back to a layout (a pasted copy): Make the strip waits, and its reason names Keep the strip's setup and Use this dial's copy, which show (Rejoin does not)", pasted.restores === 0 && pasted.bar && pasted.goDisabled && pasted.note === "Dials 1, 3 and 4 are still in the strip this dial left. Choose Keep the strip's setup or Use this dial's copy first." && !pasted.rejoin && pasted.keep && pasted.use, JSON.stringify(pasted));
+		const layoutsNow = () => b.evaluate(`Array.from(document.querySelectorAll('input[name="strip-layout"]')).map((r) => [r.value, r.disabled, r.closest("label").title])`);
+		const pasted = { restores: restoresSent().length - restores1, checked: await checked(), layouts: await layoutsNow(), bar: await visible("strip-bar"), rejoin: await visible("strip-rejoin"), keep: await visible("strip-keep-group"), use: await visible("strip-use-dial") };
+		const HINT = "Choose Keep the strip's setup or Use this dial's copy first.";
+		check(
+			"a pasted copy on a dial that left: Whole strip and Equal split wait with a hint that names Keep the strip's setup and Use this dial's copy, which show (Rejoin and Make the strip do not)",
+			pasted.restores === 0 &&
+				pasted.checked === "independent" &&
+				same(pasted.layouts, [
+					["independent", false, ""],
+					["whole", true, HINT],
+					["split", true, HINT]
+				]) &&
+				!pasted.bar &&
+				!pasted.rejoin &&
+				pasted.keep &&
+				pasted.use,
+			JSON.stringify(pasted)
+		);
 		await b.click("#strip-keep-group");
 		await waitFor("the pasted copy settled", async () => !(await visible("strip-resolve")), 4000);
-		await choose("independent");
+		check("a pasted copy on a dial that left: after the choice, Whole strip and Equal split are back with no hint", same(await layoutsNow(), [["independent", false, ""], ["whole", false, ""], ["split", false, ""]]), JSON.stringify(await layoutsNow()));
 		await waitFor("the left line after the choice", () => visible("strip-restore"), 4000).catch(() => {});
 		check("back to a layout (a pasted copy): after Keep the strip's setup, Independent dials shows Rejoin", (await visible("strip-rejoin")) && sim.strip.settings.get(sim.context)?.stripGroup?.joined === false, JSON.stringify({ rejoin: await visible("strip-rejoin"), note: await note() }));
+		// A dial that appears with another copy of the strip on screen (pasted
+		// from a second copy of the profile) is no dial of the strip: a second
+		// later its copy is kept apart in one write, its panel asks with no
+		// strip of its own to show, and Keep the strip's setup leaves it an
+		// independent dial. The strip is never written.
+		await open("dial-strip-member");
+		const there = sim.strip.contextAt(3);
+		const was = structuredClone(sim.strip.settings.get(there));
+		const fromCopy = { ...was, label: "From the copy", stripGroup: { ...was.stripGroup, rev: was.stripGroup.rev + 50, config: { ...was.stripGroup.config, window: "15m" } } };
+		const mine = structuredClone(sim.strip.settings.get(sim.context));
+		const writes0 = sim.strip.pluginWrites.length;
+		sim.strip.hide(3);
+		sim.strip.place(3, fromCopy);
+		await sleep(500);
+		const atOnce = sim.strip.pluginWrites.length - writes0;
+		// A build without the rule never writes here: the checks say so.
+		await waitFor("the pasted copy kept apart", () => sim.strip.pluginWrites.length > writes0, 4000).catch(() => {});
+		await sleep(300);
+		const moved = sim.strip.pluginWrites.slice(writes0);
+		check("pasted on appear: nothing is written at once; a second later one write, to the pasted dial, keeps its copy apart as pasted", atOnce === 0 && moved.length === 1 && moved[0].context === there && !("stripGroup" in moved[0].doc) && same(moved[0].doc.stripGroupPasted, fromCopy.stripGroup), JSON.stringify({ atOnce, moved: moved.map((w) => [w.context, Object.keys(w.doc)]) }));
+		const strip = stripState()?.group;
+		check("pasted on appear: the strip keeps its own setup and its panel knows dial 4 holds another copy", strip?.rev === mine.stripGroup.rev && strip.config?.window === mine.stripGroup.config.window && strip.conflict?.kind === "foreign" && same(strip.conflict.columns, [3]) && same(sim.strip.settings.get(sim.context), mine), JSON.stringify({ rev: strip?.rev, window: strip?.config?.window, conflict: strip?.conflict }));
+		sim.strip.openMember(3);
+		await open("dial-strip-member", undefined, { keep: true });
+		await waitFor("the pasted copy's choice", () => visible("strip-resolve"), 4000).catch(() => {});
+		const asked0 = await checked();
+		{
+			const layouts = await layoutsNow();
+			check("pasted on appear: every layout but the one shown waits for the choice, so no strip is made over the pasted copy", layouts.every(([value, disabled]) => disabled === (value !== asked0)) && !(await visible("strip-bar")), JSON.stringify(layouts));
+		}
+		const asked = { text: await text("strip-resolve-text"), keep: await visible("strip-keep-group"), use: await visible("strip-use-dial"), rejoin: await visible("strip-rejoin"), checked: await checked() };
+		check("pasted on appear: the pasted dial's panel asks Keep the strip's setup or Use this dial's copy, with no Rejoin", asked.keep && asked.use && !asked.rejoin && asked.text === "This dial holds a different copy of a strip setup (pasted, or from a copied profile). The strip keeps its own setup until you choose.", JSON.stringify(asked));
+		const resolves0 = sim.piMessages.filter((m) => m.event === "sendToPlugin" && m.payload?.event === "stripResolve").length;
+		if (asked.keep) await b.click("#strip-keep-group");
+		await waitFor("the pasted copy settled", async () => !(await visible("strip-resolve")), 4000).catch(() => {});
+		await sleep(300);
+		const kept = sim.strip.settings.get(there) ?? {};
+		const resolves = sim.piMessages.filter((m) => m.event === "sendToPlugin" && m.payload?.event === "stripResolve").slice(resolves0).map((m) => m.payload.use);
+		check("pasted on appear: Keep the strip's setup is one request, and leaves an independent dial with neither copy and its own fields", same(resolves, ["group"]) && !("stripGroup" in kept) && !("stripGroupPasted" in kept) && kept.label === "From the copy" && (await checked()) === "independent", JSON.stringify({ resolves, keys: Object.keys(kept), checked: await checked(), note: await note() }));
+		check("pasted on appear: the strip's own dial was never written", same(sim.strip.settings.get(`ctx-${sim.fixture}`), mine));
+	}
+
+	// ---- pasted on appear, in the pasted dial's panel: looking writes nothing, each answer goes once, a late answer stays with its dial ----
+	// The contract: a dial that appears with another copy of a strip
+	// that stands is kept apart. A second later one write, to that dial
+	// alone, moves the copy to stripGroupPasted and gives stripGroup back
+	// to the copy the plugin accepted for that context: none for a dial it
+	// never saw, and none for a dial that left the screen and came back
+	// with another copy (as the leg above has it). Its panel asks. Opening
+	// it, pointing, focus, Tab and a reload write nothing. Use this dial's
+	// copy brings the copy to every dial of the strip on screen at a
+	// revision above both copies, one write each; Keep the strip's setup
+	// writes the pasted dial alone. The expected documents are built here
+	// from the stored copies, never by the planner.
+	{
+		const member = sim.fixtures["dial-strip-member"].strip;
+		const FRESH = "pasted-fresh-dial";
+		const SETTLED = "Settled. The strip runs from the setup you chose.";
+		const mutating = () => sentEvents().filter((e) => !allowedSent.has(e));
+		const resolvesSent = () => sim.piMessages.filter((m) => m.event === "sendToPlugin" && m.payload?.event === "stripResolve").map((m) => m.payload.use);
+		const writesTo = (from) => sim.strip.pluginWrites.slice(from).map((w) => w.context);
+		const counters = () => ({ panel: sim.writes.length, globals: sim.globalWrites.length, plugin: pluginWrites(), mutating: mutating().length });
+		const without = (doc, ...keys) => Object.fromEntries(Object.entries(doc).filter(([k]) => !keys.includes(k)));
+		/** A fresh strip stands, then a dial appears at column 4 with another
+		 * copy of it (its window 15m, its revision 50 above). `fresh`: a
+		 * context the plugin never saw; else the dial that was there. */
+		const paste = async (fresh) => {
+			await open("dial-strip-member");
+			await sleep(1100);
+			const strip = structuredClone(sim.strip.settings.get(sim.context));
+			const was = structuredClone(sim.strip.settings.get(sim.strip.contextAt(3)));
+			const copy = { ...was.stripGroup, rev: was.stripGroup.rev + 50, config: { ...was.stripGroup.config, window: "15m" } };
+			const doc = { ...was, label: "From the copy", stripGroup: copy };
+			const w0 = pluginWrites();
+			sim.strip.hide(3);
+			let at = sim.strip.contextAt(3);
+			if (fresh) {
+				const Dial = sim.strip.dials.get(sim.context).constructor;
+				const dial = new Dial(sim.strip, FRESH, 3);
+				sim.strip.dials.set(FRESH, dial);
+				sim.strip.settings.set(FRESH, structuredClone(doc));
+				sim.strip.ctl.appear(dial, structuredClone(doc));
+				at = FRESH;
+			} else sim.strip.place(3, doc);
+			await waitFor("the pasted copy kept apart", () => pluginWrites() > w0, 4000).catch(() => {});
+			await sleep(300);
+			const want = { ...without(doc, "stripGroup"), stripGroupPasted: copy };
+			return { strip, copy, at, kept: sim.strip.pluginWrites.slice(w0), want };
+		};
+		/** The person selects the pasted dial: its panel opens. */
+		const openPasted = async (at) => {
+			sim.strip.openMember(3);
+			sim.context = at;
+			sim.settings = structuredClone(sim.strip.settings.get(at) ?? {});
+			await open("dial-strip-member", undefined, { keep: true });
+			await waitFor("the pasted copy's choice", () => visible("strip-resolve"), 3000).catch(() => {});
+		};
+		/** Looking: the pointer over the question, focus on its buttons, Tab and back. */
+		const look = async () => {
+			for (const id of ["strip-resolve-text", "strip-keep-group", "strip-use-dial"]) {
+				await b.hover(`#${id}`);
+				await sleep(60);
+			}
+			await b.evaluate(`document.getElementById("strip-keep-group").focus()`);
+			await b.key("Tab");
+			const tabbed = await b.evaluate(`document.activeElement?.id ?? null`);
+			await b.key("Tab", { shift: true });
+			const back = await b.evaluate(`document.activeElement?.id ?? null`);
+			await b.evaluate(`document.activeElement?.blur()`);
+			await sleep(400);
+			return { tabbed, back };
+		};
+		/** The question's words and buttons against the panel's width: inside
+		 * it, each whole, the button the one hit at its middle, its edge style. */
+		const fit = () =>
+			b.evaluate(`(() => { const W = document.documentElement.clientWidth; const out = { W, sideways: document.documentElement.scrollWidth > W + 0.5 }; for (const id of ["strip-resolve-text", "strip-keep-group", "strip-use-dial"]) { const e = document.getElementById(id); e.scrollIntoView({ block: "center" }); const r = e.getBoundingClientRect(); const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); out[id] = { inside: r.left >= 0 && r.right <= W + 0.5 && r.width > 0, whole: e.scrollWidth <= e.clientWidth + 0.5, hit: e === hit || e.contains(hit), edge: getComputedStyle(e).borderTopStyle + " " + getComputedStyle(e).borderTopColor }; } return out; })()`);
+		const fits = (f) => !f.sideways && ["strip-resolve-text", "strip-keep-group", "strip-use-dial"].every((id) => f[id].inside && f[id].whole && f[id].hit);
+		const askedNow = async () => ({ shown: await visible("strip-resolve"), keep: await visible("strip-keep-group"), use: await visible("strip-use-dial"), rejoin: await visible("strip-rejoin") });
+
+		for (const fresh of [true, false]) {
+			const kind = fresh ? "a dial the plugin never saw" : "the dial that was there, back with another copy";
+			const p = await paste(fresh);
+			check(`pasted panel (${kind}): a second after it appears, one write to that dial alone keeps its copy apart in stripGroupPasted, no stripGroup, its own fields as pasted`, p.kept.length === 1 && p.kept[0].context === p.at && sameContent(p.kept[0].doc, p.want), JSON.stringify(p.kept.map((w) => [w.context, Object.keys(w.doc).sort()])));
+			const before = counters();
+			await openPasted(p.at);
+			const asked = await askedNow();
+			const keys = await look();
+			check(`pasted panel (${kind}): its panel asks Keep the strip's setup or Use this dial's copy (no Rejoin); opening, pointing, focus and Tab write nothing and ask the plugin for no change`, asked.shown && asked.keep && asked.use && !asked.rejoin && same(counters(), before), JSON.stringify({ asked, before, after: counters(), bad: mutating().slice(before.mutating) }));
+			check(`pasted panel (${kind}): Tab goes from Keep the strip's setup to Use this dial's copy and Shift+Tab back`, keys.tabbed === "strip-use-dial" && keys.back === "strip-keep-group", JSON.stringify(keys));
+			if (fresh) {
+				// The narrowest panel the app shows (320 px), in forced colors too.
+				await b.viewport(320, 900);
+				await sleep(150);
+				const narrow = await fit();
+				await b.send("Emulation.setEmulatedMedia", { features: [{ name: "forced-colors", value: "active" }] });
+				await sleep(150);
+				const forced = await fit();
+				await b.send("Emulation.setEmulatedMedia", { features: [{ name: "forced-colors", value: "none" }] });
+				await b.viewport(400, 900);
+				await sleep(150);
+				check("pasted panel at 320 px, in normal and forced colors: the question's words and both buttons sit inside the panel, whole and hittable, no sideways scroll; each button keeps a solid edge in forced colors; nothing written", fits(narrow) && fits(forced) && ["strip-keep-group", "strip-use-dial"].every((id) => forced[id].edge.startsWith("solid")) && same(counters(), before), JSON.stringify({ narrow, forced }));
+			}
+			await open("dial-strip-member", undefined, { keep: true });
+			await waitFor("the pasted copy's choice again", () => visible("strip-resolve"), 3000).catch(() => {});
+			const again = await askedNow();
+			check(`pasted panel (${kind}): after the panel reloads it asks again, and the reload writes nothing`, again.shown && again.keep && again.use && same(counters(), before), JSON.stringify({ again, after: counters() }));
+			const docs0 = docsNow();
+			const w0 = pluginWrites();
+			const r0 = resolvesSent().length;
+			// The plugin answers in 1.2 s, so the key's repeats (from 500 ms)
+			// reach Use this dial's copy while its request is on its way.
+			await b.evaluate(`document.getElementById("strip-use-dial").focus()`);
+			sim.replyDelayMs = 1200;
+			try {
+				await holdEnter();
+				await waitFor("the choice settled", async () => !(await visible("strip-resolve")), 3000).catch(() => {});
+			} finally {
+				sim.replyDelayMs = 0;
+			}
+			await sleep(300);
+			const group = { v: 1, id: p.strip.stripGroup.id, rev: Math.max(p.strip.stripGroup.rev, p.copy.rev) + 1, joined: true, config: p.copy.config };
+			const onScreen = [`ctx-${sim.fixture}`, sim.strip.contextAt(0), sim.strip.contextAt(2), p.at];
+			const wrong = onScreen.filter((c) => !sameContent(sim.strip.settings.get(c), { ...without(docs0[c], "stripGroupPasted"), stripGroup: group }));
+			const written = writesTo(w0);
+			check(`pasted panel (${kind}): a held Enter on Use this dial's copy is one request; each dial of the strip on screen gets one write, the copy at revision ${group.rev} in its stripGroup, every other field kept, the kept-apart copy gone${fresh ? "; the dial that left is not written" : ""}`, same(resolvesSent().slice(r0), ["thisDial"]) && same([...written].sort(), [...onScreen].sort()) && wrong.length === 0, JSON.stringify({ sent: resolvesSent().slice(r0), written, wrong }));
+			check(`pasted panel (${kind}): after Use this dial's copy the panel asks no more and says it is settled`, !(await visible("strip-resolve")) && (await note()) === SETTLED && (await checked()) !== "independent", JSON.stringify({ note: await note(), checked: await checked() }));
+		}
+
+		// Keep the strip's setup, double clicked, on a dial the plugin never saw.
+		{
+			const p = await paste(true);
+			await openPasted(p.at);
+			const docs0 = docsNow();
+			const w0 = pluginWrites();
+			const r0 = resolvesSent().length;
+			// A 400 ms answer: the second click lands on the button still there.
+			sim.replyDelayMs = 400;
+			try {
+				await doubleClick("#strip-keep-group");
+				await waitFor("the choice settled", async () => !(await visible("strip-resolve")), 3000).catch(() => {});
+			} finally {
+				sim.replyDelayMs = 0;
+			}
+			await sleep(300);
+			const left = sim.strip.settings.get(p.at) ?? {};
+			check("pasted panel (a dial the plugin never saw): a double click on Keep the strip's setup is one request and one write, to the pasted dial: neither copy left on it, every other field kept; no dial of the strip written", same(resolvesSent().slice(r0), ["group"]) && same(writesTo(w0), [p.at]) && sameContent(left, without(docs0[p.at], "stripGroupPasted")) && !("stripGroup" in left), JSON.stringify({ sent: resolvesSent().slice(r0), written: writesTo(w0), keys: Object.keys(left).sort() }));
+			check("pasted panel (a dial the plugin never saw): after Keep the strip's setup it is an independent dial and the panel asks no more", !(await visible("strip-resolve")) && (await checked()) === "independent", JSON.stringify({ checked: await checked(), note: await note() }));
+		}
+
+		// A slow plugin: the person presses Keep the strip's setup on the
+		// pasted dial and selects the strip's own dial before the answer.
+		// The late answers carry the pasted dial's context; the open panel
+		// of the other dial shows none of them and sends nothing, and the
+		// answer still settles the dial that asked.
+		{
+			const p = await paste(true);
+			await openPasted(p.at);
+			const held = [];
+			const real = sim.strip.request;
+			sim.strip.request = (payload) => {
+				if (sim.context === p.at) held.push(payload);
+				else real(payload);
+			};
+			let pressed;
+			try {
+				await b.click("#strip-keep-group");
+				await sleep(300);
+				pressed = held.map((m) => m.event);
+			} finally {
+				sim.strip.request = real;
+			}
+			sim.strip.openMember(member.column);
+			await open("dial-strip-member", undefined, { keep: true });
+			await waitCaption(/^On the deck now/).catch(() => {});
+			const before = { resolve: await visible("strip-resolve"), ...counters() };
+			const own = structuredClone(sim.strip.settings.get(sim.context));
+			const docs0 = docsNow();
+			const w0 = pluginWrites();
+			const log0 = sim.toPiLog.length;
+			// Late: the state the pasted dial's panel asked for, then its press.
+			sim.strip.ctl.handlePi(p.at, { event: "stripGet", requestId: "late-state" });
+			await sleep(300);
+			const onState = { resolve: await visible("strip-resolve"), checked: await checked() };
+			check("a late state for the pasted dial reaches the panel of the strip's own dial: that panel does not take it (no question there, still in the strip)", !before.resolve && !onState.resolve && onState.checked !== "independent" && sim.toPiLog.slice(log0).some((m) => m.event === "stripState" && m.context === p.at && m.self?.foreign != null), JSON.stringify({ before, onState }));
+			for (const payload of held) sim.strip.ctl.handlePi(p.at, payload);
+			await sleep(600);
+			const late = sim.toPiLog.slice(log0).filter((m) => m.context === p.at).map((m) => [m.event, m.op ?? null, m.self?.foreign != null]);
+			const after = { resolve: await visible("strip-resolve"), note: await note(), ...counters() };
+			check("a late answer for the pasted dial reaches the panel of the strip's own dial: that panel shows no question and no Settled line, writes nothing and sends no change", same(pressed?.filter((e) => e === "stripResolve"), ["stripResolve"]) && late.some(([e, , foreign]) => e === "stripState" && foreign) && late.some(([e, op]) => e === "stripEditResult" && op === "resolve") && !before.resolve && !after.resolve && after.note !== SETTLED && after.panel === before.panel && after.globals === before.globals && after.mutating === before.mutating, JSON.stringify({ pressed, late, before, after }));
+			check("the late answer settles the dial that asked: one write, to the pasted dial, neither copy left on it; the open dial and the rest of the strip unwritten", same(writesTo(w0), [p.at]) && sameContent(sim.strip.settings.get(p.at), without(docs0[p.at], "stripGroupPasted")) && same(sim.strip.settings.get(sim.context), own), JSON.stringify({ written: writesTo(w0), keys: Object.keys(sim.strip.settings.get(p.at) ?? {}).sort() }));
+			await openPasted(p.at);
+			check("the late answer settles the dial that asked: its panel, opened again, asks no more and shows an independent dial", !(await visible("strip-resolve")) && (await checked()) === "independent", JSON.stringify({ checked: await checked() }));
+		}
 	}
 
 	// ---- one press, one action: a held Enter, a double click, text typed ahead of an answer, Fill's start ----
@@ -3545,6 +3820,24 @@ try {
 			sim.replyDelayMs = 0;
 			await sleep(200);
 			check(`a double click (the screen tools' Later, the first screen of a strip never moved to another, a ${reply} ms answer): it moves the screen twice, and it stays on the strip`, edits().length === e0 + 2 && same(screenNames(), ["Fans", "CPUs", "GPU", "Clocks", "Temps"]) && onStrip().screen === shown, JSON.stringify({ sent: edits().length - e0, names: screenNames(), shown, now: onStrip().screen }));
+		}
+		// The screen arrows only show a screen, and they repeat: three presses
+		// 300 ms apart on Show the screen after go three screens on, a view
+		// with no edit and no write.
+		{
+			await open("dial-strip-member", { strip: { ...member, create: { layout: "whole", from: 1, patch: WHOLE_FIVE } } });
+			await waitCaption(/^On the deck now/);
+			const { ids, screen } = onStrip();
+			const at = ids.indexOf(screen);
+			const showsSent = () => sim.piMessages.filter((m) => m.event === "sendToPlugin" && m.payload?.event === "stripShowScreen").map((m) => m.payload.screenId);
+			const s0 = showsSent().length;
+			e0 = edits().length;
+			const w0 = pluginWrites();
+			const p0 = panelWrites();
+			const under = await pressThrice("#strip-screen-next");
+			await waitFor("three screens on", () => onStrip().screen === ids[at + 3], 3000).catch(() => {});
+			const shown = showsSent().slice(s0);
+			check("three presses 300 ms apart (Show the screen after, a strip of five on its first screen): three screens on, one stripShowScreen each, no edit and no write", ids.length === 5 && at === 0 && same(shown, ids.slice(1, 4)) && onStrip().screen === ids[3] && edits().length === e0 && pluginWrites() === w0 && panelWrites() === p0, JSON.stringify({ shown, ids, at, now: onStrip().screen, under, edits: edits().length - e0, plugin: pluginWrites() - w0, panel: panelWrites() - p0 }));
 		}
 		// Alt+Right and Alt+End on the list, on the first screen of a strip
 		// never moved to another: the screen moves and stays on the strip,
@@ -3816,6 +4109,59 @@ try {
 		await waitCaption(/^On the deck now/);
 		const untouched = await useOnFirstPair();
 		check("fill's start (its dial left): the start the strip was made with goes at once, though the dial it came from left the strip", !untouched.ask.shown && untouched.sent === 1 && sim.strip.settings.get(maker)?.stripGroup?.joined === false, JSON.stringify(untouched));
+	}
+
+	// ---- a strip that lacks a reading: another in its place, on every page ----
+	{
+		const K = sim.keys;
+		const GONE = "e0001000:0:1000000"; // the old card's temperature, which HWiNFO lists no longer
+		const PAIR = { from: GONE, to: K.gpu, unit: "°C", sensorType: 1 };
+		const strip = { type: 7, column: 1, dials: [[0, { readingKey: K.cpu }], [2, { readingKey: K.hot }], [3, { readingKey: K.gpuPower }]], create: { layout: "split", from: 1, patch: [{ op: "set", path: "panes.0.series", value: [{ key: K.cpu }] }, { op: "set", path: "panes.1.style", value: "trend" }, { op: "set", path: "panes.1.series", value: [{ key: GONE }] }] } };
+		await b.viewport(373, 410);
+		await open("dial-strip-plus", { settings: { readingKey: K.cpu, savedAs: { [GONE]: { label: "GPU Temperature", unit: "°C" } } }, strip });
+		await waitCaption(/^On the deck now/);
+		const shown = () => b.evaluate(`(() => { const on = (el) => el !== null && el.getClientRects().length > 0; const text = (el) => (on(el) ? el.innerText.replace(/\\s+/g, " ").trim() : null); const line = document.getElementById("reading-standin"); return { box: text(document.getElementById("reading-status")), offer: text(document.getElementById("offer-notes")?.parentElement ?? null), done: text(document.querySelector(".hw-guide-done")), row: document.querySelector('.hw-strip-reading [data-key="${GONE}"]')?.closest("li").querySelector(".hw-strip-reading-text").textContent ?? null, line: text(line), lineIn: line.closest("details").id, focus: document.activeElement === document.body ? "the page" : (document.activeElement.textContent.trim() || document.activeElement.id) }; })()`);
+		const docs = JSON.stringify([...sim.strip.settings]);
+		const writes0 = pluginWrites() + panelWrites();
+		const e0 = edits().length;
+		let s = await shown();
+		check("lacking: a strip that lacks a reading says so under its header, for the whole strip, with the reach of a press", s.box === "HWiNFO no longer lists GPU Temperature. If it comes back, it shows again by itself." && s.offer?.includes("On screen now: 4 dials.") && s.offer.endsWith("Pick another for this strip only") && s.row === "GPU Temperature (not in HWiNFO's list now)", JSON.stringify(s));
+		check("lacking: and the strip itself says the reading is not found", sim.strip.slices().some((svg) => svg.includes("not found")));
+		await b.click(".hw-guide-pick button");
+		await sleep(1400);
+		sim.pushPreview();
+		await sleep(200);
+		s = await shown();
+		check("lacking: one press shows another in its place on the strip; no dial is written and the strip is not edited", same(sim.globals.readingStandIns, [PAIR]) && !sim.strip.slices().some((svg) => svg.includes("not found")) && JSON.stringify([...sim.strip.settings]) === docs && pluginWrites() + panelWrites() === writes0 && edits().length === e0, JSON.stringify({ stored: sim.globals.readingStandIns, writes: pluginWrites() + panelWrites() - writes0 }));
+		check("lacking: Undo has focus, and the line that says what it stands in for is in the Strip section, as Reading steps aside", s.done === "Shown in its place on every page. Undo" && s.focus === "Undo" && s.box === "" && s.line === "In place of GPU Temperature, which HWiNFO no longer lists. Remove on every page" && s.lineIn === "sec-strip", JSON.stringify(s));
+		await b.click("#reading-standin button");
+		await sleep(300);
+		s = await shown();
+		check("lacking: Remove takes it out in one press, and focus is on the offer that returned", same(sim.globals.readingStandIns, []) && s.line === null && s.offer !== null && s.focus === "Show this instead", JSON.stringify(s));
+		await b.evaluate(`window.scrollTo(0, 0)`);
+		await b.click('.hw-guide [data-status-action="pick"]');
+		await sleep(200);
+		check("lacking: Pick another opens the list of the half that lacks it", (await b.evaluate(`document.activeElement?.id`)) === "sp1-search" && edits().length === e0);
+
+		// A Whole strip of three screens, the last two of which lack it.
+		const lacks = (n) => [{ op: "addScreen", at: n, from: "group" }, { op: "set", path: `screens.${n - 1}.style`, value: "trend" }, { op: "set", path: `screens.${n - 1}.series`, value: [{ key: GONE }] }];
+		await open("dial-strip-plus", { settings: { readingKey: K.cpu }, strip: { ...strip, create: { layout: "whole", from: 1, patch: [{ op: "set", path: "panes.0.series", value: [{ key: K.cpu }] }, ...lacks(1), ...lacks(2)] } } });
+		await waitCaption(/^On the deck now/);
+		const screen = () => b.evaluate(`document.getElementById("strip-screen-select").selectedIndex`);
+		const pick = async () => {
+			await b.evaluate(`window.scrollTo(0, 0)`);
+			await b.click('[data-status-action="pick"]');
+			await sleep(200);
+			return { screen: await screen(), focus: await b.evaluate(`document.activeElement?.id`), series: await series(0) };
+		};
+		const e1 = edits().length;
+		const before = await screen();
+		const first = await pick();
+		check("lacking: from a screen that lacks nothing, Pick another shows the first screen that does, on the list that names it, and edits nothing", before === 0 && first.screen === 1 && first.focus === "sp0-search" && /not in HWiNFO/.test(first.series.join()) && edits().length === e1, JSON.stringify({ before, first }));
+		await b.evaluate(`(() => { const s = document.getElementById("strip-screen-select"); s.selectedIndex = 2; s.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+		await sleep(300);
+		check("lacking: from another screen that lacks it, it stays there", (await pick()).screen === 2);
+		await b.viewport(400, 900);
 	}
 
 	check("no page errors", pageErrors.length === 0, pageErrors.slice(0, 3).join(" | "));

@@ -1,13 +1,13 @@
 {
-	"version": "1.8.0",
+	"version": "1.9.0",
 	"command": "npx tsx scripts/docs-v17-images.mjs",
 	"note": "Boards use fixed sample data and the production renderers without any art or color overrides. They are not physical hardware captures.",
 	"assets": [
 		{
 			"file": "dial-reading-colors-1.7.png",
 			"width": 1340,
-			"height": 884,
-			"sha256": "794bb2877df3cecf32f0f68fd747e374d645384d002e477036865bef99e885d6",
+			"height": 838,
+			"sha256": "443fa7f40dca2679b520a3a72433a2d21da8f84616a3e2b77cf314a8cef62df1",
 			"kind": "production-renderer board",
 			"source": "src/actions/sensor-dial.ts: composeDialSvg",
 			"sampleData": true,
@@ -313,8 +313,8 @@
 		{
 			"file": "reading-status-1.7.png",
 			"width": 1360,
-			"height": 704,
-			"sha256": "d7651be4abedf497f1a6b13efef78cf4798347da97384bfeefcc67169aef4afb",
+			"height": 665,
+			"sha256": "bf297d84d875a2943a1b9dbf4f700722aa7b05a82e3d5c6fadbc42474303f3d2",
 			"kind": "production-renderer board",
 			"source": [
 				"src/ui/state-screens.ts: statusScreen",

@@ -116,7 +116,7 @@ checkCopy("scripts/marketplace-shots.mjs");
 
 // Runtime strings users see on keys, dials and the settings panel. Em-dash
 // check only: identifiers like unlock() would false-positive the word list.
-for (const f of ["src/ui/state-screens.ts", "src/i18n-catalog.ts", "src/probe.ts", `${SD}/ui/pi-strings.js`, `${SD}/ui/pi-strip.js`, `${SD}/ui/pi-strip-model.js`, `${SD}/ui/pi-common.js`, `${SD}/ui/pi-control.js`, `${SD}/ui/pi-shell.js`, `${SD}/ui/pi-model.js`, `${SD}/ui/pi-command.js`, `${SD}/ui/pi-slot.js`, `${SD}/ui/pi-links.js`, `${SD}/ui/pi-calc.js`]) {
+for (const f of ["src/ui/state-screens.ts", "src/i18n-catalog.ts", "src/probe.ts", `${SD}/ui/pi-strings.js`, `${SD}/ui/pi-strip.js`, `${SD}/ui/pi-strip-model.js`, `${SD}/ui/pi-common.js`, `${SD}/ui/pi-control.js`, `${SD}/ui/pi-shell.js`, `${SD}/ui/pi-model.js`, `${SD}/ui/pi-command.js`, `${SD}/ui/pi-slot.js`, `${SD}/ui/pi-guide.js`, `${SD}/ui/pi-links.js`, `${SD}/ui/pi-calc.js`]) {
 	checkCopy(f, { emDashOnly: true });
 }
 
@@ -141,6 +141,7 @@ const GUIDANCE_FILES = [
 	`${SD}/ui/pi-common.js`,
 	`${SD}/ui/pi-shell.js`,
 	`${SD}/ui/pi-model.js`,
+	`${SD}/ui/pi-guide.js`,
 	`${SD}/ui/pi-links.js`,
 	`${SD}/ui/pi-calc.js`,
 ];
@@ -388,6 +389,7 @@ const MARKETING = [
 	["marketing/shot-10-strip.png", 1920, 960],
 	["marketing/shot-11-deck-backgrounds.png", 1920, 960],
 	["marketing/shot-12-key-backgrounds.png", 1920, 960],
+	["marketing/shot-13-fill.png", 1920, 960],
 ];
 for (const [rel, w, h] of MARKETING) {
 	if (!exists(rel)) { fail(rel, 0, "marketing asset missing"); continue; }

@@ -7,10 +7,17 @@
  * SHA-256 of every face test/dial-alerts-legacy-driver.ts composed against
  * the integration base (claude/release-1.8.0 at 616964b).
  *
- * The one deliberate change is Ember Option B: on Ember's single view, while
- * a level whose fill sits within CIEDE2000 10 of the bar's normal color
- * shows, the face is the 1.7.1 face plus exactly one track rectangle in the
- * level's zone shade.
+ * A healthy face is that face exactly. An alerting one differs in the ways
+ * 1.9 chose, and each is proved against the same 1.7.1 hash or words:
+ *
+ *   the number    a one-reading face draws its number in the alert color.
+ *                 Put the healthy color back and it is the 1.7.1 face.
+ *   the empty bar a fan at its session low, past its low limit, drew an
+ *                 empty bar. Take the lit track and the smallest fill out
+ *                 again and it is the 1.7.1 face.
+ *   the field     on Ember and on Clear the number cannot show the alert, so
+ *                 the face or row is filled like a key's alert face. Its
+ *                 words are the same words in the same places.
  */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -18,39 +25,49 @@ import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
 import { stepDialAlerts } from "../src/alerts/dial";
+import { instantAlert } from "../src/alerts/instant";
+import { parseAlertConfig } from "../src/alerts/rules";
 import { AlertStore } from "../src/alerts/store";
-import { alertTrackFill } from "../src/ui/alert-track";
-import { loadThemes, resolvePalette } from "../src/ui/themes";
-import { DIAL_CASES, legacyDialFaces, TICKS } from "./dial-alerts-legacy-driver";
+import type { AlertLevel } from "../src/alerts/types";
+import { loadThemes } from "../src/ui/themes";
+import { DIAL_CASES, frame, legacyDialFaces, TICKS } from "./dial-alerts-legacy-driver";
 
 const golden = JSON.parse(readFileSync(new URL("./golden/dial-alerts-legacy-faces.json", import.meta.url), "utf8")) as Record<string, string[]>;
+const ALERTS = loadThemes().alerts;
 
 const sha = (svg: string): string => createHash("sha256").update(svg).digest("hex");
+const settingsOf = (name: string): Record<string, unknown> => DIAL_CASES[name] as Record<string, unknown>;
+const isSingle = (name: string): boolean => settingsOf(name).dialView === undefined;
+const isFilled = (name: string): boolean => settingsOf(name).theme === "ember" || settingsOf(name).dialBackground === "clear";
 
-/** Ember's warning zone shade, the one track color Option B adds. */
-const EMBER = resolvePalette(loadThemes(), "ember", null, "normal");
-const EMBER_TRACK = alertTrackFill(EMBER.accent, "warn", loadThemes().alerts, EMBER.bg);
-const TRACK_RECT = new RegExp(`<rect x="[\\d.]+" y="[\\d.]+" width="[\\d.]+" height="[\\d.]+" rx="[\\d.]+" fill="${EMBER_TRACK ?? "none"}"/>`, "g");
-
-/** Either the 1.7.1 face, or (Ember's single view only) the 1.7.1 face plus
- * one track rectangle. Returns whether the track was there. */
-function assertLegacy(name: string, tick: number, svg: string): boolean {
-	const expected = golden[name]?.[tick];
-	assert.notEqual(expected, undefined, `${name} tick ${tick} is in the golden`);
-	if (sha(svg) === expected) return false;
-	const emberSingle = (DIAL_CASES[name]?.theme === "ember") && DIAL_CASES[name]?.dialView === undefined;
-	assert.ok(emberSingle, `${name} tick ${tick}: the face changed from 1.7.1`);
-	const tracks = svg.match(TRACK_RECT) ?? [];
-	assert.equal(tracks.length, 1, `${name} tick ${tick}: the only change is one Ember track rectangle`);
-	assert.equal(sha(svg.replace(TRACK_RECT, "")), expected, `${name} tick ${tick}: without the track it is the 1.7.1 face`);
-	return true;
+/** The levels the face's readings are at: the selected one, or on a
+ * multi-row view every row's. */
+function levelsAt(name: string, tick: number): AlertLevel[] {
+	const settings = settingsOf(name);
+	const { byKey } = frame(tick);
+	const keys = isSingle(name) ? [settings.readingKey as string] : (settings.rotationKeys as string[] | undefined) ?? [...byKey.keys()];
+	return keys.flatMap((key) => {
+		const reading = byKey.get(key);
+		return reading === undefined ? [] : [instantAlert(parseAlertConfig(settings), "dial", reading, 0, settings.fahrenheit === true).level];
+	});
 }
 
-describe("dials with only 1.7.1 alert settings compose the 1.7.1 faces", () => {
-	it("the Ember warning track is the zone shade the design measured", () => {
-		assert.equal(EMBER_TRACK, "#805107");
-	});
+/** A one-reading face's number: its color, and the face with another one. */
+const NUMBER = /(<text x="12" y="58" [^>]*? fill=")(#[0-9A-F]{6})(")/;
+const numberColor = (svg: string): string | undefined => NUMBER.exec(svg)?.[2];
+/** Every word of a face with its place, font and size, colors left out. */
+const words = (svg: string): string[] => [...svg.matchAll(/<text\b[\s\S]*?<\/text>/g)].map((m) => m[0].replace(/ fill="#[0-9A-F]{6}"/g, ""));
 
+/** The two cases whose fan reads 300 RPM, its lowest and past the critical
+ * 400, at ticks 5 and 9. On black the critical zone shade is #70120B. */
+const EMPTY_BAR = (name: string, tick: number): boolean => name === "single, fan below" && (tick === 5 || tick === 9);
+const LIT_BAR: readonly string[] = ['<rect x="12" y="84" width="176" height="6" rx="3" fill="#70120B"/>', '<rect x="12" y="84" width="6.0" height="6" rx="3" fill="#CB2114"/>'];
+/** The alert colors as they draw on black. The other themes and Glass lift
+ * them on their own surface, which test/themes.test.ts holds. */
+const ON_BLACK: Readonly<Record<string, string>> = { warn: "#E8940D", crit: "#FF3B30" };
+const onBlack = (name: string): boolean => settingsOf(name).theme === undefined && settingsOf(name).dialBackground !== "glass";
+
+describe("dials with only 1.7.1 alert settings: healthy faces are 1.7.1's, alerting ones change only as 1.9 chose", () => {
 	it("covers every case the golden holds, at every tick", () => {
 		assert.deepEqual(Object.keys(DIAL_CASES).sort(), Object.keys(golden).sort());
 		for (const list of Object.values(golden)) assert.equal(list.length, TICKS);
@@ -67,27 +84,71 @@ describe("dials with only 1.7.1 alert settings compose the 1.7.1 faces", () => {
 	});
 	const instant = legacyDialFaces();
 
+	/** Checks one face and says how it differs from 1.7.1's. */
+	function check(faces: Record<string, string[]>, name: string, tick: number): "same" | "number" | "field" {
+		const svg = faces[name]?.[tick] as string;
+		const expected = golden[name]?.[tick];
+		const where = `${name} tick ${tick}`;
+		assert.notEqual(expected, undefined, `${where} is in the golden`);
+		const levels = levelsAt(name, tick);
+		if (levels.every((level) => level === "normal")) {
+			assert.equal(sha(svg), expected, `${where}: a healthy face changed from 1.7.1`);
+			return "same";
+		}
+		if (isFilled(name)) return "field";
+		if (!isSingle(name)) {
+			assert.equal(sha(svg), expected, `${where}: rows already drew their number in the alert color`);
+			return "same";
+		}
+		const calmTick = Array.from({ length: TICKS }, (_, t) => levelsAt(name, t)[0]).indexOf("normal");
+		const calm = numberColor(faces[name]?.[calmTick] as string);
+		assert.ok(calm !== undefined && numberColor(svg) !== calm, `${where}: the number takes another color`);
+		if (onBlack(name)) assert.equal(numberColor(svg), ON_BLACK[levels[0] as string], `${where}: the alert's`);
+		let back = svg.replace(NUMBER, `$1${calm}$3`);
+		if (EMPTY_BAR(name, tick)) {
+			for (const rect of LIT_BAR) {
+				assert.equal(back.split(rect).length, 2, `${where}: ${rect} once`);
+				back = back.replace(rect, "");
+			}
+		}
+		assert.equal(sha(back), expected, `${where}: with the healthy number back it is the 1.7.1 face`);
+		return "number";
+	}
+
+	const seen = new Map<string, number>();
 	for (const name of Object.keys(DIAL_CASES)) {
 		it(`${name}: stepped every tick`, () => {
-			stepped[name]?.forEach((svg, tick) => assertLegacy(name, tick, svg));
+			for (let tick = 0; tick < TICKS; tick++) {
+				const kind = check(stepped, name, tick);
+				seen.set(kind, (seen.get(kind) ?? 0) + 1);
+			}
 		});
-		it(`${name}: composed with no step`, () => {
-			instant[name]?.forEach((svg, tick) => assertLegacy(name, tick, svg));
+		it(`${name}: composed with no step draws the same faces`, () => {
+			assert.deepEqual(instant[name], stepped[name]);
 		});
 	}
 
-	it("Ember's single view lights its track exactly while the warning shows on a bar in Ember's accent", () => {
-		// Voltages 1.0, 1.19, 1.2, 1.3, 1.4, 1.45, 1.39, 1.2, 1.1, NaN, 1.5,
-		// 1.0 against warn 1.2 and critical 1.4: warn on ticks 2, 3, 6 and 7.
-		// A voltage has no type accent, so its bar is Ember's own accent.
-		const lit = (stepped["single, Ember voltage (no type accent)"] ?? []).map((svg, tick) => assertLegacy("single, Ember voltage (no type accent)", tick, svg));
-		assert.deepEqual(lit, [false, false, true, true, false, false, true, true, false, false, false, false]);
-		const instantLit = (instant["single, Ember voltage (no type accent)"] ?? []).map((svg, tick) => assertLegacy("single, Ember voltage (no type accent)", tick, svg));
-		assert.deepEqual(instantLit, lit, "a face composed with no step lights the same ticks");
-	});
+	// Each filled case beside the same readings and limits on a face whose
+	// words the tests above tie to 1.7.1.
+	const TWINS: Readonly<Record<string, string>> = { "single, Ember": "single, unscoped", "single, Clear": "single, unscoped", "single, Ember fan below": "single, fan below", "overview, Ember": "overview, scoped to °C" };
+	for (const [name, twin] of Object.entries(TWINS)) {
+		it(`${name}: an alert fills the face or row in the key's alert palette and moves no word`, () => {
+			let filled = 0;
+			for (let tick = 0; tick < TICKS; tick++) {
+				const svg = stepped[name]?.[tick] as string;
+				const levels = levelsAt(name, tick);
+				assert.deepEqual(words(svg), words(stepped[twin]?.[tick] as string), `tick ${tick}: the same words in the same places`);
+				const alerting = levels.filter((level) => level !== "normal").map((level) => ALERTS[level as "warn" | "crit"]);
+				const fields = [...svg.matchAll(/<rect (?:x="0" y="[\d.]+" )?width="200" height="(?:100|26)" fill="(#E8940D|#CB2114)"\/>/g)].map((m) => m[1]);
+				assert.deepEqual(fields, alerting.map((alert) => alert.bg), `tick ${tick}: one field per alerting reading, in its level's color`);
+				if (isSingle(name) && alerting[0] !== undefined) assert.equal(numberColor(svg), alerting[0].value, `tick ${tick}: the key's number color`);
+				filled += fields.length;
+			}
+			assert.ok(filled >= 5, `${filled} fields drawn`);
+		});
+	}
 
-	it("a temperature on Ember keeps its type accent bar and its 1.7.1 face", () => {
-		const lit = (stepped["single, Ember"] ?? []).map((svg, tick) => assertLegacy("single, Ember", tick, svg));
-		assert.ok(lit.every((value) => !value));
+	it("all three outcomes happened", () => {
+		assert.ok((seen.get("same") ?? 0) > 200 && (seen.get("number") ?? 0) > 80 && (seen.get("field") ?? 0) > 20, JSON.stringify([...seen]));
 	});
 });

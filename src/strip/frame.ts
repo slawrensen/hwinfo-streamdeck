@@ -17,6 +17,7 @@
  *   effective config of the frame, never the stored copy.
  */
 import type { HistoryReader, HistoryWindowId } from "../history/types";
+import { runKeysOf } from "../hwinfo/stand-ins";
 import type { PollerStatus } from "../poller";
 import { withArtSky, type ArtSky } from "../ui/deck-art";
 import type { DialBackground } from "../ui/dial-background";
@@ -127,6 +128,8 @@ export type FrameSources = {
 	readonly now: number;
 	/** The last label the plugin saw for a key, for a reading that is gone. */
 	readonly labelOf?: (key: string) => string | undefined;
+	/** The keys it answered to then (StripSeriesInput.linkedKeys). */
+	readonly linkedOf?: (key: string) => readonly string[] | undefined;
 };
 
 /** The series inputs of one pane at the frame time. */
@@ -146,18 +149,21 @@ export function paneSeriesInputs(config: StripConfigV1, encoders: StripEncoders,
 	return drawn.map((s, i) => {
 		const reading = readings[i];
 		const state: StripSeriesInput["state"] = status.state === "unavailable" ? "unavailable" : reading === undefined ? "missing" : status.state === "stale" ? "stale" : "ok";
-		const history = width > 0 ? sources.history.view(s.key, window, width, at, reading?.linkedKeys) : undefined;
+		const history = width > 0 ? sources.history.view(s.key, window, width, at, reading && runKeysOf(reading)) : undefined;
 		// The budget refused this window: no line will draw, and the strip
 		// says why instead of leaving an empty graph.
 		const noRoom = history === undefined && sources.history.refused?.(s.key, window) === true;
 		const value = reading?.value;
+		const linkedKeys = reading === undefined ? sources.linkedOf?.(s.key) : reading.linkedKeys;
 		return {
 			key: s.key,
+			...(linkedKeys === undefined ? {} : { linkedKeys }),
 			name: names[i] as string,
 			unit: reading?.unit ?? history?.unit ?? "",
 			state,
 			...(history === undefined ? {} : { history }),
 			...(noRoom ? { noRoom: true as const } : {}),
+			...(state === "stale" && status.state === "stale" && status.source === "gadget" ? { ageUnknown: true as const } : {}),
 			...(state === "ok" && typeof value === "number" && Number.isFinite(value) ? { current: value } : {})
 		};
 	});

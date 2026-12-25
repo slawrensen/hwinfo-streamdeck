@@ -17,8 +17,9 @@
  * Tiles scenes the same day, when a core column's words changed to a number
  * on every tile and its values on demand, and twice for the 8 Large values
  * only scenes the same day, when a first reading stopped taking the accent and
- * when the readings spread across the pane; never regenerate it to make a
- * change pass.
+ * when the readings spread across the pane, and on 2026-12-24 for the 32 Area
+ * and Heat scenes, whose value stands past its warn limit and took the alert
+ * color (its fill, nothing else); never regenerate it to make a change pass.
  */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";

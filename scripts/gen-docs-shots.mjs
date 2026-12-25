@@ -23,6 +23,7 @@ import { QUAD_DEFAULT_COLORS, renderDualKey, renderQuadKey, renderReadingKey, re
 import { missingReadingScreen, noSelectionScreen, statusScreen } from "../src/ui/state-screens.ts";
 import { effectiveTextSettings, parseTextSettings, resolveTextColors } from "../src/ui/text-colors.ts";
 import { classifyTypeAccent, loadThemes, resolvePalette } from "../src/ui/themes.ts";
+import { dialAlertText } from "./lib/dial-alert-text.ts";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const outDir = process.argv[2] ?? path.join(repoRoot, "docs", "assets", "img");
@@ -38,37 +39,33 @@ const stale = (source) => statusScreen({ state: "stale", snapshot: {}, source, s
 
 async function statusBoard() {
 	const items = [
-		["not running", unavailable("not-running")],
-		["busy", unavailable("busy")],
-		["shared memory off", unavailable("disabled")],
-		["access denied", unavailable("access-denied")],
-		["gadget empty", unavailable("gadget-empty")],
-		["stale (shared memory)", stale("shared-memory")],
-		["stale (gadget)", stale("gadget")],
-		["no selection", noSelectionScreen()],
-		["sensor missing", missingReadingScreen()]
+		unavailable("not-running"),
+		unavailable("busy"),
+		unavailable("disabled"),
+		unavailable("access-denied"),
+		unavailable("gadget-empty"),
+		stale("shared-memory"),
+		stale("gadget"),
+		noSelectionScreen(),
+		missingReadingScreen("", false, "GPU Temperature")
 	];
 
 	const KEY = 288; // 144 * 2
-	const LABEL = 30;
 	const GAP = 16;
 	const COLS = 4;
 	const rows = Math.ceil(items.length / COLS);
 	const W = COLS * KEY + (COLS + 1) * GAP;
-	const H = rows * (KEY + LABEL) + (rows + 1) * GAP;
+	const H = rows * KEY + (rows + 1) * GAP;
 
 	// Rounded-corner mask so a flat 144px SVG reads like a physical deck key.
 	const mask = Buffer.from(`<svg width="${KEY}" height="${KEY}"><rect width="${KEY}" height="${KEY}" rx="26" ry="26" fill="#fff"/></svg>`);
 
 	const layers = [];
 	for (let i = 0; i < items.length; i++) {
-		const [name, opts] = items[i];
-		if (!opts) continue;
 		const x = GAP + (i % COLS) * (KEY + GAP);
-		const y = GAP + Math.floor(i / COLS) * (KEY + LABEL + GAP);
-		const key = await sharp(Buffer.from(renderStatusKey(opts))).resize(KEY, KEY).composite([{ input: mask, blend: "dest-in" }]).png().toBuffer();
-		const label = Buffer.from(`<svg width="${KEY}" height="${LABEL}"><text x="${KEY / 2}" y="20" text-anchor="middle" ${LABEL_STYLE}>${name}</text></svg>`);
-		layers.push({ input: key, left: x, top: y }, { input: label, left: x, top: y + KEY + 4 });
+		const y = GAP + Math.floor(i / COLS) * (KEY + GAP);
+		const key = await sharp(Buffer.from(renderStatusKey(items[i]))).resize(KEY, KEY).composite([{ input: mask, blend: "dest-in" }]).png().toBuffer();
+		layers.push({ input: key, left: x, top: y });
 	}
 
 	const outFile = path.join(outDir, "status-screens.png");
@@ -109,7 +106,7 @@ const K = {
 /**
  * One dial face exactly as `renderSlot` composes it in production: live value,
  * `▼ min   ▲ max   <tag>` stats line, session bar fraction, themed palette,
- * bar fill flipped to the alert field only when a threshold would trip.
+ * bar fill and number in the alert colors only when a threshold would trip.
  */
 function dialFace({ key, label, tag = "session", level = "normal", forceValue, statMode = "" }) {
 	const r = byKey(key);
@@ -126,7 +123,8 @@ function dialFace({ key, label, tag = "session", level = "normal", forceValue, s
 		statsText: `▼ ${formatValue(min, "auto")}   ▲ ${formatValue(max, "auto")}   ${tag}`,
 		fraction,
 		palette,
-		barColor: level !== "normal" ? config.alerts[level].bg : palette.accent
+		barColor: level !== "normal" ? config.alerts[level].bg : palette.accent,
+		...(level !== "normal" ? { text: dialAlertText(config, level, palette) } : {})
 	});
 }
 

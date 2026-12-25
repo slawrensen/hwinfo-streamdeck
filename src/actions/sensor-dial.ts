@@ -36,6 +36,7 @@ import { isStripCommand, registerDialCommandHandler, type ControlCommandId, type
 import { parseResetScope, resolveControls, schemeCanSwitchGroups, triggerDescriptions, type ControlScheme, type GestureCommandId, type ResetScope } from "../controls";
 import { tickSignature } from "../detail/tick-signature";
 import { deviceCapabilities, tapCanvasWidth } from "../devices";
+import { drawnOnScreen, drawnReadingKeys } from "../drawn-readings";
 import { registerDiagnostics } from "../diagnostics";
 import { IDLE_GESTURE, routeGesture, type GestureState } from "../gestures";
 import type { HistoryView, HistoryWindowId } from "../history/types";
@@ -43,11 +44,12 @@ import { parseHistoryWindow } from "../history/window";
 import { t } from "../i18n";
 import { measurementIdentityOf } from "../hwinfo/calculated";
 import { readingMatchesKey } from "../hwinfo/reading-links";
+import { runKeysOf } from "../hwinfo/stand-ins";
 import type { Reading, SensorSnapshot } from "../hwinfo/types";
 import { buildThemesPayload, forgetPanelFace, handlePiRequest, pushPreviewToPi } from "../pi-protocol";
 import { poller, type PollerStatus } from "../poller";
 import { describeGestureState, hashId, trace, traceEnabled } from "../recorder";
-import { activeGroupIndex, autoCycleTarget, groupDisplayName, overviewWindow, rotationGroupsOf, rotationReadings, stepGroup, stepReading, stepSensorSource } from "../rotation";
+import { activeGroupIndex, autoCycleTarget, groupDisplayName, overviewWindow, rotationGroupsOf, rotationReadings, stepGroup, stepReading, stepSensorSource, withSelection } from "../rotation";
 import { rowStatValue, SessionStatsStore, sessionResetMessage, type SessionStats } from "../stats";
 import { StripController, type StripHost } from "../strip/controller";
 import type { SettingsDoc } from "../strip/edits";
@@ -55,18 +57,19 @@ import { isStripRequest } from "../strip/pi";
 import { artPlace, paintArt, withArtSky } from "../ui/deck-art";
 import { dialPictureText, dialTextColors, dialTextPalette, lookOn } from "../ui/dial-background";
 import { countOwnLooks, dialAccentWordsFor, dialBackgroundFor, dialSkyFor, NO_OWN_LOOKS, OWN_LOOK_FIELDS, ownLooksOf, registerLooksPort, sharedLooks, staleLooksReset, STRIP_LOOK_FIELDS, type OwnLooksCount } from "../ui/shared-looks";
-import { dialStatsLineFits, footerFits, overviewStatsFit, renderDial, renderDialOverview, renderDialTwoRow, type OverviewRow } from "../ui/dial-renderer";
+import { DIAL_BAR_MIN_FILL, dialStatsLineFits, footerFits, overviewStatsFit, renderDial, renderDialOverview, renderDialTwoRow, type OverviewRow } from "../ui/dial-renderer";
 import { dialViewOf, overviewRowColors, rotationKeysOf, stepListOf } from "../ui/dial-overview";
-import { alertTrackFill } from "../ui/alert-track";
+import { DIAL_ALERT_LOOK, dialAlertSurface, type DialAlertLook } from "../ui/dial-alert";
+import { nameFor } from "../ui/short-names";
 import { convertUnit, dedupeSharedLabelPrefix, nextStatMode, parseThreshold, STAT_BADGE, thresholdsApplyTo, type DecimalsSetting, type StatMode } from "../ui/format";
 import { computeGauge, drawnZones, ZONE_BG_BLEND } from "../ui/gauge";
 import { nonEmptyKey } from "../ui/key-layout";
 import { exactFallback, exactStatTexts, formatMeasurement, formatStat, isDataUnit, type MeasureOptions } from "../ui/measure";
 import { measureFor } from "../ui/reading-format";
-import { statusDialText } from "../ui/state-screens";
-import { mixToward, resolveTextColors, type TextColors } from "../ui/text-colors";
+import { readingLabel, readingSourceOff, statusDialText } from "../ui/state-screens";
+import { mixToward, resolveTextColors, themeTextColors, type TextColors } from "../ui/text-colors";
 import { decideLegacyDefault, effectiveTextFor, effectiveThemeFor, measureOptionsFrom, onThemeChange, typeAccentsEnabled } from "../ui/theme-store";
-import { classifyTypeAccent, loadThemes, resolvePalette, type Palette, type ThemesConfig } from "../ui/themes";
+import { alertValueColor, classifyTypeAccent, loadThemes, resolvePalette, type Palette, type ThemesConfig } from "../ui/themes";
 
 /** Persisted per-dial settings (written by the PI; all optional). */
 export type DialSettings = {
@@ -337,12 +340,14 @@ export class SensorDialAction extends SingletonAction<DialSettings> {
 			sendToPanel: (payload) => {
 				if (streamDeck.ui.action?.manifestId === this.manifestId) void streamDeck.ui.sendToPropertyInspector(payload);
 			},
-			log: (message) => streamDeck.logger.warn(message)
+			log: (message, level) => streamDeck.logger[level ?? "warn"](message)
 		};
 	}
 
 	constructor() {
 		super();
+		// The panel's count of the dials on screen that draw a reading.
+		drawnOnScreen("dial", () => [...this.instances].map(([id, state]) => drawnReadingKeys("dial", state.settings, this.strip.readingKeysOf(id))));
 		// Isolated so a rendering bug in one action class can't starve the other
 		// listeners on the shared "tick" event.
 		poller.onTick((status) => {
@@ -804,7 +809,7 @@ export class SensorDialAction extends SingletonAction<DialSettings> {
 				const state = this.instances.get(id);
 				// The overflow note measures what the face draws after a tap.
 				const dialStats = state === undefined ? undefined : { mode: state.statMode, stats: (key: string) => state.stats.get(key) };
-				return { ...(strip === undefined ? {} : { strip }), ...(dialStats === undefined ? {} : { dialStats }) };
+				return { ...(strip === undefined ? {} : { strip }), stripKeys: this.strip.readingKeysOf(id), ...(dialStats === undefined ? {} : { dialStats }) };
 			}
 		);
 	}
@@ -948,7 +953,7 @@ export class SensorDialAction extends SingletonAction<DialSettings> {
 				// no rotation set either it must roam the whole snapshot, or it
 				// could never leave the sensor it is scoped to.
 				const setKeys = rotationKeysOf(state.settings);
-				next = stepSensorSource(setKeys === undefined ? snapshot.readings : rotationReadings(setKeys, key, snapshot), key, ticks);
+				next = stepSensorSource(setKeys === undefined ? withSelection(snapshot.readings, key, snapshot) : rotationReadings(setKeys, key, snapshot), key, ticks);
 			}
 		} else {
 			next = stepReading(stepListOf(state.settings, key, groups, snapshot), key, ticks);
@@ -978,6 +983,11 @@ export class SensorDialAction extends SingletonAction<DialSettings> {
 		// keeps the label as a deliberate constant title for the slot.
 		const keepLabel = state.settings.labelMode === "fixed";
 		state.settings = { ...state.settings, readingKey: nextKey, label: keepLabel ? state.settings.label : undefined };
+		// The dial can move on under a held push (Auto cycle, a Control key's
+		// Next). That push was for the reading it left, so its release must
+		// not reset or pause the one it moved to: the press is spent, as
+		// settingsArrived does for a reading changed in the panel.
+		if (state.gesture.downAt !== null) state.gesture = { downAt: state.gesture.downAt, rotatedWhileDown: true };
 		state.statMode = "current";
 		state.nextCycleAt = null; // any move defers the next automatic step by a full interval
 		trace({ event: "selection", context: action.id, selectionBefore: before === undefined ? undefined : hashSelection(before), selectionAfter: hashSelection(nextKey) });
@@ -1624,20 +1634,21 @@ export function dialSnoozeBandOf(shown: readonly ShownAlert[], config: ThemesCon
 	return worst === null ? undefined : mixToward(config.alerts[worst].bg, palette.bg, ZONE_BG_BLEND);
 }
 
-export function composeDialSvg(state: DialRenderState, status: PollerStatus, historyOf: (key: string) => readonly number[] | undefined = (key) => poller.getSeries(key), timelineOf: TimelineSource = liveTimelineOf): string {
+export function composeDialSvg(state: DialRenderState, status: PollerStatus, historyOf: (key: string) => readonly number[] | undefined = (key) => poller.getSeries(key), timelineOf: TimelineSource = liveTimelineOf, alertLook: DialAlertLook = DIAL_ALERT_LOOK): string {
 	// An art face carries the dial's Sky in its backdrop marker (deck-art.ts).
-	return withArtSky(composeDialFace(state, status, historyOf, timelineOf), dialSkyFor(state.settings));
+	return withArtSky(composeDialFace(state, status, historyOf, timelineOf, alertLook), dialSkyFor(state.settings));
 }
 
-function composeDialFace(state: DialRenderState, status: PollerStatus, historyOf: (key: string) => readonly number[] | undefined, timelineOf: TimelineSource): string {
+function composeDialFace(state: DialRenderState, status: PollerStatus, historyOf: (key: string) => readonly number[] | undefined, timelineOf: TimelineSource, alertLook: DialAlertLook): string {
 	const settings = state.settings;
 	const config = loadThemes();
 	const themeId = effectiveThemeFor(settings);
 	// Dial faces stay themed while alerting, so the Text setting resolves at
-	// level "normal" here; the alert expression (bar fill, alerting row
-	// values) is fixed separately and custom text never recolors it. The
-	// dial's background look (issue #41) decides the surface text resolves
-	// on; the renderers still draw with the theme's real palette.
+	// level "normal" here; the alert expression (bar fill, alerting numbers,
+	// a filled face or row) is fixed separately and custom text never
+	// recolors it. The dial's background look (issue #41) decides the surface
+	// text resolves on; the renderers still draw with the theme's real
+	// palette.
 	const background = lookOn(dialBackgroundFor(settings.dialBackground), resolvePalette(config, themeId, null, "normal"));
 	const accentWords = dialAccentWordsFor(settings.dialAccentWords);
 	const textOf = (palette: Parameters<typeof resolveTextColors>[0]): TextColors => dialTextColors(background, palette, effectiveTextFor(settings), accentWords);
@@ -1647,7 +1658,7 @@ function composeDialFace(state: DialRenderState, status: PollerStatus, historyOf
 		const palette = resolvePalette(config, themeId, null, "normal");
 		return renderDial({ title: problem.title, valueText: problem.value, unitText: "", statsText: "", fraction: NaN, palette, barColor: palette.accent, text: textOf(palette), background });
 	}
-	const { snapshot } = status as Extract<PollerStatus, { state: "ok" }>;
+	const { snapshot, source } = status as Extract<PollerStatus, { state: "ok" }>;
 	if (settings.readingKey === undefined || settings.readingKey === "") {
 		const palette = resolvePalette(config, themeId, null, "normal");
 		return renderDial({ title: t("dial.noSelection.title"), valueText: t("dial.noSelection.value"), unitText: "", statsText: t("dial.noSelection.hint"), fraction: NaN, palette, barColor: palette.accent, text: textOf(palette), background });
@@ -1657,7 +1668,8 @@ function composeDialFace(state: DialRenderState, status: PollerStatus, historyOf
 		// Turns are ignored here on purpose (see advance): the saved selection
 		// survives a transient HWiNFO outage instead of being rotated away.
 		const palette = resolvePalette(config, themeId, null, "normal");
-		return renderDial({ title: t("dial.missing.title"), valueText: t("dial.missing.value"), unitText: "", statsText: t("dial.missing.hint"), fraction: NaN, palette, barColor: palette.accent, text: textOf(palette), background });
+		const words = readingSourceOff(settings.readingKey, source, poller.getSourceMode()) ? { title: t("dial.disabled.title"), value: t("dial.disabled.value"), hint: "" } : { title: t("dial.missing.title"), value: t("dial.missing.value"), hint: t("dial.missing.hint") };
+		return renderDial({ title: words.title, valueText: words.value, unitText: "", statsText: words.hint, fraction: NaN, palette, barColor: palette.accent, text: textOf(palette), background });
 	}
 
 	// Status, no-selection and missing faces above are shared with the single
@@ -1665,7 +1677,7 @@ function composeDialFace(state: DialRenderState, status: PollerStatus, historyOf
 	// out.
 	const view = dialViewOf(settings);
 	if (view !== "single") {
-		return composeOverviewSvg(state, snapshot, reading, config, themeId, view === "tworow" ? 2 : 3, historyOf, timelineOf);
+		return composeOverviewSvg(state, snapshot, reading, config, themeId, view === "tworow" ? 2 : 3, historyOf, timelineOf, alertLook);
 	}
 
 	const fahrenheit = settings.fahrenheit === true;
@@ -1685,15 +1697,14 @@ function composeDialFace(state: DialRenderState, status: PollerStatus, historyOf
 	// zones come from the shared gauge model: manual sides win exactly,
 	// automatic sides stay the session min/max (the dial's established
 	// behavior) and only expand when thresholds would fall outside. A
-	// reading with separate limits of its own draws those (in the unit on
-	// the face, nothing while they stand down); every other reading draws
-	// the legacy pair as before, converted to the face's unit when the panel
-	// stamped it in the other of °C and °F (alertDisplayUnit), which is
-	// where the alert itself compares it.
+	// reading draws the limits its alert compares (ruleFor), moved to the
+	// face's unit from the other of °C and °F, and none while they stand
+	// down. The bar's ends have no typed unit on record, so they stay with
+	// the unit HWiNFO had when they were typed (`scoped`).
 	const scoped = thresholdsApplyTo(settings.alertUnit, reading.unit);
 	const alertConfig = parseAlertConfig(settings);
 	const own = readingRuleOf(alertConfig, reading) !== undefined;
-	const rule = own || scoped ? ruleFor(alertConfig, "dial", reading, 0) : null;
+	const rule = ruleFor(alertConfig, "dial", reading, 0);
 	const limits = rule === null ? undefined : ruleLimitsOnFace(rule, reading, fahrenheit);
 	const warn = limits?.warn;
 	const crit = limits?.crit;
@@ -1708,18 +1719,23 @@ function composeDialFace(state: DialRenderState, status: PollerStatus, historyOf
 	});
 	const fraction = Number.isFinite(gauge.fraction) ? gauge.fraction : 0.5;
 
-	// Dials stay themed while alerting — only the bar fill flips to the alert
-	// field color (the touchscreen slot is too small for a full polarity flip).
-	// The level is what the alert shows after dwell, recovery and snooze.
+	// An alert colors the bar's fill and the number, or fills the face like a
+	// key's where the number cannot show it (dialAlertSurface). The level is
+	// what the alert shows after dwell, recovery and snooze.
 	const shownAlert = alertOnFace(state, reading);
 	const level = shownAlert.level;
 	const accent = typeAccentsEnabled() ? classifyTypeAccent(reading.type, reading.unit, reading.label) : null;
 	const palette = resolvePalette(config, themeId, accent, "normal");
 	const snoozeBand = dialSnoozeBandOf([shownAlert], config, palette);
+	const healthy = textOf(palette);
+	const numberOn = dialTextPalette(background, palette).bg;
+	const filled = dialAlertSurface(alertLook, level, background, palette, config, false, () => healthy.value);
+	const face = filled ?? palette;
+	const text = filled !== null ? themeTextColors(filled) : level !== "normal" ? { ...healthy, value: alertValueColor(config, level, numberOn) } : healthy;
 
 	// Title precedence: the per-dial label (transient or fixed), then the
 	// reading's own per-member name, then HWiNFO's label.
-	const label = customLabelOf(settings) ?? readingNameOf(rotationNamesOf(settings), reading) ?? reading.label;
+	const { label, hwinfoName } = readingLabel(customLabelOf(settings) ?? readingNameOf(rotationNamesOf(settings), reading), reading);
 	// A transient hint owns the whole stats line for its moment (appending it
 	// to min/max would run past the 200 px canvas); persistent states replace
 	// only the trailing "session" tag. The renderer fits the line by its drawn
@@ -1739,19 +1755,24 @@ function composeDialFace(state: DialRenderState, status: PollerStatus, historyOf
 				: `▼ ${minText}   ▲ ${maxText}   ${stateTag}`;
 	return renderDial({
 		title: label,
+		hwinfoName,
 		valueText: shown.valueText,
 		unitText: `${shown.unitText}${badge !== "" ? " · " + badge : ""}`.trim(),
 		statsText: statsLine,
-		fraction,
-		palette,
-		barColor: level !== "normal" ? config.alerts[level].bg : palette.accent,
-		// Ember's accent sits 3.26 (CIEDE2000) from the warning fill: when the
-		// normal bar color is that close, the alert lights the whole track
-		// in its zone shade (no palette change, owner decision Option B).
-		trackColor: alertTrackFill(palette.accent, level, config.alerts, palette.bg) ?? undefined,
-		zones: drawnZones(gauge.zones, config.alerts, palette.bg),
-		text: textOf(palette),
-		background,
+		// A reading at the low end of its bar has no fill to recolor, so an
+		// alert always draws at least the smallest one and, while it is no
+		// longer than that, lights the whole track in the level's zone shade.
+		// The limit is the smallest fill, not zero, so a pump wobbling just
+		// above its session low does not blink its track.
+		fraction: level !== "normal" ? Math.max(fraction, DIAL_BAR_MIN_FILL) : fraction,
+		trackColor: level !== "normal" && filled === null && fraction <= DIAL_BAR_MIN_FILL ? mixToward(config.alerts[level].bg, palette.bg, ZONE_BG_BLEND) : undefined,
+		palette: face,
+		// On a face filled with the alert color the bar draws in that
+		// palette's own accent, as a key's does.
+		barColor: level !== "normal" && face.bg !== config.alerts[level].bg ? config.alerts[level].bg : face.accent,
+		zones: drawnZones(gauge.zones, config.alerts, face.bg),
+		text,
+		background: filled !== null ? "theme" : background,
 		...(snoozeBand !== undefined ? { snoozeBand } : {}),
 		...(measureOpts.exact === true ? { exactValue: true, exactFallback: exactFallback(nativeShown, reading.unit, measureOpts, false).map((m) => ({ ...m, unitText: `${m.unitText}${badge !== "" ? " · " + badge : ""}`.trim() })) } : {})
 	});
@@ -1821,9 +1842,10 @@ function rotationNamesOf(settings: DialSettings): Record<string, unknown> | unde
  * "cycle paused", reset confirmations), pinned and paused tags, and the
  * stat badge when a non-current stat is displayed. Row values honor the
  * displayed stat from each member's own session, and warn/critical tint a
- * row's value under the same alertUnit scoping as the single view's bar.
+ * row's value (or fill the row, dialAlertSurface) under the same alertUnit
+ * scoping as the single view's bar.
  */
-function composeOverviewSvg(state: DialRenderState, snapshot: SensorSnapshot, reading: Reading, config: ThemesConfig, themeId: string, rowCount: 2 | 3, historyOf: (key: string) => readonly number[] | undefined, timelineOf: TimelineSource): string {
+function composeOverviewSvg(state: DialRenderState, snapshot: SensorSnapshot, reading: Reading, config: ThemesConfig, themeId: string, rowCount: 2 | 3, historyOf: (key: string) => readonly number[] | undefined, timelineOf: TimelineSource, alertLook: DialAlertLook): string {
 	const settings = state.settings;
 	const window = rowCount === 2 ? dialHistoryWindowOf(settings) : undefined;
 	const baseOpts = measureOptionsFrom(settings);
@@ -1844,15 +1866,16 @@ function composeOverviewSvg(state: DialRenderState, snapshot: SensorSnapshot, re
 	const customLabel = customLabelOf(settings);
 	const candidates = rows.map((member, index) => {
 		const override = index === selectedIndex && customLabel !== undefined ? customLabel : readingNameOf(names, member);
-		return { text: override ?? member.label, locked: override !== undefined };
+		return { ...readingLabel(override, member), locked: override !== undefined };
 	});
 	const shorten = settings.overviewLabels !== "full";
 	const deduped = shorten
 		? dedupeSharedLabelPrefix(
-				candidates.map((c) => c.text),
+				candidates.map((c) => c.label),
 				candidates.map((c) => c.locked)
 			)
-		: { labels: candidates.map((c) => c.text), prefix: "" };
+		: { labels: candidates.map((c) => c.label), prefix: "" };
+	const hwinfoPrefix = deduped.prefix !== "" && candidates.every((c) => c.locked || c.hwinfoName === true);
 
 	// The accent (selection bar) follows the reading on the dial, exactly
 	// like the single view's accent follows it.
@@ -1874,10 +1897,11 @@ function composeOverviewSvg(state: DialRenderState, snapshot: SensorSnapshot, re
 		const memberOpts = optsOf(member);
 		const shown = formatMeasurement(nativeShown, member.unit, memberOpts);
 		const colors = overviewRowColors({ settings, reading: member, level: alertOnFace(state, member).level, shownValue: nativeShown, selected, rowCount,
-			palette: textPalette, config, themeId, typeAccents: typeAccentsEnabled(), textSettings });
-		const rowText = dialPictureText(background, colors.text, colors.background, textSettings, accentWords);
+			palette: textPalette, config, themeId, typeAccents: typeAccentsEnabled(), textSettings, alertLook });
+		const rowText = colors.surface !== null ? colors.text : dialPictureText(background, colors.text, colors.background, textSettings, accentWords);
 		return {
 			label: deduped.labels[index] ?? member.label,
+			hwinfoName: candidates[index]?.hwinfoName,
 			valueText: shown.valueText,
 			unitText: shown.unitText,
 			selected,
@@ -1885,6 +1909,7 @@ function composeOverviewSvg(state: DialRenderState, snapshot: SensorSnapshot, re
 			// An alerting row's value is the alert indicator and stays fixed;
 			// custom text never recolors it.
 			valueColor: colors.value,
+			...(colors.surface !== null ? { surface: colors.surface } : {}),
 			// The selected two-row band resolves its label on the track like its unit.
 			selectedLabelColor: rowText.label,
 			unitColor: rowText.unit,
@@ -1893,7 +1918,7 @@ function composeOverviewSvg(state: DialRenderState, snapshot: SensorSnapshot, re
 			// Trend window draws from the history store instead (the series
 			// stays the fallback when the budget refuses the window).
 			...(rowCount === 2 ? { history: historyOf(member.key) } : {}),
-			...(window !== undefined ? { timeline: (widthPx: number) => timelineOf(member.key, window, widthPx, member.linkedKeys) } : {})
+			...(window !== undefined ? { timeline: (widthPx: number) => timelineOf(member.key, window, widthPx, runKeysOf(member)) } : {})
 		};
 	});
 
@@ -1919,7 +1944,8 @@ function composeOverviewSvg(state: DialRenderState, snapshot: SensorSnapshot, re
 		// (markers hugging their numbers) usually saves the whole text first.
 		const context = deduped.prefix !== "" ? `· ${deduped.prefix}` : "";
 		const roomy = [`▼ ${minText}`, `▲ ${maxText}`, tags, context].filter((part) => part !== "").join("  ");
-		const tight = [`▼${minText}`, `▲${maxText}`, tags, context].filter((part) => part !== "").join(" ");
+		const tightWith = (shared: string): string => [`▼${minText}`, `▲${maxText}`, tags, shared].filter((part) => part !== "").join(" ");
+		const tight = tightWith(nameFor(context, hwinfoPrefix, (shared) => footerFits(tightWith(shared))));
 		// A reading with its own format keeps its numbers whole: the tags and
 		// context give way first, then both numbers drop their decimals, then
 		// compact (exactStatTexts).
@@ -1943,6 +1969,7 @@ function composeOverviewSvg(state: DialRenderState, snapshot: SensorSnapshot, re
 	return renderDialOverview({
 		rows: overviewRows,
 		contextText,
+		contextNamed: hwinfoPrefix && !overlayActive,
 		statsText,
 		header: settings.overviewHeader === "bottom" ? "bottom" : "top",
 		separators: settings.overviewSeparators !== "off",

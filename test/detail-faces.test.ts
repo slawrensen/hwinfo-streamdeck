@@ -216,7 +216,7 @@ describe("dense reading tiles (composeChunkFace)", () => {
 
 	it("four readings: the labeled quad with shared-token-stripped micro-labels", () => {
 		const svg = composeChunkFace(stateOf(), ["gpu:0:1", "gpu:0:2", "gpu:0:3", "gpu:0:4"], "current", ok, ctxOf());
-		for (const micro of [">MEMO<", ">HOT<", ">THER<", ">CORE<"]) {
+		for (const micro of [">MEM<", ">HOT<", ">THER<", ">CORE<"]) {
 			assert.ok(svg.includes(micro), `expected micro-label ${micro}`);
 		}
 		assert.ok(!svg.includes(">GPU<"), "the shared GPU token must not survive");
@@ -288,19 +288,19 @@ describe("hand-grouped tile specs (composeChunkFace + spec)", () => {
 		assert.match(dual, />Gone</); // the placeholder row keeps the custom label
 		const quad = composeChunkFace(stateOf(), ["gpu:0:1", "gpu:0:2", "gpu:0:3", "gpu:0:4"], "current", ok, ctxOf(), spec(4, { labels: ["", "SPOT", "", ""] }));
 		assert.match(quad, />SPOT</);
-		assert.match(quad, />MEMO</); // unlabeled cells keep the stripped fallback
+		assert.match(quad, />MEM</); // unlabeled cells keep the stripped fallback
 		assert.match(quad, />THER</);
 	});
 
 	it("quad identity colors override per cell; junk stays default", () => {
 		const dressed = composeChunkFace(stateOf(), ["gpu:0:1", "gpu:0:2", "gpu:0:3", "gpu:0:4"], "current", ok, ctxOf(), spec(4, { colors: ["#ABCDEF", null, null, null] }));
-		assert.ok(dressed.includes('fill="#ABCDEF">MEMO<'), "custom color carries the first micro-label");
+		assert.ok(dressed.includes('fill="#ABCDEF">MEM<'), "custom color carries the first micro-label");
 		assert.ok(dressed.includes(QUAD_DEFAULT_COLORS[1] as string), "unset cells keep the default identity");
 	});
 
 	it("cellLabels false renders the color-coded bare-value variant", () => {
 		const bare = composeChunkFace(stateOf(), ["gpu:0:1", "gpu:0:2", "gpu:0:3", "gpu:0:4"], "current", ok, ctxOf(), spec(4, { cellLabels: false }));
-		assert.doesNotMatch(bare, />MEMO</);
+		assert.doesNotMatch(bare, />MEM/);
 		assert.ok(bare.includes(`fill="${QUAD_DEFAULT_COLORS[0] as string}">38`), "values wear the identity colors");
 	});
 
@@ -325,7 +325,7 @@ describe("hand-grouped tile specs (composeChunkFace + spec)", () => {
 		assert.ok(theme.includes('fill="#123456">38'), "the chosen color reaches the value byte-exact");
 		assert.ok(theme.includes(`fill="${readableValueColor(QUAD_DEFAULT_COLORS[1] as string, palette.bg)}">44`), "the default beside it keeps its readable lift");
 		const labeled = composeChunkFace(stateOf(), ["gpu:0:1", "gpu:0:2", "gpu:0:3", "gpu:0:4"], "current", ok, ctxOf(), spec(4, { colors: ["#123456", null, null, null] }));
-		assert.ok(labeled.includes('fill="#123456">MEMO<'), "the chosen color carries the micro-label byte-exact");
+		assert.ok(labeled.includes('fill="#123456">MEM<'), "the chosen color carries the micro-label byte-exact");
 		const dimCtx = { ...ctxOf(), text: effectiveTextSettings(parseTextSettings({ textMode: "dim" }), null) };
 		const dim = composeChunkFace(stateOf(), ["gpu:0:1", "gpu:0:2", "gpu:0:3", "gpu:0:4"], "current", ok, dimCtx, spec(4, { cellLabels: false, colors: ["#123456", null, null, null] }));
 		const blended = mixToward("#123456", palette.bg, DIM_VALUE_BLEND);
@@ -417,7 +417,8 @@ describe("dense tile goldens", () => {
 		assert.doesNotMatch(svg, /letter-spacing/);
 		const tracked = /(<text x="[0-9]+" y="(?:20|92|76)" text-anchor="middle" [^>]*font-weight="700")( fill="#[0-9A-Fa-f]{6}">[A-Z]{1,4}<)/g;
 		assert.equal(svg.match(tracked)?.length, 5);
-		assert.equal(golden(asOf160(svg.replace(tracked, '$1 letter-spacing="0.5"$2'), 4, 0)), "150cd08b20b5105d5783e5fec085d6b90c2f8ec35770388d00d18dea12fd0ec2");
+		// December 2026 (1.9): "Memory" reads MEM, no longer MEMO.
+		assert.equal(golden(asOf160(svg.replace(tracked, '$1 letter-spacing="0.5"$2').replace(">MEM<", ">MEMO<"), 4, 0)), "150cd08b20b5105d5783e5fec085d6b90c2f8ec35770388d00d18dea12fd0ec2");
 	});
 });
 

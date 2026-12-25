@@ -14,16 +14,22 @@ Both fields are optional and independent: set one, the other, or neither. A key 
 
 | Field | Effect on a **key** | Effect on a **dial** |
 | --- | --- | --- |
-| **Warn at** | Whole face flips to amber field / black text | Range bar fill turns amber (single view), or the alerting row's value (overview views) |
-| **Critical at** | Whole face flips to red field / white text | Range bar fill turns red (single view), or the alerting row's value (overview views) |
+| **Warn at** | Whole face flips to amber field / black text | The number and the range bar's fill turn amber (single view), or the alerting row's number does (overview views) |
+| **Critical at** | Whole face flips to red field / white text | The number and the range bar's fill turn red (single view), or the alerting row's number does (overview views) |
 | **Alert when the value drops to or below these numbers** (the direction checkbox) | Flips the comparison so a *low* value is the alarm | Same |
+
+<a class="image-link" data-image-viewer href="{{ '/assets/img/dial-alerts-1.9.png' | relative_url }}" aria-label="Enlarge image"><img src="{{ '/assets/img/dial-alerts-1.9.png' | relative_url }}" width="1464" height="530" loading="lazy" decoding="async" alt="One CPU temperature dial at rest, past Warn at and past Critical at. On Void the number and the bar turn amber, then red. On Ember the whole face fills with amber, then red."></a>
+
+*One dial at rest, past **Warn at** and past **Critical at**. On **Ember** the face is filled.*
+
+Some numbers cannot show an alert by their color. On **Ember**, on the **Clear** background, and where a color you chose for the numbers sits close to amber or red, the face or the row is filled like a key's alert face instead: amber with black text at **Warn at**, red with white text at **Critical at**.
 
 Thresholds have a second, quieter effect on any face that draws a range. A key whose **Graph under the value** is set to **Bar** or **Ring** (a one-reading-layout setting) marks the same limits on its track: muted amber from **Warn at** and muted red from **Critical at**, running toward the alarmed end, the low end when the direction checkbox alerts on a drop. The dial's range bar marks them the same way. The zones are blended toward the face background and the live fill draws over them in full color, and a key's range, which is always automatic, widens just enough to keep a zone visible. A dial pinned with **Bar from** / **Bar to** is never widened; a zone outside those bounds is clipped. See [Display: sparkline, bar, ring](sensor-reading.md#display-sparkline-bar-ring).
 
 <details markdown="1">
 <summary>See the Alerts controls in the settings panel</summary>
 
-<a class="image-link" data-image-viewer href="{{ '/assets/img/settings-panel.png' | relative_url }}" aria-label="Enlarge image"><img src="{{ '/assets/img/settings-panel.png' | relative_url }}" width="800" height="4800" loading="lazy" decoding="async" alt="The whole settings panel with every section open, Alerts among them: Warn at 80, Critical at 89 and the checkbox that alerts on a drop, with the help line under them and the Timing group (Alert after, Clear by and Snooze lasts)."></a>
+<a class="image-link" data-image-viewer href="{{ '/assets/img/settings-panel.png' | relative_url }}" aria-label="Enlarge image"><img src="{{ '/assets/img/settings-panel.png' | relative_url }}" width="800" height="4800" loading="lazy" decoding="async" alt="A key's settings with every section open, Alerts among them: Warn at 80, Critical at 89 and the checkbox that alerts on a drop, with the help line under them and the Timing group (Alert after, Clear by and Snooze lasts)."></a>
 
 </details>
 
@@ -31,9 +37,9 @@ Thresholds have a second, quieter effect on any face that draws a range. A key w
 
 Use the correct unit and comparison:
 
-**1. Thresholds are in the *displayed* unit.** The value compared against your thresholds is the **live (current) reading in whatever unit the key shows**, after the °C→°F conversion, not before. So if you tick **°F**, a **Warn at** of `100` fires on a 40 °C core (which displays as 104 °F). Leave °F off and the same sensor is compared in °C. Match your numbers to the unit on the face.
+**1. Thresholds are in the *displayed* unit.** The value compared against your thresholds is the **live (current) reading in whatever unit the key shows**: with **°F** ticked, a **Warn at** of `100` typed then fires at 100 °F. Match your numbers to the unit on the face.
 
-On a key or a dial, the panel saves the unit with the numbers when you type them, so a later **°F** switch converts them instead of changing what they mean: a **Warn at** of `80` typed while the face shows °C fires at 176 °F once you tick **°F**, and a dial's range bar marks its zones there too. The Alerts title line then prints the numbers in the unit they were typed in, and on a key a note under the fields says the key converts them. Numbers saved by 1.7.1 or earlier have no saved unit and are compared in the unit the face shows until you edit one of them; that edit saves the unit they are compared in at that moment, so the numbers you did not touch keep their meaning. The saved unit covers only the exact numbers it was saved with: if you go back to 1.7.1 and change **Warn at** or **Critical at** there, this version compares the numbers in the unit the face shows, as 1.7.1 does, until you edit one of them here again.
+On a key or a dial, the panel saves the unit with the numbers when you type them, so a later **°F** switch converts them instead of changing what they mean: a **Warn at** of `80` typed while the face shows °C fires at 176 °F once you tick **°F**, and a dial's range bar marks its zones there too. The Alerts title line then prints the numbers in the unit they were typed in, and on a key a note under the fields says the key converts them. Since 1.9, numbers with a saved unit are never compared with a reading in another one: put a reading in % on a key whose limits were typed in °C, and the limits stay off, and the panel says so, until you type them again. Numbers saved by 1.7.1 or earlier have no saved unit and are compared in the unit the face shows until you edit one of them; that edit saves the unit they are compared in at that moment, so the numbers you did not touch keep their meaning. The saved unit covers only the exact numbers it was saved with: if you go back to 1.7.1 and change **Warn at** or **Critical at** there, this version compares the numbers in the unit the face shows, as 1.7.1 does, until you edit one of them here again.
 
 One exception: the shared **Data units** setting re-tiers byte and rate readings for display only. Thresholds still compare against the number HWiNFO reports, so a `12345.6 MB` reading is compared as `12345.6` while the key shows `12.3 GB` (`12.1 GiB` under Binary), and a `12000000 B/s` reading is compared as `12000000` while the key shows `96.0 Mbps`. Switching Decimal to Binary never re-arms an alert. A fixed unit under **Unit and decimals per reading**, on a key, a dial or a strip, changes the display only too: the strip's band labels show the limit in the reading's unit, and the limit is still typed in HWiNFO's. See [Data units](sensor-reading.md#advanced-shared-by-all-keys-and-dials).
 
@@ -65,7 +71,7 @@ With the box ticked, your **Warn at** / **Critical at** values become floors: th
 <a id="colors-are-global-and-colorblind-safe"></a>
 ## Alert colors
 
-Key alert palettes stay the same across themes: amber with black text for warning, red with white text for critical. Type accents and a **Custom color** text setting do not override them. Dial overview values use alert foreground colors adjusted for contrast against the row background.
+Key alert palettes stay the same across themes: amber with black text for warning, red with white text for critical. Type accents and a **Custom color** text setting do not override them. An alerting number on a dial, on one reading or in a row, uses an alert color adjusted for contrast against the background it stands on. Where the face or the row is filled instead, it has a key's alert colors.
 
 Physical recognition across devices and color-vision differences has not been established.
 
@@ -126,11 +132,11 @@ A row's numbers keep the unit they were typed in, as the first reading's do. If 
 
 The key's Alerts section has a folded **Timing** block. A key that never sets it alerts exactly as before.
 
-- **Alert after** waits that long before a level shows: Immediately, 2, 5, 10 or 30 seconds. The reading has to stay past the limit for that long; dropping back inside it, or a gap in the data, starts the wait again.
+- **Alert after** waits that long before a level shows: Immediately, 2, 5, 10 or 30 seconds. The reading has to stay past the limit for that long, and only time in which the plugin read HWiNFO counts; dropping back inside it, or a gap in the data, starts the wait again.
 - **Clear by** keeps a level up until the first reading is that far back on the safe side of the limit it crossed, so a reading sitting on the line does not flicker. Each reading's row has its own **Clear by**.
 - **Snooze lasts** (Off, 5 minutes, 15 minutes or 1 hour): while the key shows an alert, a press silences it for that long instead of doing its usual action, and a thin band along the top of the key marks the snooze. A higher level, a recovery or the end of the time ends it. When the **A press** choice includes a hold, a hold still does that action. A detail view's Back tile never snoozes.
 
-On a **dial**, thresholds and the manual bar range are additionally **unit-scoped**: rotation can put readings with different units on the same dial, so a threshold applies only to readings in the unit it was typed against (a °C warn level can never fire on a fan RPM you rotate to). That unit is the one HWiNFO reports, so if you switch HWiNFO's own temperature unit, a dial's thresholds and bar range entered before the switch stand down until you edit one of them again, even when the dial was already showing that unit through its **°F** box. Details on [Dial controls & presets](controls.md#thresholds-and-mixed-units).
+On a **dial**, thresholds and the manual bar range are additionally **unit-scoped**: rotation can put readings with different units on the same dial, so a threshold applies only to readings in the unit it was typed against (a °C warn level can never fire on a fan RPM you rotate to). If you switch HWiNFO's own temperature unit, limits typed in 1.8 or later convert and keep working. Limits saved before 1.8, and the bar's fixed ends, stand down until you edit one of them again. Details on [Dial controls & presets](controls.md#thresholds-and-mixed-units).
 
 ## Dial: separate limits, timing and snooze
 
@@ -146,10 +152,8 @@ These controls are in the dial's **Alerts** section, under the dial's own limits
 | **Clear by** | A level stays until the value is back past its limit by this amount, in the unit of the dial's limits. **Its clear by** does the same for a reading's separate limits. | 0: clears at the limit |
 | **Snooze lasts** | How long **Snooze alerts** silences a dial: 5 minutes, 15 minutes or 1 hour. | 15 minutes |
 
-**Snooze alerts** is a command, not a setting: assign it to a push or touch gesture on the **Custom** preset ([Dial controls & presets](controls.md#control-presets)), or to an [HWiNFO Control key](controls.md#the-hwinfo-control-key-action). It silences every alert the dial shows at that moment, each at its current level, and the bar or row goes back to its normal color while a thin band along the top of the dial marks the snooze. A snooze ends early when the value recovers, and a reading that goes from warning to critical alerts again. When the time is up, the next current reading ends the snooze; while HWiNFO is stale or not running, nothing alerts and the snooze waits. **End alert snooze** on a Control key ends it at once. A snoozed critical reading neither holds nor pulls the auto cycle.
+**Snooze alerts** is a command, not a setting: assign it to a push or touch gesture on the **Custom** preset ([Dial controls & presets](controls.md#control-presets)), or to an [HWiNFO Control key](controls.md#the-hwinfo-control-key-action). It silences every alert the dial shows at that moment, each at its current level, and the face or row goes back to its normal colors while a thin band along the top of the dial marks the snooze. A snooze ends early when the value recovers, and a reading that goes from warning to critical alerts again. When the time is up, the next current reading ends the snooze; while HWiNFO is stale or not running, nothing alerts and the snooze waits. **End alert snooze** on a Control key ends it at once. A snoozed critical reading neither holds nor pulls the auto cycle.
 
 Nothing here is written to settings while it runs: the wait, the recovery state and any snooze live in the plugin's memory. They survive a page or profile switch for up to 30 minutes, like pause and pin, and start fresh when the plugin restarts.
-
-On Ember, the dial's bar color sits close to the warning amber, so while a warning shows on an Ember dial whose bar is in Ember's own accent, the bar's empty track turns a muted amber too. Every other theme draws the bar as before.
 
 Older plugin versions ignore these settings: after a downgrade the dial alerts from **Warn at** and **Critical at** alone, immediately, with no snooze. A push or touch gesture set to **Snooze alerts** does what the Legacy preset does with it instead: a push resets session stats (as far as **A stats reset clears** reaches), a tap cycles the stat mode and a touch hold goes back to the current value. An HWiNFO Control key set to **Snooze alerts** or **End alert snooze** shows its alert icon.

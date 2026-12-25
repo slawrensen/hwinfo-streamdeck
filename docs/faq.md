@@ -6,7 +6,7 @@ description: Answers about requirements, data, privacy, installation and everyda
 
 For setup and source errors, see [Data sources](data-sources.md) or [Troubleshooting](troubleshooting.md).
 
-For version-specific changes, see [What's new in 1.8](whats-new-1.8.md) and [What changed in 1.7](whats-new-1.7.md).
+For version-specific changes, see [What's new in 1.9](whats-new-1.9.md), [What's new in 1.8](whats-new-1.8.md) and [What changed in 1.7](whats-new-1.7.md).
 
 ## Platform and requirements
 
@@ -47,7 +47,7 @@ If you restart HWiNFO at least every 12 hours, the free version with Shared Memo
 
 Check whether the free version's Shared Memory timer expired. It disables sharing after 12 hours of runtime. Other freezes need the [troubleshooting checks](troubleshooting.md#values-are-frozen--not-updating). For timer expiry, what you see depends on your data source:
 
-- **Auto mode** (default): the plugin detects the disabled mapping and tries the **Gadget registry**. Enable Gadget reporting and select its readings, or link each reading to its Gadget counterpart under **Advanced > Reading links** ([reading links](data-sources.md#link-readings-across-providers)). Without links, a saved Shared Memory selection is missing on Gadget.
+- **Auto mode** (default): the plugin detects the disabled mapping and tries the **Gadget registry**. Enable Gadget reporting and select its readings, or link each reading to its Gadget counterpart under **Advanced > Reading links** ([reading links](data-sources.md#link-readings-across-providers)). Without links, a key saved on Shared Memory shows `Shared Memory / is off` while the plugin reads Gadget.
 - **Shared Memory only mode**: no fallback; keys show `Shared Memory / is off` until you re-enable Shared Memory Support in HWiNFO (Settings → Shared Memory Support) or restart HWiNFO.
 
 After the timer expires:
@@ -56,7 +56,7 @@ After the timer expires:
 2. Enable **Gadget reporting** on the sensors you use, then explicitly [link each reading](data-sources.md#link-readings-across-providers) so its selection survives a provider change.
 3. Buy [HWiNFO Pro](https://www.hwinfo.com/licenses/) to remove the limit entirely.
 
-> Since 1.7, Shared Memory shows **Not updating / check sharing** after about 15 seconds without an advancing producer timestamp or observed value evidence. Gadget has no producer timestamp: before its first observed change, or after 15 seconds without another, it shows **Age unknown / check Gadget**. A steady registry value does not prove that HWiNFO stopped.
+> Since 1.7, Shared Memory shows **Not updating / check sharing** after about 15 seconds without an advancing producer timestamp or observed value evidence, or longer when HWiNFO is set to update less often (since 1.9). Gadget has no producer timestamp: before its first observed change, or after 15 seconds without another, it shows **Age unknown / check Gadget**. A steady registry value does not prove that HWiNFO stopped.
 
 ## Data sources
 
@@ -91,18 +91,18 @@ They're two different things:
 
 ### Why do my sparklines fill in slowly when a graph starts from empty?
 
-The line holds 36 samples. Collection continues for subscribed readings while a Sensor Reading key or Sensor Dial is visible anywhere. HWiNFO Control keys do not keep polling alive. With no reading action visible, polling stops and the samples stay in memory; returning can append to them. The line is spaced by samples, so it does not measure the duration of that pause.
+With **Time window** on **Recent samples**, the default, the line holds 36 samples. A window of 1, 5 or 15 minutes draws by time instead ([Time window](sensor-reading.md#time-window)). Collection continues for subscribed readings while a Sensor Reading key or Sensor Dial is visible anywhere. HWiNFO Control keys do not keep polling alive. With no reading action visible, polling stops and the samples stay in memory; returning can append to them. A **Recent samples** line is spaced by samples, so it does not measure the duration of that pause.
 
 Since 1.7, the plugin collects subsecond value changes as well as advancing producer timestamps. It does not count repeated held frames. How quickly the line fills depends on HWiNFO, the plugin's poll interval and the observed changes. With one accepted point every two seconds, 36 samples take about 72 seconds.
 
-A skipped read, missing or non-finite reading, stale data (once the 15-second window opens), source transition or native-unit/type change clears the affected segment. A poll-interval change clears all segments; a pairing edit clears only a segment whose saved key now stands for a different measurement. A plugin restart also starts fresh. See [collection rules](data-sources.md#freshness-and-local-history).
+A missing or non-finite reading, stale data (once the key shows **Not updating** or **Age unknown**), a source transition or a native-unit/type change clears the affected segment. A read the plugin has to skip because HWiNFO is busy keeps the samples and adds none for the miss. A poll-interval change clears every **Recent samples** line; a pairing edit clears only a segment whose saved key now stands for a different measurement. A plugin restart also starts fresh. See [collection rules](data-sources.md#freshness-and-local-history).
 
 Two more sparkline behaviors:
 
 - Toggling **°C/°F** no longer resets the graph: it stores native values and just relabels.
-- A **frozen** HWiNFO holds the line's last shape for up to 15 seconds instead of flattening it. Once the key reports **Not updating** the line is cleared, and it restarts when data resumes.
+- A **frozen** HWiNFO holds the line's last shape until the key reports **Not updating**, usually after 15 seconds, instead of flattening it. Then the line is cleared, and it restarts when data resumes.
 
-Changing the plugin's **Read every** interval (Advanced, Connection) *does* clear the line: the history is index-spaced, not time-stamped, so it does not preserve elapsed time across a cadence change.
+Changing the plugin's **Read every** interval (Advanced, Connection) *does* clear a **Recent samples** line: its history is index-spaced, not time-stamped. A **Time window** of 1, 5 or 15 minutes keeps its line.
 
 ## Performance and resource use
 
@@ -110,9 +110,10 @@ Changing the plugin's **Read every** interval (Advanced, Connection) *does* clea
 
 [PERF.md](https://github.com/slawrensen/hwinfo-streamdeck/blob/main/PERF.md) records the build, hardware, harness and conditions for measurements. These are recorded results from live pages at a one-second poll, not a guarantee for another build or machine:
 
-- **CPU:** 0.21% of one core over a 106.7-hour field run of 1.7.1 on my + XL.
-- **Memory:** 45 to 53 MB RSS over the 24-hour 1.7.0 soak, and 64.4 to 64.9 MB private bytes in the 1.7.1 runs, flat across the soaks. PERF.md carries the measured slopes.
-- These are 1.7.x figures. 1.8 keeps timed history for time windows and strip graphs, capped at 2 MiB plus a separate 768 KiB for Group and Ambient strip graphs. A bench comparison of the 1.8 candidate's plugin process with 1.7.1 under a mock Stream Deck app (PERF.md, "memory follow-up", 2026-10-25) measured 0.25% of one core against 0.21% on a deck with live HWiNFO readings, and 64.3 MB private bytes against 67.0 MB with a full 15-minute time window. A 48-hour soak of the 1.8 plugin on my decks logged no warnings or errors and held 184 to 185 handles, at 0.22% of one core and 64.7 to 68.0 MB private bytes in hourly means (PERF.md, 2026-11-11). Under the same mock app, a strip showing a Group or Ambient graph held about 99 MB private bytes before a fix in 1.8 and about 71 MB after it, at 0.48% of one core against 0.30% (PERF.md, 2026-10-27).
+- **CPU:** 0.22% of one core over a 48-hour run of 1.8 on my + XL and a 15-key Stream Deck (PERF.md, 2026-11-11).
+- **Memory:** 64.7 to 68.0 MB private bytes in that run, in hourly means.
+- **1.9:** the same as 1.8.0, measured side by side under a mock Stream Deck app: 0.24% of one core with 36 keys and six dials (PERF.md, 2026-12-24).
+- **Graphs over time:** the history behind time windows and strip graphs is capped at 2 MiB, plus 768 KiB for Group and Ambient strip graphs. Under the same mock app, a deck with a full 15-minute time window held 64.3 MB private bytes against 67.0 MB on 1.7.1 (PERF.md, 2026-10-25), and a strip with a Group or Ambient graph about 71 MB at 0.48% of one core (PERF.md, 2026-10-27).
 
 Source choice and the number of ticked Gadget readings affect scan cost. Visible keys add rendering work. With no Sensor Reading key or Sensor Dial visible, source polling stops and no source reads happen; the process still maintains its Stream Deck connection.
 
@@ -145,7 +146,7 @@ With **Graph under the value** set to **Bar** or **Ring**, those same thresholds
 
 Alerts always track the **live** value (not the displayed stat: a key showing MAX still colors by the current reading). By default higher is worse; tick **Alerts → Alert when the value drops to or below these numbers** to flip the comparison (for fan RPM, free disk space, etc.).
 
-On a **dial**, the alert colors the range-bar fill instead of the whole face; the touchscreen slot is too small for a full field flip. Once you set thresholds, the bar's track also marks the warn and critical bands in dimmed amber and red, so you can see where the trip points sit before the value reaches them. The two **Overview** views (two rows and three rows) have no range bar: there an alerting row shows its **value** in the alert color instead. See [Sensor Dial](sensor-dial.md).
+On a **dial**, the alert colors the number and the range bar's fill, and the rest of the face keeps its theme. On **Ember**, on the **Clear** background, and where a color you chose for the numbers sits close to amber or red, the face or the row is filled like a key's alert face instead. Once you set thresholds, the bar's track also marks the warn and critical bands in dimmed amber and red, so you can see where the trip points sit before the value reaches them. The two **Overview** views (two rows and three rows) have no range bar: there an alerting row shows its **value** in the alert color. See [Sensor Dial](sensor-dial.md).
 
 To disable an alert, clear **Warn at** and **Critical at**. Key alert palettes stay the same across themes. Physical recognition across displays and color-vision differences remains unverified.
 
@@ -157,7 +158,7 @@ Under **Legacy**, push the dial. Under **Elite**, hold the push for half a secon
 
 ### Why isn't "Default" the same as Void?
 
-"Default" (called *Deck default* before this release) isn't a theme; it's a **link**. It means "this key follows whatever the shared theme is set to," which you set under **Advanced → Shared defaults → Theme**. It happens to *resolve* to Void on a fresh install because Void is the default shared theme, but they're not the same choice:
+"Default" (called *Deck default* before 1.7) isn't a theme; it's a **link**. It means "this key follows whatever the shared theme is set to," which you set under **Advanced → Shared defaults → Theme**. It happens to *resolve* to Void on a fresh install because Void is the default shared theme, but they're not the same choice:
 
 - Pick the **Void** chip → this key is pinned to Void forever, even if you later change the shared theme.
 - Pick the **Default** chip → this key changes whenever you change the shared theme.
@@ -201,7 +202,11 @@ Yes. The free version has the Shared Memory limit described above; [HWiNFO Pro](
 
 ### Do keys survive reboots, HWiNFO restarts, or reordering sensors in HWiNFO?
 
-Yes. On Shared Memory a key stores HWiNFO's **stable identity** for the reading (`sensor-id : instance : reading-id`), not a position in a list; on the Gadget registry, which carries no ids, it stores the source name and reading label as HWiNFO writes them. Unique Gadget names keep working across restarts and reordering. Two ticked Gadget readings that share a source name and label are both withheld while both are ticked (in HWiNFO, untick or relabel the one your key should not show, and the other comes back on its own), and most Gadget selections saved by 1.6.0 keep working after the 1.7 upgrade; see the [identity limits](data-sources.md#enabling-gadget-reporting) for the ones that need a reselection. If a saved sensor genuinely disappears (hardware/driver change, a renamed sensor profile, or a source or reading renamed in HWiNFO while on the Gadget source), the key shows `Sensor missing / pick again`: reopen its settings and pick it again.
+Yes. On Shared Memory a key stores HWiNFO's **stable identity** for the reading (`sensor-id : instance : reading-id`), not a position in a list; on the Gadget registry, which carries no ids, it stores the source name and reading label as HWiNFO writes them. Unique Gadget names keep working across restarts and reordering. Two ticked Gadget readings that share a source name and label are both withheld while both are ticked (in HWiNFO, untick or relabel the one your key should not show, and the other comes back on its own), and most Gadget selections saved by 1.6.0 keep working after the 1.7 upgrade; see the [identity limits](data-sources.md#enabling-gadget-reporting) for the ones that need a reselection. If a saved sensor genuinely disappears (hardware/driver change, a renamed sensor profile, or a source or reading renamed in HWiNFO while on the Gadget source), the key shows `Sensor missing` and its settings name the reading. The next answer says what to do then.
+
+### I replaced my graphics card. Do I have to set up every key again?
+
+Not on Shared Memory, where the settings offer the new card's reading. Open the settings of one key that says **Sensor missing** and press **Show this instead** beside it: it then shows wherever the old one was saved ([how it works](data-sources.md#replace-a-reading-hwinfo-no-longer-lists)). Do that once for each missing reading. On Gadget, or where nothing is offered, pick the reading again.
 
 ### Can I use Stream Deck + dials without HWiNFO Pro?
 

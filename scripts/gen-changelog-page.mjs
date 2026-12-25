@@ -17,13 +17,13 @@ const body = src.replace(/^#\s+Changelog\s*\n+/, "").trimEnd();
 const page = `---
 title: Changelog
 nav_order: 12
+# Generated from the repo's CHANGELOG.md: npm run changelog:page
 ---
 
 The release history. Download any tagged version as a
 \`.streamDeckPlugin\` from the
 [GitHub releases](https://github.com/slawrensen/hwinfo-streamdeck/releases)
-page. Generated from the repo's \`CHANGELOG.md\`; do not edit this page by
-hand.
+page.
 
 ${body}
 `;

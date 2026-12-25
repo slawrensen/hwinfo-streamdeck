@@ -40,7 +40,8 @@ import { besideOf, SLICE_W, spreadCells, type PaneExtent, type SpreadCell } from
 import { endText } from "./scale";
 import { bandsOpenUpward, extentOf, toNative } from "./graph";
 import { bandEdge, CellPaths, fillOf, ownBands, tidyRungs, windowWords } from "./patterned";
-import { fitNameRung, nameRungs, READOUT_OVERFLOW } from "./readout";
+import { readingNameOf } from "./names";
+import { fitNameRung, nameRungs, READOUT_OVERFLOW, wordSizeFor } from "./readout";
 import type { PaneFrame, SceneBuilder, SeriesDraw } from "./scene";
 
 /** The largest and smallest value size: 43 px puts the digits' cap height
@@ -75,6 +76,9 @@ const METER_SCREEN_SIZE = 11;
 export const METER_SCALE_SIZE = 12;
 export const METER_VALUE_BASELINE = 56;
 export const METER_UNIT_SIZE = 14;
+/** A status word in the number's place, smaller where it would leave its
+ * slot (wordSizeFor). */
+export const METER_WORD_SIZE = 18;
 export const METER_BAR_Y = 63;
 export const METER_BAR_H = 8;
 export const METER_RANGE_Y = 77;
@@ -190,7 +194,7 @@ export function metersStyle(b: SceneBuilder, f: PaneFrame, draws: readonly Serie
 	if (shown.length === 0) return;
 	const cells = spreadCells(f.extent, shown.length, "last", present);
 	const fahrenheit = b.measure.fahrenheit;
-	const peers = shown.map((d) => d.input.name || d.input.key);
+	const peers = shown.map((d) => readingNameOf(d.input));
 	const values = shown.map((d) => b.readoutValue(f, d));
 	const texts: MeterText[] = shown.map((d, i) => {
 		const v = values[i];
@@ -261,7 +265,7 @@ export function metersStyle(b: SceneBuilder, f: PaneFrame, draws: readonly Serie
 			// name steps down to 12 px rather than lose the word that tells it
 			// apart.
 			const size = said === undefined || room !== null ? METER_NAME_SIZE : 12;
-			const name = fitNameRung(tidyRungs(nameRungs(d.input.name || d.input.key, peers)), size, nameRight - nameLeft);
+			const name = fitNameRung(tidyRungs(nameRungs(readingNameOf(d.input), peers)), size, nameRight - nameLeft);
 			if (name !== "") b.inkText(nameLeft, METER_NAME_BASELINE, "start", size, 600, t0.label, name);
 		}
 		// The value, right-aligned, its unit beside it.
@@ -284,7 +288,8 @@ export function metersStyle(b: SceneBuilder, f: PaneFrame, draws: readonly Serie
 			const end = inkEnd + Math.max(0, span.advance - span.right);
 			b.inkText(end, METER_VALUE_BASELINE, "end", valueSize, 700, color, valueText);
 		} else {
-			b.inkText(valueRight, METER_VALUE_BASELINE, "end", 18, 600, t0.unit, text.word ?? "no data");
+			const word = text.word ?? "no data";
+			b.inkText(valueRight, METER_VALUE_BASELINE, "end", wordSizeFor(word, METER_WORD_SIZE, valueRight - (cell.slotX0 + METER_PAD)), 600, t0.unit, word);
 		}
 		// Where the cell leaves room beside the number: its window as a line on
 		// the bar's own scale, so a wobble keeps the size it has on the bar.
@@ -297,7 +302,7 @@ export function metersStyle(b: SceneBuilder, f: PaneFrame, draws: readonly Serie
 		if (e !== null) {
 			const x0 = xOf(e.lo);
 			const x1 = Math.max(x0 + 1, xOf(e.hi));
-			const range = d.input.state === "stale" ? mixToward(t0.label, b.look.surface, 0.6) : mixToward(t0.label, b.look.surface, 0.3);
+			const range = mixToward(t0.label, b.look.surface, d.input.state === "ok" ? 0.3 : 0.6);
 			if (clear) backs.add(`fill="${b.look.palette.track}"`, x0 - 1, METER_RANGE_Y - 4, x1 - x0 + 2, 9);
 			bars.add(fillOf(range), x0, METER_RANGE_Y, x1 - x0, 2);
 			bars.add(fillOf(range), x0, METER_RANGE_Y - 3, 1, 8);

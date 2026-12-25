@@ -16,6 +16,7 @@ import { dialGalleryFixture } from "./lib/dial-gallery";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const out = path.resolve(process.argv[2] ?? path.join(root, "docs/assets/img"));
 const version = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).version;
+// A board says what it shows. What it was drawn from stands in the record below.
 mkdirSync(out, { recursive: true });
 const globals = { theme: "void", textMode: "theme", typeAccents: "off" };
 applyGlobalThemeSettings(globals);
@@ -49,11 +50,10 @@ for (const [row, view] of ["overview", "tworow"].entries()) {
 	const withoutFills = (svg) => svg.replace(/fill="#[\da-f]{6}"/gi, 'fill="COLOR"');
 	assert.equal(withoutFills(outputs[0]), withoutFills(outputs[1]));
 }
-await save("dial-reading-colors-1.7.png", board(1340, 884,
-	text(40, 43, 28, "Individual reading colors") + text(1300, 42, 18, `HWiNFO Sensors ${version}`, "#A7AFBE").replace('x="1300"', 'x="1300" text-anchor="end"') +
+await save("dial-reading-colors-1.7.png", board(1340, 838,
+	text(40, 43, 28, "Individual reading colors") +
 	text(40, 79, 20, "The same readings, values and layouts. Only the number colors change.", "#A7AFBE") +
-	text(40, 132, 23, "Automatic") + text(700, 132, 23, "Individual colors") +
-	text(40, 842, 18, "Production renderer with fixed sample data. Void theme · Text: Theme · Type accents: Off", "#A7AFBE")), layers,
+	text(40, 132, 23, "Automatic") + text(700, 132, 23, "Individual colors")), layers,
 	{ kind: "production-renderer board", source: "src/actions/sensor-dial.ts: composeDialSvg", sampleData: true, globals, scenarios, validation: "SVGs match exactly after removing hexadecimal fill colors." });
 
 const fixture = dialGalleryFixture("overview");
@@ -63,14 +63,14 @@ const statusItems = [
 	{ title: "Gadget freshness unknown", detail: "Check HWiNFO and Gadget reporting.", status: { state: "stale", snapshot: fixture.snapshot, source: "gadget", staleForMs: 20_000 } }
 ];
 const statusLayers = [];
-let statusText = text(40, 44, 28, "When the source needs attention") + text(40, 78, 19, `HWiNFO Sensors ${version} · Production status screens · Sample scenarios`, "#A7AFBE");
+let statusText = text(40, 44, 28, "When the source needs attention");
 for (const [i, { title, detail, status }] of statusItems.entries()) {
 	const x = 40 + i * 440;
-	statusText += text(x, 130, 22, title) + text(x, 164, 17, detail, "#A7AFBE");
-	statusLayers.push({ input: await raster(renderStatusKey(statusScreen(status)), 240, 240), left: x + 80, top: 195 });
-	statusLayers.push({ input: await raster(composeDialSvg(fixture.state, status, fixture.historyOf), 400, 200), left: x, top: 459 });
+	statusText += text(x, 96, 22, title) + text(x, 130, 17, detail, "#A7AFBE");
+	statusLayers.push({ input: await raster(renderStatusKey(statusScreen(status)), 240, 240), left: x + 80, top: 161 });
+	statusLayers.push({ input: await raster(composeDialSvg(fixture.state, status, fixture.historyOf), 400, 200), left: x, top: 425 });
 }
-await save("reading-status-1.7.png", board(1360, 704, statusText), statusLayers,
+await save("reading-status-1.7.png", board(1360, 665, statusText), statusLayers,
 	{ kind: "production-renderer board", source: ["src/ui/state-screens.ts: statusScreen", "src/ui/key-renderer.ts: renderStatusKey", "src/actions/sensor-dial.ts: composeDialSvg"], sampleData: true, globals, scenarios: statusItems.map(({ title, status }) => ({ title, state: status.state, reason: status.reason, source: status.source, staleForMs: status.staleForMs })) });
 
 writeFileSync(path.join(out, "renderer-images-1.7.provenance.json"), `${JSON.stringify({ version, command: "npx tsx scripts/docs-v17-images.mjs", note: "Boards use fixed sample data and the production renderers without any art or color overrides. They are not physical hardware captures.", assets }, null, "\t")}\n`);

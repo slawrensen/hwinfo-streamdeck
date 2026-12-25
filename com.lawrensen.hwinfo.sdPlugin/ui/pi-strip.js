@@ -185,12 +185,9 @@
 		limits: () => T("pi.strip.styleEventsLimits", "Events · Yes/No or readings with limits"),
 		units: () => T("pi.strip.styleCompareUnits", "Compare · readings in one unit")
 	};
-	/** A rule pane's rule as shown (a new one when the pane has none: an
-	 * Ambient pane takes every reading in its first reading's unit). */
-	const ruleOf = (p) => {
-		if (p.group === null || p.group === undefined) p.group = p.style === "ambient" ? model.NEW_AMBIENT(readingOf(p.series[0]?.key ?? "").unit) : model.NEW_GROUP();
-		return p.group;
-	};
+	/** A rule pane's rule as shown: what the strip draws when the pane has
+	 * none (model.ruleOf). */
+	const ruleOf = (p) => (p.group ??= model.ruleOf(p));
 	/** The units of this PC's readings with their counts, from the panel's
 	 * sensor list, in first-seen order (a Unit rule's choices). */
 	const unitChoices = () => {
@@ -259,8 +256,19 @@
 	const liveLayout = () => (live() && st.group.config.layout === "split" ? "split" : "whole");
 	/** A running strip, shown and edited in place. */
 	const editing = () => live() && !leaving && working !== null;
+	/** This dial holds a copy of a strip that other dials on this deck are
+	 * still in (it left, or a pasted copy waits for its choice). No strip is
+	 * made here meanwhile (the plugin refuses it): the panel shows the line
+	 * that ends in Rejoin, or the choice.
+	 * The plugin's word that the strip runs counts too: while a page
+	 * changes, the dials on screen can hide a member it still has. */
+	const heldBeside = (state = st) => model.besideColumns(state).length > 0 || (state?.self?.joined === false && typeof state.self.groupId === "string" && state.group?.live === true);
+	/** This dial holds a different copy of a strip setup (pasted, or from a
+	 * copied profile) and its question waits: Keep the strip's setup or Use
+	 * this dial's copy comes before any layout. */
+	const copyWaits = (state = st) => isDoc(state?.self?.foreign);
 	/** A strip being made: a layout chosen on a dial with no running strip. */
-	const making = () => st !== null && st.device?.strip === true && !live() && newLayout !== null;
+	const making = () => st !== null && st.device?.strip === true && !live() && newLayout !== null && !heldBeside() && !copyWaits();
 	/** This dial left a strip that still runs on this deck, and holds that
 	 * strip's own copy (not a different one): a layout chosen here rejoins. */
 	const leftLive = () => st !== null && st.self?.joined === false && typeof st.self?.groupId === "string" && st.self.foreign === null && st.group?.live === true;
@@ -272,13 +280,15 @@
 		else {
 			leaving = false;
 			leaveOwed = false;
-			choice = rejoinLayout ?? newLayout ?? "independent";
+			// Beside its running strip no strip is made here: the radio stays on
+			// Independent dials, where the line that ends in Rejoin shows.
+			choice = rejoinLayout ?? (heldBeside() || copyWaits() ? null : newLayout) ?? "independent";
 		}
 	}
 
 	function readingOf(key) {
 		const entry = hw.pickers?.treeEntryOf(key) ?? null;
-		return entry === null ? { key, label: key, unit: undefined, source: "", found: false } : { key, label: entry.reading.label, unit: entry.reading.unit ?? "", source: entry.group.name, found: true };
+		return entry === null ? { key, label: hw.model.lostName(hw.state.settings, key), unit: undefined, source: "", found: false } : { key, label: entry.reading.label, unit: entry.reading.unit ?? "", source: entry.group.name, found: true };
 	}
 
 	/** The units a pane's Scale from and Scale to speak for: each drawn
@@ -441,7 +451,15 @@
 		}
 		// A new-strip draft remembered from another dial's panel (or this one
 		// before a reload) is taken over once.
-		if (!memoAdopted && !live() && isDoc(p.draft) && p.device?.strip === true) {
+		// Not on a dial that holds a copy of a strip still running here: that
+		// panel shows Rejoin (or the choice). The draft is left as it is: it
+		// is the deck's, and another dial's panel may be making it.
+		const noStripHere = heldBeside(p) || copyWaits(p);
+		// A draft this dial's own panel left with the plugin before (it shows
+		// as the preview) goes: nothing is made here, and it would draw over
+		// the strip once this dial is back.
+		if (!live() && noStripHere && !draftSent && p.preview?.kind === "draft") ask({ draft: null });
+		if (!memoAdopted && !live() && isDoc(p.draft) && p.device?.strip === true && !noStripHere) {
 			newLayout = p.draft.layout === "split" ? "split" : "whole";
 			const patch = Array.isArray(p.draft.patch) ? p.draft.patch : [];
 			make = patch.length > 0 ? { patch } : null;
@@ -900,15 +918,6 @@
 	function slotsBlock() {
 		const missing = st.slots.filter((s) => s.state === "none").map((s) => s.column);
 		if (missing.length > 0) return `${dialList(missing)} ${missing.length === 1 ? "needs" : "need"} a Sensor Dial before this layout can be made. Drag one there in the Stream Deck app.`;
-		// Dials still in the strip this dial left: no new strip takes them
-		// (the plugin refuses it); Rejoin brings this dial back to them. A
-		// pasted copy on this dial waits for its choice first: until then
-		// there is no Rejoin, and the choice is what shows.
-		const stayed = model.stayedColumns(st, true);
-		if (stayed.length > 0) {
-			const what = `${dialList(stayed)} ${stayed.length === 1 ? "is" : "are"} still in the strip this dial left.`;
-			return isDoc(st.self.foreign) ? `${what} Choose Keep the strip's setup or Use this dial's copy first.` : `${what} Choose Independent dials, then Rejoin.`;
-		}
 		const taken = st.slots.filter((s) => s.state === "other" && !take.has(s.column)).map((s) => s.column);
 		if (taken.length > 0) return `${dialList(taken)} ${taken.length === 1 ? "is" : "are"} in another strip. Tick Include beside the dials to move ${taken.length === 1 ? "it" : "them"} here.`;
 		return null;
@@ -969,11 +978,22 @@
 		// While a leave or a rejoin is on its way the layout waits for its answer.
 		const radioHadFocus = ui.radios.includes(document.activeElement);
 		const waiting = leaving || pending?.op === "leave" || rejoinLayout !== null;
+		// A pasted copy that waits for its choice holds every other layout,
+		// and so does a dial beside its running strip that a layout cannot
+		// bring back.
+		// A member of a running strip keeps its layouts: it can still leave.
+		const choiceFirst = strip && st !== null && !live() && (copyWaits() || (heldBeside() && !leftLive()));
 		for (const r of ui.radios) {
-			r.disabled = !strip || st === null || waiting;
+			r.disabled = !strip || st === null || waiting || (choiceFirst && r.value !== choice);
+			const why = r.disabled && choiceFirst && copyWaits() ? T("pi.strip.choiceFirst", "Choose Keep the strip's setup or Use this dial's copy first.") : "";
+			const label = r.closest("label");
+			if (label !== null && label.title !== why) label.title = why;
 			const on = r.value === choice;
 			if (r.checked !== on) r.checked = on;
 		}
+		// A layout that had focus and now waits for the choice hands it to
+		// the layout shown.
+		if (choiceFirst && radioHadFocus && document.activeElement?.disabled !== false) ui.radios.find((r) => r.checked && !r.disabled)?.focus({ preventScroll: true });
 		// Focus that a disabled radio dropped comes back once it answers.
 		if (waiting && radioHadFocus) radioFocusOwed = true;
 		else if (!waiting && radioFocusOwed) {
@@ -1002,6 +1022,10 @@
 		// line (renderStart) keeps the focus it had.
 		if (had === ui.start && document.activeElement !== ui.start && drawn(ui.start)) ui.start.focus({ preventScroll: true });
 		handFocus(had);
+		// A control of a strip being made that had focus and went because
+		// the strip this dial left runs again, or a copy waits: focus goes
+		// to Rejoin, else to the layout shown.
+		if (had !== null && hiddenNow(had) && !live() && (heldBeside() || copyWaits()) && (document.activeElement === null || document.activeElement === document.body)) (drawn(ui.rejoin) ? ui.rejoin : ui.radios.find((r) => r.checked && !r.disabled))?.focus({ preventScroll: true });
 		hw.scheduleRender(); // the fold summary
 	}
 
@@ -1331,7 +1355,9 @@
 	function renderRestore(strip, self) {
 		const active = document.activeElement;
 		const hadFocus = active !== null && ui.restore.contains(active);
-		const on = strip && choice === "independent" && self.joined !== true && isDoc(st?.group) && self.foreign === null;
+		// A dial whose place on the deck is not known yet has no number to
+		// name and none to send: the line waits for it.
+		const on = strip && choice === "independent" && self.joined !== true && isDoc(st?.group) && self.foreign === null && self.column >= 0;
 		showEl(ui.restore, on);
 		const buttons = [ui.rejoin, ui.leaveAll, ui.restoreAll];
 		if (on) {
@@ -1397,7 +1423,7 @@
 	function screenNames(list) {
 		const fahrenheit = isDoc(st?.group?.config) && st.group.config.fahrenheit === true;
 		const config = shownConfig ?? st?.group?.config;
-		return list.map((screen) => model.screenNameOf(screen, working !== null && working.screenId === screen.id ? working.panes[0] : model.screenPaneOf(config, screen.index), { readingOf, fahrenheit }));
+		return list.map((screen) => model.screenNameOf(screen, working !== null && working.screenId === screen.id ? working.panes[0] : model.screenPaneOf(config, screen.index), { readingOf, fahrenheit, groups: hw.state.tree?.groups }));
 	}
 
 	/**
@@ -1588,7 +1614,7 @@
 			if (pane.view.value !== rule.view) pane.view.value = rule.view;
 			if (pane.from.value !== rule.from) pane.from.value = rule.from;
 			if ((freshScreen || document.activeElement !== pane.filter) && pane.filter.value !== (rule.filter ?? "")) pane.filter.value = rule.filter ?? "";
-			if (rule.from === "unit") renderUnits(pane, rule.unit ?? "°C");
+			if (rule.from === "unit") renderUnits(pane, model.ruleUnitIn(rule, hw.state.tree?.groups));
 		}
 		if (pane.readout.value !== p.readout) pane.readout.value = p.readout;
 		if (pane.look.value !== p.look) pane.look.value = p.look;
@@ -1718,7 +1744,7 @@
 			li.dataset.drawn = rows[at].drawn ? "true" : "false";
 			const text = document.createElement("span");
 			text.className = "hw-strip-reading-text";
-			text.textContent = r.found ? `${r.label} · ${r.unit === "" ? "no unit" : model.displayUnit(r.unit, false)}` : "Saved reading (not in HWiNFO's list now)";
+			text.textContent = r.found ? `${r.label} · ${r.unit === "" ? "no unit" : model.displayUnit(r.unit, false)}` : `${r.label} (not in HWiNFO's list now)`;
 			text.title = r.found ? `${r.label} · ${r.source}` : r.key;
 			li.appendChild(text);
 			if (!rows[at].drawn) {
@@ -1734,7 +1760,7 @@
 			remove.dataset.key = r.key;
 			remove.dataset.pane = String(pane.index);
 			remove.textContent = "×";
-			remove.setAttribute("aria-label", `Remove ${r.found ? r.label : "this reading"} (number ${at + 1})`);
+			remove.setAttribute("aria-label", `Remove ${r.label} (number ${at + 1})`);
 			li.appendChild(remove);
 			frag.appendChild(li);
 		});
@@ -1828,7 +1854,7 @@
 				const r = readingOf(s.key);
 				const option = document.createElement("option");
 				option.value = s.key;
-				option.textContent = r.found ? r.label : "Saved reading";
+				option.textContent = r.label;
 				select.appendChild(option);
 			}
 			select.value = band.key;
@@ -1898,7 +1924,7 @@
 	 * another strip keeps the list until a layout is chosen, where the line
 	 * and the note say what it takes. */
 	function listFits() {
-		if (declined || justMade || leftLive() || model.stayedColumns(st, true).length > 0) return false;
+		if (declined || justMade || leftLive() || heldBeside()) return false;
 		if (newLayout === "whole") return true;
 		return newLayout === null && !isDoc(st.group) && slotsBlock() === null;
 	}
@@ -2077,7 +2103,7 @@
 	 * reading only; an Equal split this PC's pairs, then Choose each half. */
 	function startOptions() {
 		if (newLayout === "split") return [...(splitStarts() ?? []).map((s) => ({ id: s.id, name: s.name })), { id: "own", name: T("pi.strip.startOwn", "Choose each half") }];
-		const listed = !justMade && !leftLive() && model.stayedColumns(st, true).length === 0 && (newStripScreens()?.length ?? 0) > 0;
+		const listed = !justMade && !leftLive() && !heldBeside() && (newStripScreens()?.length ?? 0) > 0;
 		return [...(listed ? [{ id: "screens", name: T("pi.strip.startScreens", "Screens for this PC") }] : []), { id: "one", name: T("pi.strip.oneReadingOnly", "One reading only") }];
 	}
 	const startNow = () => (newLayout === "split" ? splitNow(splitStarts() ?? []) : proposal !== null && !proposal.running ? "screens" : "one");
@@ -2164,7 +2190,7 @@
 		if (ops === null || ops.length === 0) return null;
 		const risk = model.fillRisk(config, splitStarts() ?? []);
 		const fahrenheit = isDoc(config) && config.fahrenheit === true;
-		return { start, ops, rev: shownRev, asks: model.fillAsk(config, risk, start, { readingOf, fahrenheit }) };
+		return { start, ops, rev: shownRev, asks: model.fillAsk(config, risk, start, { readingOf, fahrenheit, groups: hw.state.tree?.groups }) };
 	}
 
 	/** Use over a half a person made: the question under the preview, Cancel
@@ -2526,6 +2552,9 @@
 				}
 				return render();
 			}
+			// A pasted copy beside its strip waits for its choice (the radios
+			// say so, render): no strip is made over it.
+			if (copyWaits() || (value !== "independent" && heldBeside())) return render();
 			newLayout = value === "independent" ? null : value;
 			if (newLayout !== "whole") make = null;
 			if (newLayout === null) {
@@ -2565,6 +2594,15 @@
 		if (working !== null && working.screenId !== id) show(shownConfig ?? st.group.config, shownRev);
 		render();
 	}
+
+	// Under the header, a missing reading's "Pick another": where the screen
+	// on the strip does not draw it, the first one that does is shown.
+	hw.on("pick", (key) => {
+		if (!screensOn()) return;
+		const { panes, screens: more } = shownConfig ?? st.group.config;
+		const holding = screenList().filter(({ index }) => hw.model.paneHolds(index === 0 ? panes?.[0] : more?.[index - 1], key));
+		if (holding.length > 0 && !holding.some(({ id }) => id === viewId())) showScreen(holding[0].id);
+	});
 
 	const spokenName = (list, index) => screenNames(list)[index] ?? "";
 
@@ -2678,7 +2716,7 @@
 		disarmRemove();
 		// Named as the list names it (screenNames): a unit rule in the unit the strip shows.
 		const fahrenheit = isDoc(st?.group?.config) && st.group.config.fahrenheit === true;
-		const auto = model.screenNameOf({ ...screen, name: "" }, model.screenPaneOf(shownConfig ?? st.group.config, index), { readingOf, fahrenheit });
+		const auto = model.screenNameOf({ ...screen, name: "" }, model.screenPaneOf(shownConfig ?? st.group.config, index), { readingOf, fahrenheit, groups: hw.state.tree?.groups });
 		const input = ui.screenName;
 		input.value = screen.name;
 		input.dataset.original = screen.name;
@@ -2870,6 +2908,8 @@
 			change((w) => {
 				const from = at(w).style;
 				at(w).style = pane.style.value;
+				// Switched to Ambient here, a graph starts on its first reading's unit.
+				if (pane.style.value === "ambient") at(w).group ??= model.NEW_AMBIENT(readingOf(at(w).series[0]?.key ?? "").unit);
 				if (model.isRuleStyle(pane.style.value)) ruleOf(at(w));
 				// Events starts on 15 minutes, where throttling shows its pattern.
 				if (pane.style.value === "events" && from !== "events") model.startEvents(w, at(w), screenList().length);
@@ -3195,6 +3235,9 @@
 	}
 	/** Make the strip, with the screens ticked if Build's list is on show. */
 	function makeStrip() {
+		// A press that began before the plugin said this dial is beside its
+		// running strip, or holds a copy that waits, makes nothing.
+		if (!live() && (heldBeside() || copyWaits())) return render();
 		resultNote = null;
 		const layout = newLayout ?? "whole";
 		const patch = proposal !== null ? newStripOps(proposal) : (make?.patch ?? []);

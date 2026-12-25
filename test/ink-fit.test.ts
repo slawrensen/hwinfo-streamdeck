@@ -8,13 +8,18 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { composeDialSvg } from "../src/actions/sensor-dial";
 import { compose } from "../src/actions/sensor-reading";
+import { composeChunkFace, type DetailFaceContext } from "../src/detail/detail-faces";
+import type { DeviceDetailState } from "../src/detail/navigation";
 import type { Reading, SensorSnapshot } from "../src/hwinfo/types";
+import { SessionStatsStore } from "../src/stats";
 import { setFaceFont } from "../src/ui/face-font";
 import { renderDetailTitleKey } from "../src/ui/detail-renderer";
 import { footerFits, renderDial, renderDialOverview, renderDialTwoRow, wideValueFit } from "../src/ui/dial-renderer";
 import { renderDualKey, renderQuadKey, renderReadingKey, renderStatusKey, renderTripleKey } from "../src/ui/key-renderer";
 import { loadThemes, resolvePalette } from "../src/ui/themes";
+import { CATALOGS } from "./panel-catalogs";
 
 const VOID = resolvePalette(loadThemes(), "void", null, "normal");
 type Drawn = { x: number; y: number; size: number; text: string; raw: string };
@@ -145,5 +150,154 @@ describe("Tahoma fits read measured ink against the edge a person sees", () => {
 		// The dial action picks the roomy footer by the same ink test; the
 		// candidate's 188 px estimate (199.2 here) chose the tight one.
 		assert.equal(footerFits("▼ 41.2  ▲ 88.9  MAX  · Processor"), true);
+	});
+});
+
+/**
+ * HWiNFO's own names on the faces (src/ui/short-names.ts). The same words
+ * typed as a label draw what every release drew for the name, so the typed
+ * face is each case's "before".
+ */
+describe("a name HWiNFO gave takes short words before it is cut", () => {
+	type Row = readonly [label: string, unit: string, value: number];
+	const snapshotOf = (rows: readonly Row[], keyOf = (i: number): string => `e0002000:0:${(0x1000000 + i).toString(16)}`): SensorSnapshot => {
+		const readings = rows.map(([label, unit, value], i): Reading => ({ key: keyOf(i), sensorIndex: 0, id: i, label, type: 1, unit, value, valueMin: value, valueMax: value, valueAvg: value }));
+		return { pollTime: 1, valueRevision: 1, version: 1, revision: 0, sensors: [{ index: 0, id: 1, instance: 0, name: "GPU" }], readings, byKey: new Map(readings.map((r) => [r.key, r])) };
+	};
+	/** Every layout that draws a name; `typed` puts the same words in as labels. */
+	const FACES: Record<string, (snapshot: SensorSnapshot, r: Reading, typed: boolean) => string> = {
+		"one reading": (s, r, typed) => key(s, { readingKey: r.key, ...(typed ? { label: r.label } : {}) }),
+		"two readings": (s, r, typed) => key(s, { readingKey: r.key, secondaryReadingKey: r.key, keyLayout: "dual", ...(typed ? { label: r.label, secondaryLabel: r.label } : {}) }),
+		"two readings, a stat each": (s, r, typed) => key(s, { readingKey: r.key, secondaryReadingKey: r.key, keyLayout: "dual", statMode: "max", secondaryStatMode: "min", ...(typed ? { label: r.label, secondaryLabel: r.label } : {}) }),
+		"three readings": (s, r, typed) => key(s, { readingKey: r.key, secondaryReadingKey: r.key, keyLayout: "triple", ...(typed ? { label: r.label, secondaryLabel: r.label } : {}) }),
+		"dial, one reading": (s, r, typed) => dial(s, r, typed ? { label: r.label } : {}),
+		"dial, two rows": (s, r, typed) => dial(s, r, { dialView: "tworow", overviewLabels: "full", ...(typed ? { label: r.label } : {}) }),
+		"dial, three rows": (s, r, typed) => dial(s, r, { dialView: "overview", overviewLabels: "full", ...(typed ? { label: r.label } : {}) }),
+		"details tile": (s, r, typed) => composeChunkFace(DETAIL, [r.key], "current", okOf(s), DETAIL_CTX, typed ? { size: 1, labels: [r.label], colors: [], cellLabels: true } : undefined),
+		"details tile of three": (s, r, typed) => composeChunkFace(DETAIL, [r.key, r.key, r.key], "current", okOf(s), DETAIL_CTX, typed ? { size: 3, labels: [r.label, r.label, r.label], colors: [], cellLabels: true } : undefined)
+	};
+	const okOf = (snapshot: SensorSnapshot) => ({ state: "ok" as const, source: "shared-memory" as const, snapshot });
+	const key = (snapshot: SensorSnapshot, settings: object): string => compose(settings, okOf(snapshot), false, 1);
+	const dial = (snapshot: SensorSnapshot, r: Reading, settings: object): string => composeDialSvg({ settings: { readingKey: r.key, ...settings }, stats: new SessionStatsStore(), statMode: "current", overlay: null, pinned: false, cyclePaused: false }, okOf(snapshot), () => []);
+	const DETAIL = { deviceId: "d", primaryKey: "", group: { title: "GPU", keys: [] }, presentation: {} } as unknown as DeviceDetailState;
+	const DETAIL_CTX: DetailFaceContext = { config: loadThemes(), deckThemeId: "void", typeAccents: false, measure: { decimals: "auto", fahrenheit: false, dataUnits: "decimal" }, text: { mode: "theme" } } as unknown as DetailFaceContext;
+	const words = (svg: string): string[] => drawn(svg).map((d) => d.text.replace(/&amp;/g, "&"));
+	const face = (layout: string, row: Row, typed = false): string[] => {
+		const s = snapshotOf([row]);
+		return words((FACES[layout] as (typeof FACES)[string])(s, s.readings[0] as Reading, typed));
+	};
+
+	it("on every layout, at the largest size the shorter name takes", () => {
+		setFaceFont("tahoma");
+		const title = (label: string, unit: string, value: number): [string, number] => {
+			const d = at(key(snapshotOf([[label, unit, value]]), { readingKey: "e0002000:0:1000000" }), 32);
+			return [d.text, d.size];
+		};
+		assert.deepEqual(title("CPU Package Power", "W", 42.2), ["CPU Pkg Power", 16]);
+		assert.deepEqual(title("Physical Memory Load", "%", 40.8), ["Memory Load", 18]);
+		assert.deepEqual(title("GPU Temperature", "°C", 45.8), ["GPU Temp", 20]);
+		assert.deepEqual(title("CPU Core Power (SVI3 TFN)", "W", 45.8)[0], "CPU Core Power");
+		assert.deepEqual(title("Core 10 Clock (perf #11)", "MHz", 5412)[0], "Core 10 Clock");
+		assert.deepEqual(title("CPU CCD2 (Tdie)", "°C", 45.3), ["CPU CCD2", 20]);
+		assert.deepEqual(title("CPU Die (average)", "°C", 52.2)[0], "CPU Die (avg)");
+		// Words the strip does not shorten come last: "Mem Clock" stays where it fits.
+		assert.deepEqual(title("GPU Memory Clock", "MHz", 2750), ["GPU Mem Clock", 16]);
+		assert.deepEqual(title("GPU Memory Available", "GB", 13.5), ["GPU Mem Avail", 16]);
+		assert.deepEqual(title("GPU Memory Allocated", "GB", 2.85), ["GPU Mem Alloc", 16]);
+		assert.deepEqual(title("GPU Memory Usage", "%", 17.5), ["GPU Mem Use", 18]);
+		assert.deepEqual(title("Virtual Memory Load", "%", 62.5), ["Virt Mem Load", 18]);
+		assert.deepEqual(title("Core 3 T1 Effective Clock", "MHz", 90), ["Core 3 T1 Eff Clk", 16]);
+		assert.deepEqual(title("CPU PACKAGE TEMPERATURE", "°C", 52.2)[0], "CPU PKG TEMP");
+		for (const layout of ["one reading", "three readings", "details tile", "details tile of three"]) assert.ok(face(layout, ["GPU Temperature", "°C", 45.8]).includes("GPU Temp"), layout);
+		assert.ok(face("two readings", ["Core 0 T0 Effective Clock", "MHz", 90]).includes("Core 0 T0 Eff Clock"));
+		assert.ok(face("two readings, a stat each", ["Physical Memory Load", "%", 40.8]).includes("Memory Load"));
+		setFaceFont("segoe-ui");
+		assert.ok(face("two readings, a stat each", ["GPU Temperature", "°C", 45.8]).some((w) => /^GPU Temp\s+MAX$/.test(w)), "Segoe UI gives the stat its room on the label line");
+		setFaceFont("tahoma");
+		assert.ok(face("dial, one reading", ["GPU Memory Controller Load", "%", 1]).includes("GPU Mem Ctrl Load"));
+		assert.ok(face("dial, three rows", ["CPU Package Power", "W", 142.6]).includes("CPU PKG POWER"));
+	});
+
+	it("in the words a dial's rows share, which its last or first line carries", () => {
+		setFaceFont("tahoma");
+		const s = snapshotOf([["Physical Memory Load", "%", 69.7], ["Physical Memory Available", "%", 30.3], ["Physical Memory Used", "%", 1069.7]]);
+		const shared = (dialView: string, y: number, extra = {}): string => at(dial(s, s.readings[0] as Reading, { dialView, ...extra }), y).text;
+		assert.equal(shared("tworow", 96), "▼69.7 ▲69.7 · Physical Mem");
+		assert.equal(shared("tworow", 96, { overviewLabels: "full" }), "▼ 69.7  ▲ 69.7  session");
+		const wide = snapshotOf([["GPU Memory Allocated", "x", 1234.56], ["GPU Memory Available", "x", 1], ["GPU Memory Usage", "x", 1]]);
+		assert.equal(at(dial(wide, wide.readings[0] as Reading, { dialView: "overview", decimals: "2" }), 11, 2).text, "GPU Mem");
+	});
+
+	it("on a four-reading key and tile, where a name's word has four letters", () => {
+		setFaceFont("tahoma");
+		const s = snapshotOf([["Memory Clock", "MHz", 3200], ["Package C6 Residency", "%", 1], ["Average Effective Clock", "MHz", 90], ["Core 0 Clock", "MHz", 5400]]);
+		const [a, b, c, d] = s.readings.map((r) => r.key) as [string, string, string, string];
+		const micros = (svg: string): string[] => drawn(svg).filter((t) => t.y === 20 || t.y === 92).map((t) => t.text);
+		const quad = { readingKey: a, secondaryReadingKey: b, quadReadingKey3: c, quadReadingKey4: d, keyLayout: "quad", quadLabels: true };
+		assert.deepEqual(micros(key(s, quad)), ["MEM", "PKG", "AVG", "CORE"]);
+		assert.deepEqual(micros(key(s, { ...quad, label: "Memory" })), ["MEMO", "PKG", "AVG", "CORE"], "a typed label keeps its first four letters");
+		assert.deepEqual(micros(key(s, { ...quad, label: "GPU%" })), ["GPU%", "PKG", "AVG", "CORE"], "and its last sign");
+		assert.deepEqual(micros(composeChunkFace(DETAIL, [a, b, c, d], "current", okOf(s), DETAIL_CTX)), ["MEM", "PKG", "AVG", "CORE"]);
+		const ring = snapshotOf([["Package/Ring Thermal Throttling", "Yes/No", 0]]);
+		assert.deepEqual(micros(key(ring, { readingKey: a, secondaryReadingKey: "x", keyLayout: "quad", quadLabels: true })), ["PKG"]);
+	});
+
+	it("on a missing reading's key, by the name it was picked under", () => {
+		setFaceFont("tahoma");
+		const gone = (label: string, typed = false): string[] => words(compose({ readingKey: "e0002000:0:10000ff", ...(typed ? { label } : { savedAs: { "e0002000:0:10000ff": { label, unit: "°C" } } }) }, okOf(snapshotOf([])), false, 1));
+		assert.deepEqual(gone("GPU Memory Controller Load"), ["Sensor missing", "GPU Mem Ctrl Load"]);
+		assert.match(gone("GPU Memory Controller Load", true)[1] as string, /^GPU Memory Con.*…$/);
+	});
+
+	it("never for a label the person typed, HWiNFO's own words included, nor for a calculated reading's name", () => {
+		setFaceFont("tahoma");
+		assert.equal(at(key(snapshotOf([["GPU Temperature", "°C", 45.8]]), { readingKey: "e0002000:0:1000000", label: "GPU Temperature" }), 32).text, "GPU Tempera…");
+		const calc = snapshotOf([["CPU Package Power", "W", 42.2]], () => "calc:AAAAAAAAAAAAAAAAAAAAAA");
+		assert.equal(at(key(calc, { readingKey: "calc:AAAAAAAAAAAAAAAAAAAAAA" }), 32).text, "CPU Package…");
+	});
+
+	it("leaves a name that fits, one with no word to shorten or longer than HWiNFO's own, and one in another language, byte for byte as it was", () => {
+		const other: Row[] = [["Température ambiante (Zürich)", "°C", 24.5], ["Temperatur der Grafikkarte", "°C", 51], ["Température maximum du processeur", "°C", 61], ["Physischer Speicher belegt", "MB", 18342], ["Загрузка процессора", "%", 12], ["電力消費量テスト計測値", "W", 142.8]];
+		const plain: Row[] = [["Chipset 1 (xHCI)", "°C", 54.6], ["Thermal Throttling (PROCHOT EXT)", "Yes/No", 0], ["Total Graphics Power (TGP)", "W", 212], ["GPU Memory Temperature ".repeat(6).trimEnd(), "°C", 51]];
+		const fits: Row[] = [["GPU Hot Spot", "°C", 51], ["Total CPU Usage", "%", 9.7], ["Memory Clock", "MHz", 3200], ["CPU Package", "°C", 59]];
+		for (const font of ["tahoma", "segoe-ui"] as const) {
+			setFaceFont(font);
+			for (const [rows, layouts] of [[[...other, ...plain], Object.keys(FACES)], [fits, ["one reading", "dial, one reading", "details tile"]]] as const) {
+				for (const row of rows) for (const layout of layouts) {
+					const s = snapshotOf([row]);
+					const draw = FACES[layout] as (typeof FACES)[string];
+					assert.equal(draw(s, s.readings[0] as Reading, false), draw(s, s.readings[0] as Reading, true), `${font}: ${row[0]} on ${layout}`);
+				}
+			}
+		}
+		setFaceFont("tahoma");
+	});
+
+	it("draws a name that is nothing but a part it leaves out", () => {
+		setFaceFont("tahoma");
+		assert.ok(face("three readings", [" [% of TDP]", "%", 52]).some((w) => /^ ?\[% of/.test(w)));
+	});
+
+	it("tells apart every two readings of one list that the whole name told apart before", () => {
+		// The pairs a dropped or shortened word could have made one.
+		const close = ["CPU", "CPU (Tctl)", "CPU (Tdie)", "CPU CCD1 (Tdie)", "CPU CCD2 (Tdie)", "CPU Core Voltage", "CPU Core Voltage (SVI2 TFN)", "CPU Core Current (SVI2 TFN)", "Virtual Memory Load", "Physical Memory Load", "Physical Memory Used", "GPU Power Limit (rated)", "GPU Power Limit (max)", "Framerate (avg)", "Framerate (1% Low)", "Framerate (0.1% Low)", "GPU Hot Spot Temperature", "GPU Memory Junction Temperature", "GPU Memory Temperature", "GPU Temperature", "DRAM Read Bandwidth", "DRAM Write Bandwidth", "Core 0 T0 Effective Clock", "Core 0 T1 Effective Clock", "Total GPU Power [% of TDP]", "Total GPU Power (normalized) [% of TDP]", "Total Graphics Power (TGP)", "GPU Memory Available", "GPU Memory Allocated", "GPU Memory Usage", "GPU Memory Clock", "GPU Memory Controller Load", "Virtual Memory Available", "Virtual Memory Committed"];
+		const timings = ["Memory Clock", "Memory Clock Ratio", "Memory Controller Clock (UCLK)", "Infinity Fabric Clock (FCLK)", "Command Rate"];
+		for (const font of ["tahoma", "segoe-ui"] as const) {
+			setFaceFont(font);
+			for (const [pc, names] of [["close names", close], ["memory timings", timings], ...Object.entries(CATALOGS).map(([pc, groups]) => [pc, [...new Set(groups.flatMap((g) => g.readings.map((r) => r.label)))]])] as [string, string[]][]) {
+				for (const [layout, draw] of Object.entries(FACES)) {
+					// One value everywhere, so only the names can differ.
+					const drawAll = (typed: boolean): string[] => names.map((name) => {
+						const s = snapshotOf([[name, "MHz", 5412]]);
+						return words(draw(s, s.readings[0] as Reading, typed)).join("|");
+					});
+					const [before, after] = [drawAll(true), drawAll(false)];
+					names.forEach((a, i) => names.forEach((b, j) => {
+						if (j > i && before[i] !== before[j]) assert.notEqual(after[i], after[j], `${font}, ${pc}, ${layout}: "${a}" and "${b}" both read ${after[i]}`);
+					}));
+				}
+			}
+		}
+		setFaceFont("tahoma");
 	});
 });

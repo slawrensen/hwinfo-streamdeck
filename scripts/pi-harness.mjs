@@ -5,7 +5,9 @@
 // All three PIs are served: sensor-reading.html (key), sensor-dial.html (dial)
 // and control.html (HWiNFO Control); the page requested last decides which
 // action the PI registers as, so captures visit one page at a time.
-// Usage: node scripts/pi-harness.mjs   (then open http://127.0.0.1:28997/)
+// Usage: node scripts/pi-harness.mjs [emptyKeys]   (then open http://127.0.0.1:28997/)
+// With a number the key PI's key is empty and stands on a page of that many
+// empty Sensor Reading keys, so the plugin offers to fill the page.
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
@@ -27,6 +29,11 @@ const PAGES = {
 	"control.html": { action: "com.lawrensen.hwinfo.control", context: "ctx-control", controller: "Keypad", coordinates: { column: 1, row: 0 } }
 };
 
+/** The other empty keys of the page, a row under the key and Control. */
+const emptyKeys = Math.max(0, Math.trunc(Number(process.argv[2] ?? 0)) || 0);
+const beside = Array.from({ length: Math.max(0, emptyKeys - 1) }, (_, i) => ({ ...PAGES["sensor-reading.html"], context: `ctx-key-${i + 2}`, coordinates: { column: i % 9, row: 1 + Math.floor(i / 9) } }));
+const ACTIONS = [...Object.values(PAGES), ...beside];
+
 const store = {
 	settings: {
 		"ctx-key": { readingKey: READING_KEY, sparkline: true, warnValue: "80", critValue: "89", theme: "" },
@@ -35,6 +42,7 @@ const store = {
 	},
 	globals: { theme: "void", typeAccents: "on" }
 };
+if (emptyKeys > 0) for (const { context } of [PAGES["sensor-reading.html"], ...beside]) store.settings[context] = {};
 
 /** The page served most recently — the PI that registers next belongs to it. */
 let current = PAGES["sensor-reading.html"];
@@ -57,7 +65,7 @@ wss.on("connection", (ws) => {
 		switch (msg.event) {
 			case "registerPlugin":
 				pluginWs = ws;
-				for (const page of Object.values(PAGES)) {
+				for (const page of ACTIONS) {
 					toPlugin({
 						event: "willAppear",
 						action: page.action,
@@ -78,7 +86,7 @@ wss.on("connection", (ws) => {
 				break;
 			case "setSettings": {
 				const ctx = store.settings[msg.context] !== undefined ? msg.context : current.context;
-				const page = Object.values(PAGES).find((p) => p.context === ctx) ?? current;
+				const page = ACTIONS.find((p) => p.context === ctx) ?? current;
 				store.settings[ctx] = msg.payload ?? {};
 				toPlugin({ event: "didReceiveSettings", action: page.action, context: ctx, device: "dev1", payload: { settings: store.settings[ctx], coordinates: page.coordinates, isInMultiAction: false } });
 				break;

@@ -9,6 +9,7 @@ import { drawnZones } from "../src/ui/gauge";
 import { renderDualKey, renderQuadKey, renderReadingKey, renderTripleKey } from "../src/ui/key-renderer";
 import { classifyTypeAccent, loadThemes, resolvePalette } from "../src/ui/themes";
 import { SensorType } from "../src/hwinfo/types";
+import { dialAlertText } from "./lib/dial-alert-text";
 
 const outDir = process.argv[2] ?? ".";
 const config = loadThemes();
@@ -78,9 +79,9 @@ for (let i = 0; i < themes.length; i++) {
 	headers.push(headerSvg(theme, x + KEY / 2));
 
 	const faces = [
-		renderReadingKey({ label: reading.label, valueText: reading.value, unitText: reading.unit, statBadge: "", history, palette: resolvePalette(config, theme, accent, "normal") }),
-		renderReadingKey({ label: reading.label, valueText: "87", unitText: reading.unit, statBadge: "", history, palette: resolvePalette(config, theme, accent, "warn") }),
-		renderReadingKey({ label: reading.label, valueText: "104", unitText: reading.unit, statBadge: "MAX", palette: resolvePalette(config, theme, accent, "crit") })
+		renderReadingKey({ label: reading.label, hwinfoName: true, valueText: reading.value, unitText: reading.unit, statBadge: "", history, palette: resolvePalette(config, theme, accent, "normal") }),
+		renderReadingKey({ label: reading.label, hwinfoName: true, valueText: "87", unitText: reading.unit, statBadge: "", history, palette: resolvePalette(config, theme, accent, "warn") }),
+		renderReadingKey({ label: reading.label, hwinfoName: true, valueText: "104", unitText: reading.unit, statBadge: "MAX", palette: resolvePalette(config, theme, accent, "crit") })
 	];
 	for (let row = 0; row < faces.length; row++) {
 		composites.push({ input: await png(faces[row]), left: x, top: HEADER + row * CELL });
@@ -152,7 +153,7 @@ for (let i = 0; i < FACES.length; i++) {
 const dialPal = resolvePalette(config, "void", "temperature", "normal");
 const overviewRows = [
 	{ label: "CPU (Tctl/Tdie)", valueText: "56.3", unitText: "°C", selected: true, valueColor: dialPal.value },
-	{ label: "GPU Temperature", valueText: "44.1", unitText: "°C", selected: false, valueColor: dialPal.value },
+	{ label: "GPU Temperature", hwinfoName: true, valueText: "44.1", unitText: "°C", selected: false, valueColor: dialPal.value },
 	{ label: "PUMP SYS1", valueText: "1762", unitText: "RPM", selected: false, valueColor: dialPal.value }
 ];
 const trend = [52, 54, 53, 57, 60, 58, 62, 65, 63, 66, 70, 68, 71, 69, 72];
@@ -187,7 +188,8 @@ const dials = [
 		statsText: "▼ 61.0   ▲ 104.0   session",
 		fraction: 0.97,
 		palette: resolvePalette(config, "void", "temperature", "normal"),
-		barColor: config.alerts.crit.bg
+		barColor: config.alerts.crit.bg,
+		text: dialAlertText(config, "crit", resolvePalette(config, "void", "temperature", "normal"))
 	})]
 ];
 for (let i = 0; i < dials.length; i++) {

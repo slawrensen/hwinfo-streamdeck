@@ -12,7 +12,8 @@
 import streamDeck, { action, SingletonAction, type DidReceiveSettingsEvent, type KeyAction, type KeyDownEvent, type KeyUpEvent, type SendToPluginEvent, type WillAppearEvent, type WillDisappearEvent } from "@elgato/streamdeck";
 import type { JsonObject, JsonValue } from "@elgato/utils";
 
-import { immediateKeyView, keyAlertPanelOf, keyAlerts, referencedSlotKeys, rowGivesWay, type KeyAlertView } from "../alerts/key-alerts";
+import { alertStepGapMs } from "../alerts/dial";
+import { immediateKeyView, keyAlertPanelOf, keyAlerts, referencedSlotKeys, rowGivesWay, type KeyAlertReads, type KeyAlertView } from "../alerts/key-alerts";
 import { parseAlertConfig, ruleFor, ruleUnitFor, valueInUnit } from "../alerts/rules";
 import { alertIdentityOf, alertStore } from "../alerts/store";
 import { monotonicNow } from "../clock";
@@ -24,11 +25,15 @@ import { PressEngine } from "../detail/press-engine";
 import { tickSignature } from "../detail/tick-signature";
 import type { DetailNavigator, DeviceDetailState } from "../detail/navigation";
 import { deviceCapabilities } from "../devices";
+import { drawnOnScreen, drawnReadingKeys } from "../drawn-readings";
 import type { HistoryWindowId } from "../history/types";
 import { parseHistoryWindow } from "../history/window";
+import { PageFill } from "../page-fill";
 import { buildThemesPayload, forgetPanelFace, handlePiRequest, pushPreviewToPi } from "../pi-protocol";
 import { poller, type PollerStatus } from "../poller";
+import { savedLabelOf } from "../saved-as";
 import { sortedJson } from "../sorted-json";
+import { runKeysOf } from "../hwinfo/stand-ins";
 import type { Reading, SensorSnapshot } from "../hwinfo/types";
 import { convertUnit, isStatMode, nextStatMode, parseThreshold, readingStatBadge, sharedStatBadge, statValue, type AlertLevel, type DecimalsSetting, type StatMode } from "../ui/format";
 import { computeGauge, drawnZones, ZONE_BG_BLEND } from "../ui/gauge";
@@ -37,7 +42,7 @@ import { measureFor } from "../ui/reading-format";
 import { KEY_TREND_WIDTH_PX, QUAD_DEFAULT_COLORS, quadIdentityOf, renderDualKey, renderQuadKey, renderReadingKey, renderStatusKey, renderTripleKey, type DrawnZone, type QuadKeyCell } from "../ui/key-renderer";
 import { renderDetailBlankKey, renderDetailIdleBackKey } from "../ui/detail-renderer";
 import { drawnKeyLayout, nonEmptyKey } from "../ui/key-layout";
-import { keyLabel, missingReadingScreen, missingRowLabel, noSelectionScreen, statusScreen } from "../ui/state-screens";
+import { keyLabel, missingReadingScreen, missingRowLabel, noSelectionScreen, readingLabel, readingSourceOff, statusScreen } from "../ui/state-screens";
 import { artPlace, paintArt, withArtSky } from "../ui/deck-art";
 import { lookOn } from "../ui/dial-background";
 import { backgroundOption, keyIdentitySurface, keyLookOf } from "../ui/key-background";
@@ -230,6 +235,14 @@ export type ReadingSettings = {
 	 * by the plugin; display only (alerts, gauges and history never read it).
 	 */
 	readingFormats?: JsonValue;
+	/**
+	 * The label and unit each Shared Memory reading was picked under
+	 * (`{ "<reading key>": { label, unit } }`, src/saved-as.ts): what names a
+	 * reading HWiNFO no longer lists. Written only with a pick or a fill in
+	 * the panel, read only for a missing reading, never drawn on a healthy
+	 * face.
+	 */
+	savedAs?: JsonValue;
 };
 
 type InstanceState = {
@@ -279,8 +292,22 @@ export class SensorReadingAction extends SingletonAction<ReadingSettings> {
 		void (outcome === "hold" ? this.openDetails(contextId) : snooze ? this.snooze(contextId) : this.cycleStat(contextId));
 	});
 
+	/** The panel's fill of a page's empty keys, and its undo. */
+	private readonly pageFill = new PageFill({
+		keys: () =>
+			[...this.actions].flatMap((act) => {
+				const state = this.instances.get(act.id);
+				if (state === undefined || !act.isKey()) return [];
+				return [{ context: act.id, deviceId: act.device.id, at: act.isInMultiAction() ? undefined : act.coordinates, onDetailPage: onDetailPage(this.pageView(state)), settings: state.settings }];
+			}),
+		write: (contextId, settings) => this.writeKey(contextId, settings),
+		now: monotonicNow
+	});
+
 	constructor(private readonly detailNavigator: DetailNavigator) {
 		super();
+		// The panel's count of the keys on screen that draw a reading.
+		drawnOnScreen("key", () => [...this.instances.values()].map((state) => drawnReadingKeys("key", state.settings)));
 		// Advanced, Shared defaults: the count line and "Use it everywhere".
 		registerLooksPort({
 			count: () => {
@@ -352,7 +379,7 @@ export class SensorReadingAction extends SingletonAction<ReadingSettings> {
 		// everywhere" goes now, in one write (src/ui/shared-looks.ts); with
 		// none, appearing writes nothing.
 		const looksReset = staleLooksReset(ev.payload.settings, "key");
-		if (looksReset !== undefined) this.writeLooks(ev.action, looksReset);
+		if (looksReset !== undefined) this.save(ev.action, looksReset);
 		this.instances.set(ev.action.id, {
 			settings: (looksReset as ReadingSettings | undefined) ?? ev.payload.settings,
 			deviceId: ev.action.device.id,
@@ -370,7 +397,7 @@ export class SensorReadingAction extends SingletonAction<ReadingSettings> {
 		// The first frame already shows the alert (a replay within the hidden
 		// window keeps its dwell and snooze). Reads settings, writes none.
 		const status = poller.getStatus();
-		keyAlerts.appear(ev.action.id, ev.payload.settings, status, monotonicNow());
+		keyAlerts.appear(ev.action.id, ev.payload.settings, status, monotonicNow(), alertReads());
 		this.renderAll(status, ev.action.id);
 	}
 
@@ -396,9 +423,23 @@ export class SensorReadingAction extends SingletonAction<ReadingSettings> {
 		this.settingsArrived(ev.action.id, ev.payload.settings);
 	}
 
-	/** One looks-reset write (src/ui/shared-looks.ts). */
-	private writeLooks(action: { setSettings(settings: JsonObject): Promise<void> }, doc: Record<string, unknown>): void {
-		void action.setSettings(doc as JsonObject).catch((err: unknown) => streamDeck.logger.warn(`looks reset write failed: ${String(err)}`));
+	/** One settings write of the plugin's own, after a press in the panel. */
+	private save(action: { setSettings(settings: JsonObject): Promise<void> }, doc: Record<string, unknown>): void {
+		void action.setSettings(doc as JsonObject).catch((err: unknown) => streamDeck.logger.warn(`key settings write failed: ${String(err)}`));
+	}
+
+	/** Saves a visible key's settings and adopts them at once: the app sends
+	 * the plugin no echo of its own write. */
+	private writeKey(contextId: string, doc: Record<string, unknown>): void {
+		const action = this.actionById(contextId);
+		if (action === undefined) return;
+		this.save(action, doc);
+		this.settingsArrived(contextId, doc as ReadingSettings);
+	}
+
+	/** deviceDidDisconnect: its keys may never say they left. */
+	deviceDisconnected(deviceId: string): void {
+		this.pageFill.deviceGone(deviceId);
 	}
 
 	/** "Use it everywhere": every visible key's own Background and Words
@@ -407,10 +448,7 @@ export class SensorReadingAction extends SingletonAction<ReadingSettings> {
 	private sweepLooks(gen: number): void {
 		for (const [contextId, state] of [...this.instances]) {
 			const doc = staleLooksReset(state.settings, "key", gen);
-			const action = doc === undefined ? undefined : streamDeck.actions.getActionById(contextId);
-			if (doc === undefined || action === undefined) continue;
-			this.writeLooks(action, doc);
-			this.settingsArrived(contextId, doc as ReadingSettings);
+			if (doc !== undefined) this.writeKey(contextId, doc);
 		}
 	}
 
@@ -444,7 +482,7 @@ export class SensorReadingAction extends SingletonAction<ReadingSettings> {
 		// A reading whose rule now compares differently starts its alert
 		// fresh; the face follows the edit at once. Writes nothing.
 		const status = poller.getStatus();
-		keyAlerts.update(contextId, state.settings, status, monotonicNow());
+		keyAlerts.update(contextId, state.settings, status, monotonicNow(), alertReads());
 		this.renderAll(status, contextId);
 		// The panel sees an edit's result at once, not on the next tick.
 		this.pushPanelPreview(status);
@@ -536,11 +574,13 @@ export class SensorReadingAction extends SingletonAction<ReadingSettings> {
 		this.renderAll(poller.getStatus(), contextId);
 	}
 
-	/** The original press action, verbatim: cycle the stat and persist it. */
+	/** The original press action: cycle the stat and persist it. A press on a
+	 * status screen does nothing: the key would show another number than the
+	 * one saved once its value is back, and nothing on it said so. */
 	private async cycleStat(contextId: string): Promise<void> {
 		const state = this.instances.get(contextId);
 		const act = this.actionById(contextId);
-		if (state === undefined || act === undefined || state.settings.readingKey === undefined) {
+		if (state === undefined || act === undefined || !showsValue(state.settings, poller.getStatus())) {
 			return;
 		}
 		const current = isStatMode(state.settings.statMode) ? state.settings.statMode : "current";
@@ -603,6 +643,12 @@ export class SensorReadingAction extends SingletonAction<ReadingSettings> {
 	override onSendToPlugin(ev: SendToPluginEvent<JsonValue, ReadingSettings>): void {
 		const payload = ev.payload;
 		if (typeof payload === "object" && payload !== null && !Array.isArray(payload)) {
+			const filled = this.pageFill.answer(ev.action.id, payload, poller.getStatus());
+			if (filled !== undefined) {
+				void streamDeck.ui.sendToPropertyInspector(JSON.parse(JSON.stringify(filled)) as JsonObject);
+				this.pushPanelPreview(poller.getStatus());
+				return;
+			}
 			if (payload.event === "getPreview") {
 				// A freshly loaded panel asks once: resend the face even when it
 				// has not changed since the previous panel on this context.
@@ -679,7 +725,11 @@ export class SensorReadingAction extends SingletonAction<ReadingSettings> {
 			// What the key's alerts resolve to, for the panel's rows, notes
 			// and summaries (read only, nothing written).
 			const settings = this.instances.get(id)?.settings ?? {};
-			return { keyAlerts: keyAlertPanelOf(settings, status.state === "unavailable" ? null : status.snapshot, keyAlerts.view(id)) };
+			return {
+				keyAlerts: keyAlertPanelOf(settings, status.state === "unavailable" ? null : status.snapshot, keyAlerts.view(id)),
+				page: status.state === "ok" ? this.pageFill.page(id, status.snapshot) : undefined,
+				undo: this.pageFill.offer(id)
+			};
 		});
 	}
 
@@ -716,7 +766,7 @@ export class SensorReadingAction extends SingletonAction<ReadingSettings> {
 		// whose alert changed with time alone (a dwell completing, a snooze
 		// ending) repaints while its values hold still; it never moves a
 		// Trend window's right edge, which follows data only.
-		keyAlerts.tick(status, monotonicNow());
+		keyAlerts.tick(status, monotonicNow(), alertReads());
 		let windowed = false;
 		for (const state of this.instances.values()) windowed ||= historyWindowOf(state.settings) !== undefined;
 		const dataSignature = windowed ? `${tickSignature(status)}:h${poller.history.revision}` : tickSignature(status);
@@ -793,6 +843,19 @@ export class SensorReadingAction extends SingletonAction<ReadingSettings> {
 		}
 		return compose(backFallbackSettings(detail), status, true, undefined, backFallbackView(detail, status));
 	}
+}
+
+/** Whether a key's face shows a value: current data that lists at least one
+ * of the readings its layout draws. Every other face is a status screen
+ * (composeFace). */
+function showsValue(settings: ReadingSettings, status: PollerStatus): boolean {
+	return status.state === "ok" && nonEmptyKey(settings.readingKey) !== undefined && referencedSlotKeys(settings).some((key) => key !== undefined && status.snapshot.byKey.has(key));
+}
+
+/** What the poller read, for a key's Alert after wait: the two rules a dial
+ * steps its alerts by (SensorDialAction.refreshAlerts). */
+function alertReads(): KeyAlertReads {
+	return { held: poller.isHolding(), gapMs: alertStepGapMs(poller.diagnostics().intervalMs) };
 }
 
 /** A hidden scoped key's face: the detail page's own themed blank (the
@@ -881,10 +944,16 @@ function composeFace(settings: ReadingSettings, status: PollerStatus, returnMark
 	if (screen !== null) {
 		return renderStatusKey({ ...screen, returnMark });
 	}
-	const { snapshot } = status as Extract<PollerStatus, { state: "ok" }>;
+	const { snapshot, source } = status as Extract<PollerStatus, { state: "ok" }>;
 	const primaryKey = nonEmptyKey(settings.readingKey);
 	if (primaryKey === undefined) {
 		return renderStatusKey({ ...noSelectionScreen(), returnMark });
+	}
+	// None of the readings the layout draws is listed: one screen for every
+	// layout, named by the key's own label for the first, else by the label
+	// it was picked under.
+	if (!referencedSlotKeys(settings).some((key) => key !== undefined && snapshot.byKey.has(key))) {
+		return renderStatusKey({ ...missingReadingScreen(keyLabel(settings.label, ""), readingSourceOff(primaryKey, source, poller.getSourceMode()), savedLabelOf(settings.savedAs, primaryKey)), returnMark });
 	}
 	const view = alerts ?? immediateKeyView(settings, snapshot);
 	// The layout gate lives in drawnKeyLayout (shared with the settings
@@ -905,10 +974,7 @@ function composeFace(settings: ReadingSettings, status: PollerStatus, returnMark
 	if (layout === "dual" && secondaryKey !== undefined) {
 		return composeDual(settings, snapshot, primaryKey, secondaryKey, view, returnMark);
 	}
-	const reading = snapshot.byKey.get(primaryKey);
-	if (reading === undefined) {
-		return renderStatusKey({ ...missingReadingScreen(), returnMark });
-	}
+	const reading = snapshot.byKey.get(primaryKey) as Reading; // the one drawn, listed above
 
 	const fahrenheit = settings.fahrenheit === true;
 	const mode = isStatMode(settings.statMode) ? settings.statMode : "current";
@@ -925,10 +991,10 @@ function composeFace(settings: ReadingSettings, status: PollerStatus, returnMark
 	// A Trend window draws its time axis; with none, or one the history
 	// budget refused, the strip keeps the recent-samples line.
 	const window = historyWindowOf(settings);
-	const timeline = window === undefined ? undefined : poller.history.view(primaryKey, window, KEY_TREND_WIDTH_PX, now, reading.linkedKeys);
+	const timeline = window === undefined ? undefined : poller.history.view(primaryKey, window, KEY_TREND_WIDTH_PX, now, runKeysOf(reading));
 	const band = snoozeBandOf(view, config, palette);
 	return renderReadingKey({
-		label: keyLabel(settings.label, reading.label),
+		...readingLabel(settings.label, reading),
 		valueText: measured.valueText,
 		unitText: measured.unitText,
 		statBadge: badge,
@@ -1070,9 +1136,6 @@ function rowValueColor(view: KeyAlertView, slot: number, unitColor: string): str
 function composeDual(settings: ReadingSettings, snapshot: SensorSnapshot, primaryKey: string, secondaryKey: string, view: KeyAlertView, returnMark = false): string {
 	const primary = snapshot.byKey.get(primaryKey);
 	const secondary = snapshot.byKey.get(secondaryKey);
-	if (primary === undefined && secondary === undefined) {
-		return renderStatusKey({ ...missingReadingScreen(), returnMark });
-	}
 	const measureOpts = measureOptionsFrom(settings);
 	const config = loadThemes();
 	const { level, themeId, accent } = primaryContext(settings, primary, view);
@@ -1114,9 +1177,6 @@ function composeDual(settings: ReadingSettings, snapshot: SensorSnapshot, primar
  */
 function composeTriple(settings: ReadingSettings, snapshot: SensorSnapshot, slotKeys: ReadonlyArray<string | undefined>, view: KeyAlertView, returnMark = false): string {
 	const readings = slotKeys.map((key) => (key === undefined ? undefined : snapshot.byKey.get(key)));
-	if (readings.every((r) => r === undefined)) {
-		return renderStatusKey({ ...missingReadingScreen(), returnMark });
-	}
 	const measureOpts = measureOptionsFrom(settings);
 	const config = loadThemes();
 	const { level, themeId, accent } = primaryContext(settings, readings[0], view);
@@ -1153,9 +1213,6 @@ function composeTriple(settings: ReadingSettings, snapshot: SensorSnapshot, slot
  */
 function composeQuad(settings: ReadingSettings, snapshot: SensorSnapshot, slotKeys: ReadonlyArray<string | undefined>, view: KeyAlertView, returnMark = false): string {
 	const readings = slotKeys.map((key) => (key === undefined ? undefined : snapshot.byKey.get(key)));
-	if (readings.every((r) => r === undefined)) {
-		return renderStatusKey({ ...missingReadingScreen(), returnMark });
-	}
 	const measureOpts = measureOptionsFrom(settings);
 	const config = loadThemes();
 	const { level, themeId, accent } = primaryContext(settings, readings[0], view);
@@ -1195,14 +1252,13 @@ function composeQuad(settings: ReadingSettings, snapshot: SensorSnapshot, slotKe
 function quadCell(reading: Reading | undefined, customLabel: string | undefined, labeled: boolean, mode: StatMode, measureOpts: MeasureOptions, color: string, valueColor?: string): QuadKeyCell {
 	// The micro-label falls back to the reading label's first word; the
 	// renderer hard-cuts to 4 code points and uppercases either source.
-	const fallbackLabel = reading === undefined ? "" : (reading.label.split(" ")[0] ?? "");
-	const label = labeled ? keyLabel(customLabel, fallbackLabel) : "";
+	const named = !labeled ? { label: "" } : reading === undefined ? { label: keyLabel(customLabel, "") } : readingLabel(customLabel, { key: reading.key, label: reading.label.split(" ")[0] ?? "" });
 	const own = valueColor === undefined ? {} : { valueColor };
 	if (reading === undefined) {
 		// The one permitted em dash: the key face's "no value" placeholder.
-		return { label, valueText: "—", unitText: "", color, ...own };
+		return { ...named, valueText: "—", unitText: "", color, ...own };
 	}
 	const value = statValue(reading, mode);
 	const measured = formatQuadMeasurement(value, reading.unit, measureOpts);
-	return { label, valueText: measured.valueText, unitText: measured.unitText, color, ...own, ...(measureOpts.exact === true ? { exact: true, fallback: exactFallback(value, reading.unit, measureOpts, true) } : {}) };
+	return { ...named, valueText: measured.valueText, unitText: measured.unitText, color, ...own, ...(measureOpts.exact === true ? { exact: true, fallback: exactFallback(value, reading.unit, measureOpts, true) } : {}) };
 }

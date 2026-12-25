@@ -18,7 +18,7 @@ const DEC: MeasureOptions = { decimals: "auto", fahrenheit: false, dataUnits: "d
 const BIN: MeasureOptions = { decimals: "auto", fahrenheit: false, dataUnits: "binary" };
 
 describe("formatValue generic magnitude ladder", () => {
-	it("keeps the sub-10k rhythm byte-identical to 1.1.x", () => {
+	it("keeps the sub-10k rhythm of 1.1.x, but for a value that rounds up into the next band", () => {
 		const LEGACY: Array<[number, string]> = [
 			[0, "0.00"],
 			[0.5, "0.50"],
@@ -26,7 +26,9 @@ describe("formatValue generic magnitude ladder", () => {
 			[9.99, "9.99"],
 			[10, "10.0"],
 			[56.34, "56.3"],
-			[99.95, "100.0"],
+			// 1.1.x printed 100.0 here: one digit more than the 99.9 before it
+			// and the 100 after it, so the number shrank for one sample.
+			[99.95, "100"],
 			[100, "100"],
 			[999.4, "999"],
 			[999.9, "1000"],
@@ -39,6 +41,29 @@ describe("formatValue generic magnitude ladder", () => {
 		for (const [value, expected] of LEGACY) {
 			assert.equal(formatValue(value, "auto"), expected, String(value));
 		}
+	});
+
+	it("a value that rounds up to the next size takes that size's decimals", () => {
+		const CASES: Array<[number, string]> = [
+			[9.994, "9.99"],
+			[9.996, "10.0"],
+			[9.9999, "10.0"],
+			[99.94, "99.9"],
+			[99.97, "100"],
+			[99.9999, "100"],
+			[-9.996, "-10.0"],
+			[-99.97, "-100"]
+		];
+		for (const [value, expected] of CASES) assert.equal(formatValue(value, "auto"), expected, String(value));
+		// Climbing past a power of ten never costs a glyph and then gives it back.
+		for (const [from, to] of [[9, 11], [98, 102]] as const) {
+			let widest = 0;
+			for (let v = from; v <= to; v += 0.001) widest = Math.max(widest, formatValue(v, "auto").length);
+			assert.equal(widest, 4, `${from} to ${to}`);
+		}
+		// Decimals someone chose stay as many as they chose.
+		assert.equal(formatValue(99.97, "1"), "100.0");
+		assert.equal(formatValue(9.996, "2"), "10.00");
 	});
 
 	it("scales through k, M, G and T", () => {

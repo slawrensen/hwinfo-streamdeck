@@ -7,6 +7,12 @@
 // keeps every other field, the link is in force at once (the app never
 // echoes a plugin's own write), and two panels unlinking from one basis
 // get one write and one refusal.
+// Last, a reading shown in place of one HWiNFO no longer lists: the
+// producer drops a reading, the panel's editStandIn press is one shared
+// settings write and no action write, every key saved under the missing
+// reading shows the other one under its own label, a key saved under that
+// other reading is untouched, the missing reading back shows itself, and
+// Remove ends it.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -61,7 +67,7 @@ server.on("connection", (ws) => {
 		const message = JSON.parse(data.toString());
 		fs.appendFileSync(path.join(output, "traffic.jsonl"), `${JSON.stringify(message)}\n`);
 		traffic.push({ ...message, svg: decodeSvg(message.event === "setImage" ? message.payload?.image : message.payload?.canvas) });
-		if (message.event === "getGlobalSettings") send({ event: "didReceiveGlobalSettings", payload: { settings: globals } });
+		if (message.event === "getGlobalSettings") send({ event: "didReceiveGlobalSettings", id: message.id, payload: { settings: globals } });
 		if (message.event === "setGlobalSettings") globals = message.payload;
 		if (message.event === "registerPlugin") {
 			for (const [context, action] of actions) event("willAppear", context, action);
@@ -185,6 +191,69 @@ async function pairingLeg() {
 	check(JSON.stringify(globals.readingLinks) === JSON.stringify(links) && globals.futureGlobal?.keep === "mine", "pairing: unlink restores the original list and keeps the other fields");
 	check(traffic.filter((msg) => msg.event === "setSettings" && actions.has(msg.context)).every((msg) => msg.payload.readingKey === actions.get(msg.context).settings.readingKey), "pairing: no key's saved selection was rewritten");
 }
+async function standInLeg() {
+	const GONE = links[0].sharedMemory; // Core 0 VID, 1.05 V, with the other cores
+	const SHOWN = "f0001234:0:1000003"; // Test Volt, 12.1 V, which stays
+	const context = "sharedMemory-single"; // saved under GONE, label MY CPU
+	const face = (id, from) => framesSince(from, id).at(-1) ?? "";
+	const previewSince = (from, has) => traffic.slice(from).findLast((msg) => msg.event === "sendToPropertyInspector" && msg.context === context && msg.payload?.event === "preview" && has(msg.payload))?.payload;
+	const own = { action: "com.lawrensen.hwinfo.reading", device: "keys", controller: "Keypad", coordinates: { column: 4, row: 2 }, settings: { readingKey: SHOWN, label: "OWN", decimals: "2" } };
+	event("willAppear", "own-volt", own);
+	send({ event: "propertyInspectorDidAppear", action: "com.lawrensen.hwinfo.reading", context, device: "keys" });
+	const legStart = traffic.length;
+	await command("grow", "GROWN");
+	await waitUntil(() => face(context, legStart).includes("Sensor missing") && previewSince(legStart, (p) => Array.isArray(p.missingKeys)) !== undefined, 10000);
+	const lacking = previewSince(legStart, (p) => Array.isArray(p.missingKeys));
+	check(face(context, legStart).includes("Sensor missing"), "in place: the reading HWiNFO dropped reads Sensor missing on its key");
+	check(JSON.stringify(lacking?.missingKeys) === JSON.stringify([{ key: GONE, slot: "1" }]) && lacking.missing === true, "in place: the preview names the missing reading and its place");
+	check(lacking?.uses?.keys === 4 && lacking.uses.dials === 3, `in place: it counts the keys and dials on screen that draw it (${JSON.stringify(lacking?.uses)})`);
+	let mark = traffic.length;
+	const stale = await piRequest({ event: "editStandIn", requestId: "in-0", opId: "op-0", op: "set", from: GONE, to: SHOWN, baseSignature: "another-panels-basis" }, "standInEdited");
+	check(stale.ok === false && stale.reason === "stale-basis" && typeof stale.reasonText === "string" && stale.reasonText !== "" && traffic.slice(mark).every((msg) => msg.event !== "setGlobalSettings"), "in place: a stale basis is refused in words and writes nothing");
+	const listed = await piRequest({ event: "editStandIn", requestId: "in-1", opId: "op-1", op: "set", from: SHOWN, to: "f0001234:0:1000001", baseSignature: lacking.standInBasis }, "standInEdited");
+	check(listed.ok === false && listed.reason === "listed" && traffic.slice(mark).every((msg) => msg.event !== "setGlobalSettings"), "in place: a reading HWiNFO lists cannot be replaced");
+	const before = structuredClone(globals);
+	const set = await piRequest({ event: "editStandIn", requestId: "in-2", opId: "op-2", op: "set", from: GONE, to: SHOWN, baseSignature: lacking.standInBasis }, "standInEdited");
+	const row = { from: GONE, to: SHOWN, unit: "V", sensorType: 2 };
+	const writes = traffic.slice(mark).filter((msg) => msg.event === "setGlobalSettings");
+	check(set.ok === true && set.opId === "op-2" && set.op === "set" && set.field === "readingStandIns" && set.previousPresent === false && JSON.stringify(set.next) === JSON.stringify([row]), "in place: the press is answered as a link edit is, with the list before and after");
+	check(writes.length === 1 && JSON.stringify(writes[0].payload) === JSON.stringify({ ...before, readingStandIns: [row] }), "in place: one shared settings write that adds the list and keeps every other field");
+	check(set.standIns?.rows?.length === 1 && set.standIns.rows[0].state === "in-force" && set.standIns.signature === set.signature, "in place: the answer lists the pair as in use, with the new basis");
+	await waitUntil(() => face(context, mark).includes("12.10") && previewSince(mark, (p) => Array.isArray(p.standIn)) !== undefined, 8000);
+	check(face(context, mark).includes("12.10") && face(context, mark).includes("MY CPU") && !face(context, mark).includes("Sensor missing"), "in place: the key shows the other reading at once, under its own label");
+	for (const id of ["sharedMemory-dual", "sharedMemory-triple", "sharedMemory-quad", "sharedMemory-dial-single"]) {
+		// A quad cell has room for three digits.
+		const value = id.endsWith("-quad") ? "12.1" : "12.10";
+		await waitUntil(() => face(id, mark).includes(value), 6000);
+		check(face(id, mark).includes(value), `in place: ${id}, saved under the same missing reading, shows it too`);
+	}
+	const shown = previewSince(mark, (p) => Array.isArray(p.standIn));
+	const place = (has) => traffic.findIndex((msg, i) => i >= mark && msg.event === "sendToPropertyInspector" && has(msg.payload));
+	check(place((p) => Array.isArray(p?.standIn)) < place((p) => p?.event === "standInEdited" && p.opId === "op-2"), "in place: the panel sees the change before the answer to its press");
+	check(JSON.stringify(shown?.standIn) === JSON.stringify([{ from: GONE, to: SHOWN }]) && shown.missing === false && shown.reading?.label === "Test Volt", "in place: the preview names the pair in force for this key");
+	const treeMark = traffic.length;
+	send({ event: "sendToPlugin", action: "com.lawrensen.hwinfo.reading", context, payload: { event: "getSensorTree" } });
+	await waitUntil(() => traffic.slice(treeMark).some((msg) => msg.payload?.event === "sensorTree"), 6000);
+	const tree = traffic.slice(treeMark).find((msg) => msg.payload?.event === "sensorTree")?.payload;
+	check(JSON.stringify(tree?.standIns) === JSON.stringify([{ from: GONE, to: SHOWN }]) && !tree.groups.flatMap((g) => g.readings).some((r) => r.keys.includes(GONE)), "in place: the tree names the pair apart from any row's keys");
+	check(face("own-volt", legStart).includes("12.10") && face("own-volt", legStart).includes("OWN"), "in place: a key saved under the reading shown keeps its own face");
+	mark = traffic.length;
+	await command("cores", "CORES");
+	await waitUntil(() => face(context, mark).includes("1.05"), 8000);
+	check(face(context, mark).includes("1.05") && !face(context, mark).includes("12.10"), "in place: the missing reading back shows its own value");
+	mark = traffic.length;
+	await command("grow", "GROWN");
+	await waitUntil(() => face(context, mark).includes("12.10"), 8000);
+	check(face(context, mark).includes("12.10"), "in place: gone again, the other reading shows again, with no press");
+	mark = traffic.length;
+	const removed = await piRequest({ event: "editStandIn", requestId: "in-3", opId: "op-3", op: "remove", from: GONE, baseSignature: set.signature }, "standInEdited");
+	check(removed.ok === true && removed.previousPresent === true && JSON.stringify(removed.next) === "[]" && JSON.stringify(globals) === JSON.stringify({ ...before, readingStandIns: [] }), "in place: Remove is one write that takes the pair and keeps the rest");
+	await waitUntil(() => face(context, mark).includes("Sensor missing"), 8000);
+	check(face(context, mark).includes("Sensor missing"), "in place: after Remove the key reads Sensor missing again");
+	check(traffic.slice(legStart).every((msg) => msg.event !== "setSettings"), "in place: no action's settings were written from the first press to the last");
+	await command("cores", "CORES");
+	event("willDisappear", "own-volt", own);
+}
 try {
 	for (let i = 0; i < 4; i++) for (const [field, value] of Object.entries({ Sensor: "Test Source", Label: `Core ${i} VID`, Value: `${gadgetValues[i]} V`, ValueRaw: gadgetValues[i] })) regSet(regPath, `${field}${i}`, value);
 	// The Gadget twin of the Shared Memory "Test Fan" (not linked yet): the
@@ -229,6 +298,7 @@ try {
 	await waitUntil(() => traffic.slice(start).some((msg) => msg.event === "switchToProfile"), 4000);
 	check(traffic.slice(start).some((msg) => msg.event === "switchToProfile" && msg.payload?.profile === undefined), "Back returns after both transitions");
 	await pairingLeg();
+	await standInLeg();
 	console.log(`READING LINKS E2E: ${checks} checks passed`);
 } finally {
 	clearInterval(updater);

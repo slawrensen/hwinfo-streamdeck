@@ -10,7 +10,7 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import { parseSnapshot } from "../src/hwinfo/reader.ts";
 import { parseCalculatedReadings } from "../src/hwinfo/calculated.ts";
-import { stripGroupOf } from "../src/strip/settings.ts";
+import { AMBIENT_DRAW_MAX, GROUP_DRAW_MAX, stripGroupOf } from "../src/strip/settings.ts";
 import { parseHistoryWindow } from "../src/history/window.ts";
 import { dialBackgroundOf } from "../src/ui/dial-background.ts";
 import { resolvePluginDir } from "../scripts/lib/e2e-common.mjs";
@@ -216,8 +216,10 @@ describe("workloads", () => {
 				assert.equal(copy.config.layout, name.includes("whole") ? "whole" : "split");
 				assert.equal(copy.config.window, STRIP_WINDOW);
 				for (const pane of copy.config.layout === "whole" ? copy.config.panes.slice(0, 1) : copy.config.panes) {
-					assert.ok(pane.series.length >= (pane.style === "lanes" ? 2 : 1), `${name}: pane ${pane.style} has its readings`);
-					for (const s of pane.series) assert.ok(readings.find((r) => r.key === s.key)?.moving, `${name}: series ${s.key} moves`);
+					// A Group or Ambient pane on a custom list draws its list; the other styles draw their series.
+					const keys = pane.group?.from === "list" ? pane.group.keys : pane.series.map((s) => s.key);
+					assert.ok(keys.length >= (pane.style === "lanes" ? 2 : 1), `${name}: pane ${pane.style} has its readings`);
+					for (const k of keys) assert.ok(readings.find((r) => r.key === k)?.moving, `${name}: reading ${k} moves`);
 				}
 			}
 			const look = LOOKS.find((l) => name.endsWith(`-${l}`)) ?? "theme";
@@ -226,6 +228,29 @@ describe("workloads", () => {
 			for (const c of w.contexts) assert.equal(dialBackgroundOf(c.settings.dialBackground), look);
 			assert.equal(w.fillS, 60, `${name}: warm-up must fill the window`);
 		}
+	});
+
+	it("the dense strip is an Ambient pane at its cap of mixed units beside a Group pane at its cap of temperatures", () => {
+		const w = buildWorkload("strip-split-dense-xl", readings);
+		const copy = stripGroupOf(w.contexts[0].settings.stripGroup);
+		assert.equal(copy?.config.layout, "split");
+		const [left, right] = copy.config.panes;
+		assert.equal(left.style, "ambient");
+		assert.equal(right.style, "group");
+		assert.equal(left.group.from, "list");
+		assert.equal(right.group.from, "list");
+		assert.equal(left.group.keys.length, 48, "Ambient draws 48 readings at most");
+		assert.equal(right.group.keys.length, 32, "Group draws 32 readings at most");
+		assert.equal(AMBIENT_DRAW_MAX, 48, "the parser's Ambient cap moved: the workload no longer sits at it");
+		assert.equal(GROUP_DRAW_MAX, 32, "the parser's Group cap moved: the workload no longer sits at it");
+		const unitOf = new Map(readings.map((r) => [r.key, r.unit]));
+		for (const k of right.group.keys) assert.equal(unitOf.get(k), "°C", `Group draws one unit: ${k}`);
+		assert.ok(new Set(left.group.keys.map((k) => unitOf.get(k))).size > 1, "Ambient spans units");
+		assert.equal(new Set([...left.group.keys, ...right.group.keys]).size, 80, "no reading in both panes");
+		// The exact document of the 1.8.0 against 1.8.1 bench: a changed document is a new
+		// workload, and its figures do not compare with that bench's.
+		const doc = { devices: w.devices, globals: w.globals, contexts: w.contexts };
+		assert.equal(sha256(JSON.stringify(doc)), "14346e52fe40ba6a02a9282f948cee95763b376c4e3a0198a3dfeb3c0539e21a");
 	});
 
 	it("independent dials carry each look exactly as the dial's reader spells it", () => {

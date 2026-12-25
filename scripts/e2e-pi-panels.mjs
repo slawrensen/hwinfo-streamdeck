@@ -4,7 +4,10 @@
 // is the production preview builder and renderers. Checks, by area:
 //
 //   observe   opening, expanding, collapsing, tabbing, searching and
-//             browsing every panel and fixture writes nothing
+//             browsing every panel and fixture writes nothing and asks
+//             the plugin for no change (a link, a calculated reading, a
+//             strip edit); rows pointed at and an outline moved with the
+//             arrows, then focus lost, choose nothing
 //   edits     each deliberate edit changes exactly its declared fields
 //   sky       on the art looks, Stars and Sky color are one label-over pair
 //             in Background's width, Default value first; the line under
@@ -29,8 +32,13 @@
 //             every layout, dial view, alert and inheritance fixture
 //   scale     every one of 5,000 readings is reachable; the deep saved
 //             reading is selected and in view when the list opens
+//   folds     the sections wait for the plugin's remembered folds from the
+//             moment it is asked, never for longer than 600 ms after that,
+//             nor 1.5 s for a socket that does not open; a late answer
+//             folds nothing under the person
 //
 // Run: npx tsx scripts/e2e-pi-panels.mjs  (no Stream Deck app, no HWiNFO).
+// PI_PANELS_ONLY=folds runs the folds part alone (seconds, not minutes).
 // SIMULATED HOST: this proves the shipped panel code and the production
 // message shapes, not the Stream Deck app's embedded webview.
 import { launch } from "./lib/cdp.mjs";
@@ -57,7 +65,14 @@ const sim = await startPiSim({
 		"/__e2e/slow-connect.js": () => ({ type: "text/javascript", body: "(() => { const f = window.connectElgatoStreamDeckSocket; window.connectElgatoStreamDeckSocket = (...a) => setTimeout(() => f(...a), 3000); })();" })
 	}
 });
-const b = await launch({ width: 400, height: 900 });
+// A browser that cannot start ends the run with its reason. Left alone, the
+// rejection goes to the plugin SDK's logger, which the simulated host
+// imports, and the open simulator keeps a silent run alive.
+const b = await launch({ width: 400, height: 900 }).catch(async (err) => {
+	console.error("e2e-pi-panels: the browser did not start:", err);
+	await sim.stop();
+	process.exit(1);
+});
 const pageErrors = [];
 b.on("Runtime.exceptionThrown", (p) => pageErrors.push(p.exceptionDetails?.exception?.description ?? p.exceptionDetails?.text));
 // A hang guard, not a speed check: a normal run takes about seven minutes
@@ -89,7 +104,302 @@ async function open(fixture, overrides) {
 	}
 	await b.evaluate("new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
 }
+
+/** Configuration Replace schedules its own reload. Observe that new document
+ * and its restored panel before the suite opens another fixture; a settings
+ * write alone does not mean the interaction has finished. */
+async function withReplaceReload(fixture, activate) {
+	if (fixture !== "key-configured") return activate();
+	const before = (await b.send("Page.getFrameTree")).frameTree.frame;
+	const context = sim.context;
+	let loaded = null;
+	const off = b.on("Page.lifecycleEvent", (event) => {
+		if (event.name === "load" && event.frameId === before.id) loaded = event.loaderId;
+	});
+	try {
+		await activate();
+		const deadline = performance.now() + 3500;
+		while (performance.now() < deadline) {
+			const current = (await b.send("Page.getFrameTree")).frameTree.frame;
+			if (current.id === before.id && current.url === before.url && current.loaderId !== before.loaderId && current.loaderId === loaded) {
+				const ready = await b.evaluate(`document.readyState === "complete" && window.__hwPanel?.context === ${JSON.stringify(context)} && window.__hwPanel?.tree != null && !document.documentElement.hasAttribute("data-folds-pending")`);
+				if (ready) return;
+			}
+			await sleep(25);
+		}
+		throw new Error("Configuration Replace did not reload and restore its panel within 3500 ms");
+	} finally {
+		off();
+	}
+}
+/** Loaded into a page before its own scripts, so the suite moves that page's
+ * clock, socket and fold answers by hand and the wait for the remembered
+ * folds is checked by the order things happen in, never by how fast this
+ * machine is. Timers run only in advance(); the socket's opening reaches the
+ * panel in connect(); the plugin's fold answers wait for answer(); lose()
+ * drops the connection. Everything else is the shipped page. */
+const FOLD_GATE = `(() => {
+	const soon = window.setTimeout.bind(window);
+	const settled = () => new Promise((resolve) => soon(resolve, 0));
+	const timers = new Map();
+	let now = 0;
+	let lastId = 0;
+	window.setTimeout = (fn, ms, ...args) => {
+		timers.set(++lastId, { at: now + Math.max(0, Number(ms) || 0), run: () => fn(...args) });
+		return lastId;
+	};
+	window.clearTimeout = (id) => void timers.delete(id);
+	const Socket = window.WebSocket;
+	const held = [];
+	let socket = null;
+	let called;
+	const gate = (window.__gate = {
+		asked: 0,
+		/** The app has made its connect call; the panel's socket is opening. */
+		called: new Promise((resolve) => (called = resolve)),
+		async connect() {
+			socket.onopened(await socket.opening);
+			await settled();
+		},
+		async answer() {
+			while (held.length === 0) await settled();
+			for (const ev of held.splice(0)) socket.hear(ev);
+			await settled();
+		},
+		async lose() {
+			const closed = new Promise((resolve) => socket.addEventListener("close", resolve));
+			socket.close();
+			await closed;
+			await settled();
+		},
+		async advance(ms) {
+			const end = now + ms;
+			for (;;) {
+				const due = [...timers].filter(([, t]) => t.at <= end).sort(([a, x], [b, y]) => x.at - y.at || a - b)[0];
+				if (due === undefined) break;
+				timers.delete(due[0]);
+				now = due[1].at;
+				due[1].run();
+				await settled();
+			}
+			now = end;
+		}
+	});
+	window.WebSocket = class extends Socket {
+		constructor(...args) {
+			super(...args);
+			socket = this;
+			this.opening = new Promise((resolve) => this.addEventListener("open", resolve));
+			this.addEventListener("message", (ev) => (JSON.parse(ev.data).payload?.event === "panelFolds" ? held.push(ev) : this.hear(ev)));
+			called();
+		}
+		set onopen(fn) {
+			this.onopened = fn;
+		}
+		set onmessage(fn) {
+			this.hear = fn;
+		}
+		send(text) {
+			if (JSON.parse(text).payload?.event === "getPanelFolds") gate.asked++;
+			super.send(text);
+		}
+	};
+})()`;
+
+/** The sections' wait for the folds the plugin remembers: first on a real
+ * clock, then through FOLD_GATE. The panel must come up as the person left
+ * it whenever the plugin answers in time, must never stay hidden when it
+ * does not, and must fold nothing under a person who has started. */
+async function foldTiming() {
+	const before = sim.folds;
+	const remember = (folds) => {
+		sim.folds = new PanelFoldMemory();
+		sim.folds.set("key", folds);
+	};
+	// A suite measures the 600 ms from the plugin hearing the question, as
+	// the panel measures it from sending it: a socket that is slow to open
+	// is no part of either.
+	const heard = async (event) => {
+		const deadline = performance.now() + 3500;
+		while (!sim.piMessages.some((m) => m.payload?.event === event)) {
+			if (performance.now() >= deadline) throw new Error(`the plugin did not hear ${event} within 3500 ms`);
+			await sleep(10);
+		}
+	};
+	// Until the plugin answers (at most 600 ms; about 320 ms measured in the
+	// app, 2026-09-26) the sections stay hidden, so a restored fold never
+	// moves a drawn panel; a silent plugin still gets the defaults shown.
+	remember({ "sec-alerts": true });
+	const alertsOpen = () => b.evaluate(`document.getElementById("sec-alerts").open`);
+	sim.replyDelayMs = 1500;
+	sim.setFixture("key-configured");
+	await b.goto(sim.url("key-configured"));
+	const waiting = await b.evaluate(`getComputedStyle(document.getElementById("sec-reading")).visibility`);
+	await heard("getPanelFolds");
+	await sleep(800);
+	const shown = await b.evaluate(`getComputedStyle(document.getElementById("sec-reading")).visibility`);
+	await sleep(1300);
+	const late = await alertsOpen();
+	sim.replyDelayMs = 0;
+	check("folds: sections wait for the plugin's answer, at most 600 ms", waiting === "hidden" && shown === "visible" && late === true, JSON.stringify({ waiting, shown, late }));
+	// An answer at the app's measured pace (about 350 ms) lands before the
+	// sections show: they appear already folded, never open first.
+	sim.foldsDelayMs = 350;
+	sim.setFixture("key-configured");
+	await b.goto(sim.url("key-configured"));
+	await heard("getPanelFolds");
+	let firstShown = null;
+	for (let i = 0; i < 80 && firstShown === null; i++) {
+		firstShown = await b.evaluate(`document.documentElement.hasAttribute("data-folds-pending") ? null : document.getElementById("sec-alerts").open`);
+		if (firstShown === null) await sleep(10);
+	}
+	sim.foldsDelayMs = 0;
+	const restoredBeforeShow = firstShown === true && (await b.evaluate(`performance.getEntriesByType("mark").some((m) => m.name === "hw-folds-answer")`));
+	const foldEvidence = { firstShown };
+	if (!restoredBeforeShow) {
+		try {
+			foldEvidence.page = await b.evaluate(`({ now: performance.now(), readyState: document.readyState, pending: document.documentElement.hasAttribute("data-folds-pending"), open: document.getElementById("sec-alerts").open, marks: performance.getEntriesByType("mark").filter((m) => m.name === "hw-connected" || m.name.startsWith("hw-folds-")).map((m) => ({ name: m.name, at: m.startTime })) })`);
+		} catch (error) {
+			foldEvidence.diagnosticsError = error.message;
+		}
+		foldEvidence.responses = sim.toPiLog.filter((p) => p.event === "panelFolds").slice(-3);
+	}
+	check("folds: an answer at the app's measured pace is applied before the sections first show", restoredBeforeShow, JSON.stringify(foldEvidence));
+
+	// From here every event waits for the suite.
+	const { identifier } = await b.send("Page.addScriptToEvaluateOnNewDocument", { source: FOLD_GATE });
+	const gate = (step) => b.evaluate(`window.__gate.${step}`);
+	const openGated = async (folds) => {
+		remember(folds);
+		sim.setFixture("key-configured");
+		await b.goto(sim.url("key-configured"));
+		await gate("called");
+	};
+	/** What the person sees: whether the sections show, and which are open. */
+	const look = () =>
+		b.evaluate(`(() => {
+			const open = (id) => document.getElementById(id).open;
+			return { shown: getComputedStyle(document.getElementById("sec-reading")).visibility === "visible", theme: open("sec-theme"), reading: open("sec-reading"), alerts: open("sec-alerts") };
+		})()`);
+	const DEFAULTS = { shown: true, theme: true, reading: true, alerts: false };
+	const steps = async (...names) => {
+		const seen = [];
+		for (const step of names) {
+			await gate(step);
+			seen.push(await look());
+		}
+		return seen;
+	};
+	/** A section still opens under a press, and the plugin hears of it
+	 * while it is there to hear. */
+	const pressable = async (connected) => {
+		await b.click("#sec-alerts > summary");
+		if (connected) await heard("setPanelFolds");
+		return alertsOpen();
+	};
+	await b.viewport(373, 410, 1.5);
+	try {
+		// The socket opens a second after the app's connect call (a busy PC, a
+		// hosted runner): the plugin has not been asked yet, so none of its
+		// 600 ms is spent, and an answer 599 ms after the question is in time.
+		const left = { "sec-alerts": true, "sec-reading": false };
+		const restored = { shown: true, theme: true, reading: false, alerts: true };
+		await openGated(left);
+		const slow = await steps("advance(1000)", "connect()", "advance(599)", "answer()", "advance(5000)");
+		const slowAsked = await gate("asked");
+		check("folds: a socket slow to open spends none of the plugin's time to answer, and the sections first show as they were left", slow.slice(0, 3).every((s) => !s.shown) && same(slow[3], restored) && same(slow[4], restored) && slowAsked === 1, JSON.stringify({ slow, asked: slowAsked }));
+
+		// A plugin that never answers: the defaults, 600 ms after it was
+		// asked, whether the socket opened at once or just inside its 1.5 s.
+		for (const opening of [0, 1499]) {
+			await openGated(left);
+			const silent = await steps(`advance(${opening})`, "connect()", "advance(599)", "advance(1)");
+			const pressed = await pressable(true);
+			check(`folds: a plugin that never answers leaves the defaults on show 600 ms after it was asked, with the socket open after ${opening} ms, and a section still opens`, silent.slice(0, 3).every((s) => !s.shown) && same(silent[3], DEFAULTS) && pressed, JSON.stringify({ silent, pressed }));
+		}
+
+		// A socket that never opens: the defaults after 1.5 s. If it opens
+		// after all, the question goes out and the folds still come back.
+		await openGated(left);
+		const never = await steps("advance(1499)", "advance(1)");
+		const unasked = await gate("asked");
+		const after = await steps("connect()", "answer()");
+		check("folds: a socket that does not open leaves the defaults on show after 1.5 s, and one that opens later still brings the folds back", !never[0].shown && same(never[1], DEFAULTS) && unasked === 0 && same(after, [DEFAULTS, restored]), JSON.stringify({ never, unasked, after }));
+
+		// The connection goes once the question is out: no answer can come.
+		await openGated(left);
+		const lost = await steps("connect()", "lose()", "advance(599)", "advance(1)");
+		const lostPressed = await pressable(false);
+		check("folds: a connection lost before the answer leaves the defaults on show 600 ms after the question, and a section still opens", lost.slice(0, 3).every((s) => !s.shown) && same(lost[3], DEFAULTS) && lostPressed, JSON.stringify({ lost, lostPressed }));
+
+		// An answer that comes after the sections show. The owner's deck once
+		// answered after the then 300 ms cap (2026-09-26, the hw-folds-timeout
+		// mark with no answer mark), so a late answer still applies the
+		// remembered folds while the person has not pressed, typed, scrolled
+		// or moved focus; after they have, it folds nothing under them and
+		// focus stays. The memory is untouched either way.
+		const tops = () => b.evaluate(`[...document.querySelectorAll("details.hw-sec[id]")].map((d) => [d.id, d.open, Math.round(d.getBoundingClientRect().top + scrollY)])`);
+		const lateMark = () => b.evaluate(`performance.getEntriesByType("mark").some((m) => m.name === "hw-folds-late")`);
+		// Shown on the defaults, with everything but the folds arrived: the
+		// header takes its height from the preview and its picture.
+		const openLate = async (folds = { "sec-theme": false, "sec-reading": false }) => {
+			await openGated(folds);
+			const [, late] = await steps("connect()", "advance(600)");
+			const deadline = performance.now() + 3500;
+			while (!(await b.evaluate(`window.__hwPanel?.tree != null && window.__hwPanel?.preview != null && [...document.images].every((i) => i.complete)`))) {
+				if (performance.now() >= deadline) throw new Error("the panel did not fill in within 3500 ms");
+				await sleep(10);
+			}
+			await b.evaluate("new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
+			return late.shown;
+		};
+		const shownA = await openLate();
+		const applied = { ...(await steps("answer()"))[0], late: await lateMark() };
+		check("folds: a late answer, before the person does anything, still applies the remembered folds", shownA && applied.theme === false && applied.reading === false && applied.late, JSON.stringify({ shownA, applied }));
+		const shownB = await openLate();
+		await b.key("Tab");
+		await b.evaluate(`document.querySelector("#sec-theme > summary").focus()`);
+		const t1 = await tops();
+		await gate("answer()");
+		const t2 = await tops();
+		const focus = (await lateMark()) && (await b.evaluate(`document.activeElement === document.querySelector("#sec-theme > summary")`));
+		check("folds: after a key press, a late answer folds nothing under the person and focus stays", shownB && focus && same(t1, t2), JSON.stringify({ shownB, focus, t1, t2 }));
+		// Focus moved to a field with no key or pointer event, as assistive
+		// technology can (external review AX03): the late answer folds
+		// nothing, and the field stays shown and focused.
+		const inField = () => b.evaluate(`({ section: document.getElementById("f-label").closest("details.hw-sec")?.open ?? null, focus: document.activeElement?.id ?? "", text: document.getElementById("f-label").value })`);
+		const shownC = await openLate();
+		await b.evaluate(`document.getElementById("f-label").focus()`);
+		const t3 = await tops();
+		await gate("answer()");
+		const t4 = await tops();
+		const kept = { ...(await inField()), late: await lateMark() };
+		check("folds: after focus moves to a field without a key or pointer, a late answer folds nothing and the field stays shown and focused", shownC && kept.late && kept.section === true && kept.focus === "f-label" && same(t3, t4), JSON.stringify({ shownC, kept, t3, t4 }));
+		// A section opened by hand, then text on its way into a field: the
+		// late answer remembers both sections folded and folds neither.
+		const shownD = await openLate({ "sec-alerts": false, "sec-reading": false });
+		await b.click("#sec-alerts > summary");
+		await b.evaluate(`(() => { const el = document.getElementById("f-label"); el.focus(); el.select(); })()`);
+		await b.type("Pump");
+		await gate("answer()");
+		await b.type("s");
+		const typing = { ...(await inField()), alerts: await alertsOpen(), late: await lateMark() };
+		check("folds: a late answer folds neither a section the person just opened nor the one they are typing in, and the typing goes on", shownD && typing.late && typing.alerts && typing.section === true && typing.focus === "f-label" && typing.text === "Pumps", JSON.stringify({ shownD, typing }));
+		// The memory after a late answer is what it was before it.
+		await openLate();
+		await gate("answer()");
+	} finally {
+		await b.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+	}
+	await open("key-configured");
+	const next = await b.evaluate(`({ theme: document.getElementById("sec-theme").open, reading: document.getElementById("sec-reading").open })`);
+	check("folds: the late answer left the memory as it was; the next panel opens folded as remembered", next.theme === false && next.reading === false && sim.folds.get("key")["sec-theme"] === false, JSON.stringify(next));
+	await b.viewport(400, 900, 1);
+	sim.folds = before;
+}
 const writes = () => ({ settings: sim.writes.length, globals: sim.globalWrites.length });
+/** Panel requests the plugin answers with a write of its own. */
+const CHANGE_REQUESTS = new Set(["applyLink", "applyCalculated", "stripCreate", "stripEdit", "stripJoin", "stripLeave", "stripRestore", "stripResolve", "stripReid"]);
 const noWrites = (name) => check(`${name}: no writes`, sim.writes.length === 0 && sim.globalWrites.length === 0, JSON.stringify(writes()));
 const lastWrite = () => sim.writes.at(-1);
 /** The rotation editor the way a person works it: click a member (by
@@ -113,6 +423,25 @@ const rotationTool = (tool, { group = null, index = 0, key = null } = {}) =>
 function changedKeys(before, after) {
 	const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
 	return [...keys].filter((k) => !same(before[k], after[k])).sort();
+}
+
+const crashed = (err) => {
+	console.error("e2e-pi-panels crashed:", err);
+	failures.push(`crash: ${err?.message ?? err}`);
+};
+/** Stops the owned browser and the simulated host, then gives the verdict. */
+async function finish() {
+	await b.close();
+	await sim.stop();
+	console.log(`\n${failures.length === 0 ? "ALL GREEN" : `${failures.length} FAILED`}`);
+	for (const f of failures) console.log(`  - ${f}`);
+	process.exit(failures.length === 0 ? 0 : 1);
+}
+
+if (process.env.PI_PANELS_ONLY === "folds") {
+	await foldTiming().catch(crashed);
+	check("run: no page errors anywhere", pageErrors.length === 0, pageErrors.slice(0, 3).join(" | "));
+	await finish();
 }
 
 try {
@@ -145,6 +474,11 @@ try {
 		await sleep(200);
 		noWrites(`observe ${fixture}`);
 		check(`observe ${fixture}: panel counted no saves`, (await b.evaluate(`(window.__hwPanel?.writes ?? 0) + (window.__hwPanel?.globalWrites ?? 0)`)) === 0);
+		// A change the plugin writes for the panel (a link, a calculated
+		// reading, a strip edit) is a write too, though no setSettings frame
+		// leaves the panel.
+		const asked = sim.piMessages.filter((m) => m.event === "sendToPlugin" && CHANGE_REQUESTS.has(m.payload?.event)).map((m) => m.payload.event);
+		check(`observe ${fixture}: asks the plugin for no change`, asked.length === 0, JSON.stringify(asked));
 	}
 	check("observe: no page errors", pageErrors.length === 0, pageErrors.slice(0, 3).join(" | "));
 
@@ -764,7 +1098,7 @@ try {
 			const armed = await b.evaluate(`document.querySelector(${JSON.stringify(sel)})?.dataset.armed ?? null`);
 			check(`${name}: a double click ${gap} ms apart only arms`, count() === 0 && armed === "true", JSON.stringify({ writes: count(), armed }));
 			if (gap === 650) {
-				await singleClick(p);
+				await withReplaceReload(fixture, () => singleClick(p));
 				check(`${name}: a separate click after the double click confirms once`, count() === 1, JSON.stringify({ writes: count() }));
 			}
 		}
@@ -794,7 +1128,7 @@ try {
 			await sleep(250);
 			const armed = await b.evaluate(`document.querySelector(${JSON.stringify(sel)})?.dataset.armed ?? null`);
 			check(`${name}: a mouse held while ${key === " " ? "Space" : key} arms it does not confirm on its release`, count() === 0 && armed === "true", JSON.stringify({ writes: count(), armed }));
-			await singleClick(p);
+			await withReplaceReload(fixture, () => singleClick(p));
 			check(`${name}: a fresh click after that (${key === " " ? "Space" : key}) confirms once`, count() === 1, JSON.stringify({ writes: count() }));
 		}
 		{
@@ -819,10 +1153,12 @@ try {
 			await b.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" });
 			await b.evaluate(`document.activeElement?.blur()`);
 			await sleep(100);
-			for (let i = 0; i < 2; i++) {
-				await b.evaluate(`document.querySelector(${JSON.stringify(sel)}).click()`);
-				await sleep(650);
-			}
+			await withReplaceReload(fixture, async () => {
+				for (let i = 0; i < 2; i++) {
+					await b.evaluate(`document.querySelector(${JSON.stringify(sel)}).click()`);
+					await sleep(650);
+				}
+			});
 			check(`${name}: a screen reader's second activation confirms after a lost Enter keyup`, count() === 1, JSON.stringify({ writes: count() }));
 		}
 	}
@@ -854,7 +1190,7 @@ try {
 			const after = second === "right button" ? "the right button was pressed too" : `a ${second} began on the armed button`;
 			check(`${name}: a mouse held from before the arm does not confirm after ${after}`, count() === 0 && armed === "true", JSON.stringify({ writes: count(), armed }));
 			if (second === "touch") {
-				await touch("touchEnd", p);
+				await withReplaceReload(fixture, () => touch("touchEnd", p));
 				await sleep(300);
 				check(`${name}: the touch that began on the armed button confirms once`, count() === 1, JSON.stringify({ writes: count() }));
 				continue;
@@ -863,7 +1199,7 @@ try {
 				await buttons("mouseReleased", "right", 0, p);
 				await sleep(150);
 			}
-			await singleClick(p);
+			await withReplaceReload(fixture, () => singleClick(p));
 			check(`${name}: a fresh click after the ${second} confirms once`, count() === 1, JSON.stringify({ writes: count() }));
 		}
 	}
@@ -880,7 +1216,8 @@ try {
 			await b.click(sel);
 			await b.evaluate(`(() => { const real = Date.now; Date.now = () => real() + ${jump}; })()`);
 			await sleep(gap);
-			await b.click(sel);
+			if (confirms) await withReplaceReload(fixture, () => b.click(sel));
+			else await b.click(sel);
 			await sleep(250);
 			check(`${name}: a clock set an hour ${jump > 0 ? "on" : "back"} between the presses ${confirms ? "still confirms 600 ms later" : "does not confirm 100 ms later"}`, count() === (confirms ? 1 : 0), JSON.stringify({ writes: count() }));
 		}
@@ -1069,7 +1406,9 @@ try {
 
 	// ---- keyboard: combobox, rotation reorder, IME ---------------------------
 	await open("key-empty");
-	const bandOf = () => b.evaluate(`({ current: document.getElementById("theme-current").textContent, help: document.getElementById("theme-help").textContent, readingTop: Math.round(document.getElementById("sec-reading").getBoundingClientRect().top + scrollY) })`);
+	// Reading's place is measured from the band: the empty key's card above
+	// both goes with the pick, and takes neither along in steps.
+	const bandOf = () => b.evaluate(`({ current: document.getElementById("theme-current").textContent, help: document.getElementById("theme-help").textContent, readingTop: Math.round(document.getElementById("sec-reading").getBoundingClientRect().top - document.getElementById("sec-theme").getBoundingClientRect().top) })`);
 	const emptyBand = await bandOf();
 	check("theme band: a key with no reading says when its theme will show", emptyBand.current === "Default (shared: Void)" && emptyBand.help === "Shows on the key once a reading is picked.", JSON.stringify(emptyBand));
 	await b.evaluate(`document.getElementById("picker-search").focus()`);
@@ -1157,6 +1496,23 @@ try {
 	await b.click("#hw-head");
 	await sleep(150);
 	check("pointer: a click anywhere else in the panel closes it and puts the saved reading back", (await listHidden()) && (await b.evaluate(`document.getElementById("picker-search").value`)) === saved);
+	// Looking is not choosing: the pointer over other readings, then the
+	// outline moved with the arrows, then the panel losing focus.
+	await b.click("#picker-search");
+	await sleep(150);
+	const pointed = await b.evaluate(`Array.from(document.querySelectorAll("#picker-list .hw-row:not([hidden]):not(.selected)"), (r) => r.dataset.key).slice(0, 3)`);
+	for (const key of pointed) {
+		await b.hover(`#picker-list .hw-row[data-key="${key}"]`);
+		await sleep(60);
+	}
+	await b.key("ArrowDown");
+	await b.key("ArrowDown");
+	await sleep(80);
+	const outlined = await b.evaluate(`document.getElementById("picker-search").getAttribute("aria-activedescendant")`);
+	await b.evaluate(`window.dispatchEvent(new Event("blur"))`);
+	await sleep(150);
+	const afterLook = { pointed: pointed.length, outlined, hidden: await listHidden(), box: await b.evaluate(`document.getElementById("picker-search").value`), ...writes() };
+	check("pointer: rows pointed at and an outline moved with the arrows, then the panel losing focus, choose nothing: the list closes on the saved reading", afterLook.pointed === 3 && afterLook.outlined !== null && afterLook.hidden && afterLook.box === saved && afterLook.settings === 0 && afterLook.globals === 0, JSON.stringify({ ...afterLook, saved }));
 	await b.click("#picker-search");
 	await sleep(150);
 	await b.type("drive");
@@ -1194,31 +1550,7 @@ try {
 	const foldTraffic = sim.piMessages.filter((m) => m.payload?.event === "setPanelFolds");
 	const webStorage = await b.evaluate(`Object.keys(localStorage).concat(Object.keys(sessionStorage)).filter((k) => /fold/i.test(k))`);
 	check("folds: a toggle reaches the plugin's memory, not settings or web storage", foldTraffic.length === 2 && foldTraffic.at(-1).payload.folds["sec-alerts"] === true && same(sim.folds.get("key"), { "sec-alerts": true }) && sim.writes.length === 0 && webStorage.length === 0, JSON.stringify({ sent: foldTraffic.length, plugin: sim.folds.get("key"), webStorage }));
-	// Until the plugin answers (at most 600 ms; about 320 ms measured in the
-	// app, 2026-09-26) the sections stay hidden, so a restored fold never
-	// moves a drawn panel; a silent plugin still gets the defaults shown.
-	sim.replyDelayMs = 1500;
-	sim.setFixture("key-configured");
-	await b.goto(sim.url("key-configured"));
-	const waiting = await b.evaluate(`getComputedStyle(document.getElementById("sec-reading")).visibility`);
-	await sleep(800);
-	const shown = await b.evaluate(`getComputedStyle(document.getElementById("sec-reading")).visibility`);
-	await sleep(1300);
-	const late = (await foldsOf())["sec-alerts"];
-	sim.replyDelayMs = 0;
-	check("folds: sections wait for the plugin's answer, at most 600 ms", waiting === "hidden" && shown === "visible" && late === true, JSON.stringify({ waiting, shown, late }));
-	// An answer at the app's measured pace (about 350 ms) lands before the
-	// sections show: they appear already folded, never open first.
-	sim.foldsDelayMs = 350;
-	sim.setFixture("key-configured");
-	await b.goto(sim.url("key-configured"));
-	let firstShown = null;
-	for (let i = 0; i < 80 && firstShown === null; i++) {
-		firstShown = await b.evaluate(`document.documentElement.hasAttribute("data-folds-pending") ? null : document.getElementById("sec-alerts").open`);
-		if (firstShown === null) await sleep(10);
-	}
-	sim.foldsDelayMs = 0;
-	check("folds: an answer at the app's measured pace is applied before the sections first show", firstShown === true && (await b.evaluate(`performance.getEntriesByType("mark").some((m) => m.name === "hw-folds-answer")`)), JSON.stringify({ firstShown }));
+	await foldTiming();
 	await open("dial-configured");
 	await sleep(120);
 	check("folds: each kind of panel keeps its own", (await foldsOf())["sec-alerts"] === false);
@@ -2552,7 +2884,7 @@ try {
 			await b.viewport(400, 900, 1);
 		}
 		const roomLines = ["name: GPU Memory Junction Temperature", "name: GPU Power", "name: GPU Temperature", "source: GPU [#0]: Example Graphics 24GB"];
-		check("H3: while a dial's saved reading is missing its header keeps no room, so no blank gap opens under its lines, at 378, 302, 252 and 189 px and in high contrast, writing nothing", missing.every((m) => m.state === "Saved reading not found" && m.unseen.length === 0 && m.gaps.every((g) => g === 0)) && wrote === 0, JSON.stringify({ wrong: missing.filter((m) => m.state !== "Saved reading not found" || m.unseen.length > 0 || m.gaps.some((g) => g !== 0)).slice(0, 4), wrote }));
+		check("H3: while a dial's saved reading is missing its header keeps no room, so no blank gap opens under its lines, at 378, 302, 252 and 189 px and in high contrast, writing nothing", missing.every((m) => m.state === "Sensor missing" && m.unseen.length === 0 && m.gaps.every((g) => g === 0)) && wrote === 0, JSON.stringify({ wrong: missing.filter((m) => m.state !== "Sensor missing" || m.unseen.length > 0 || m.gaps.some((g) => g !== 0)).slice(0, 4), wrote }));
 		check("H3: when the reading comes back the header keeps the room of every name the rotation brings again", back.every((m) => m.state === "Live · Shared Memory" && same(m.unseen, roomLines)), JSON.stringify(back.filter((m) => m.state !== "Live · Shared Memory" || !same(m.unseen, roomLines)).slice(0, 3)));
 	}
 	// Advanced > "Shared defaults" on the built-in defaults, at the width
@@ -2827,7 +3159,7 @@ try {
 		await open("dial-configured");
 		await b.click("#picker-search");
 		await sleep(250);
-		const p = await b.evaluate(`(() => { const el = document.querySelector("#p1-1"); el.scrollIntoView({ block: "center" }); const r = el.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), key: el.dataset.key }; })()`);
+		const p = await b.evaluate(`(() => { const el = [...document.querySelectorAll("#picker-list .hw-row")].filter((row) => row.getClientRects().length > 0)[1]; el.scrollIntoView({ block: "center" }); const r = el.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), key: el.dataset.key }; })()`);
 		await sleep(100);
 		const w0 = sim.writes.length;
 		await b.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: p.x, y: p.y });
@@ -2938,7 +3270,7 @@ try {
 	const armedLook = await b.evaluate(`(() => { const probe = document.createElement("div"); probe.style.background = "var(--hw-danger-bg)"; document.body.append(probe); const danger = getComputedStyle(probe).backgroundColor; probe.remove(); return { danger, button: getComputedStyle(document.getElementById("config-deck-apply")).backgroundColor }; })()`);
 	check("replace: the armed Replace shared settings turns the danger color", armedLook.button === armedLook.danger, JSON.stringify(armedLook));
 	await sleep(5500);
-	await b.click("#config-deck-apply");
+	await withReplaceReload("key-configured", () => b.click("#config-deck-apply"));
 	await sleep(250);
 	check("replace: still armed after 5.5 s, the next press replaces the shared settings once", sim.globalWrites.length === 1, JSON.stringify(writes()));
 	await open("dial-configured");
@@ -3121,7 +3453,7 @@ try {
 		const gone = "f00dead0:0:1000001";
 		await open("dial-configured", { settings: { ...dialFx.settings, rotationKeys: [K.gpu, gone, K.hot] } });
 		const miss = await b.evaluate(`(() => { const o = document.querySelector('#rotation-set [role="option"][data-key="${gone}"]'); const pill = o?.querySelector(".hw-chip-missing"); return { pill: pill?.textContent ?? null, shown: pill !== null && pill !== undefined && pill.getClientRects().length > 0, name: o?.textContent ?? null, note: document.querySelector("#rotation-set .hw-set-note")?.textContent ?? null }; })()`);
-		check("R05: a member HWiNFO does not list shows a visible 'missing' pill, and the note counts the two the dial steps through", miss.pill === "missing" && miss.shown && miss.note === "Rotation moves through 2 of these 3 readings, in this order; the missing one is skipped until HWiNFO lists it again." && sim.writes.length === 0, JSON.stringify(miss));
+		check("R05: a member HWiNFO does not list says its kind, not its number, with a visible 'missing' pill, and the note counts the two the dial steps through", miss.name === "a temperature saved heremissing" && miss.pill === "missing" && miss.shown && miss.note === "Rotation moves through 2 of these 3 readings, in this order; the missing one is skipped until HWiNFO lists it again." && sim.writes.length === 0, JSON.stringify(miss));
 		// R07: two drives' "Drive Temperature" are told apart on the chip,
 		// in the toolbar's names and in what is spoken.
 		await open("dial-configured", { settings: { ...dialFx.settings, readingKey: K.drive0, rotationKeys: [K.drive0, K.drive1, K.cpu] } });
@@ -3236,9 +3568,9 @@ try {
 
 	// ---- the theme band folds (owner, 2026-09-26; design R2) ----------------
 	// Ported from the design's acceptance run: the row is one section row that keeps the checked chip,
-	// a near miss on Change never folds it, a late fold answer folds nothing
-	// under the person, the empty key keeps its fact, each panel kind keeps
-	// its own fold, and the title stays on its marker's line.
+	// a near miss on Change never folds it, the empty key keeps its fact,
+	// each panel kind keeps its own fold, and the title stays on its
+	// marker's line. (A late fold answer: foldTiming above.)
 	{
 		const fold = async (want) => {
 			if ((await b.evaluate(`document.getElementById("sec-theme").open`)) === want) return;
@@ -3340,58 +3672,6 @@ try {
 		const wideFolded = await row();
 		check("theme band (160 px): a long unknown theme wraps under the title, which stays on its marker's line, open and folded", wideOpen.markerOff <= 1 && wideFolded.markerOff <= 1 && wideOpen.overflow <= 0 && wideFolded.overflow <= 0, JSON.stringify({ open: wideOpen.markerOff, folded: wideFolded.markerOff }));
 		await b.viewport(373, 410, 1.5);
-		// A late fold answer (900 ms): the panel shows at the 600 ms cap with
-		// every section open. The owner's deck once answered after the then
-		// 300 ms cap (2026-09-26, the hw-folds-timeout mark with no answer
-		// mark), so a late answer still applies the remembered folds while
-		// the person has not pressed, typed, scrolled or moved focus; after
-		// they have, it folds nothing under them and focus stays. The memory
-		// is untouched either way.
-		sim.foldsDelayMs = 900;
-		const tops = () => b.evaluate(`[...document.querySelectorAll("details.hw-sec[id]")].map((d) => [d.id, d.open, Math.round(d.getBoundingClientRect().top + scrollY)])`);
-		const openLate = async () => {
-			sim.folds = new PanelFoldMemory();
-			sim.folds.set("key", { "sec-theme": false, "sec-reading": false });
-			sim.setFixture("key-configured");
-			await b.goto(sim.url("key-configured"));
-			let shown = false;
-			for (let i = 0; i < 40 && !shown; i++) {
-				shown = await b.evaluate(`!document.documentElement.hasAttribute("data-folds-pending")`);
-				if (!shown) await sleep(25);
-			}
-			await sleep(150);
-			return shown;
-		};
-		try {
-			const shownA = await openLate();
-			const before = await tops();
-			await sleep(1300);
-			const applied = await b.evaluate(`({ theme: document.getElementById("sec-theme").open, reading: document.getElementById("sec-reading").open, late: performance.getEntriesByType("mark").some((m) => m.name === "hw-folds-late") })`);
-			check("folds: an answer 900 ms late, before the person does anything, still applies the remembered folds", shownA && before.every(([, open]) => open === true || open === false) && applied.theme === false && applied.reading === false && applied.late, JSON.stringify({ shownA, applied }));
-			const shownB = await openLate();
-			await b.key("Tab");
-			await b.evaluate(`document.querySelector("#sec-theme > summary").focus()`);
-			const t1 = await tops();
-			await sleep(1300);
-			const t2 = await tops();
-			const focus = await b.evaluate(`document.activeElement === document.querySelector("#sec-theme > summary")`);
-			check("folds: after a key press, a late answer folds nothing under the person and focus stays", shownB && focus && JSON.stringify(t1) === JSON.stringify(t2), JSON.stringify({ shownB, focus, t1, t2 }));
-			// Focus moved to a field with no key or pointer event, as assistive
-			// technology can (external review AX03): the late answer folds
-			// nothing, and the field stays shown and focused.
-			const shownC = await openLate();
-			await b.evaluate(`document.getElementById("f-label").focus()`);
-			const t3 = await tops();
-			await sleep(1300);
-			const t4 = await tops();
-			const kept = await b.evaluate(`({ section: document.getElementById("f-label").closest("details.hw-sec")?.open ?? null, focus: document.activeElement?.id ?? "", late: performance.getEntriesByType("mark").some((m) => m.name === "hw-folds-late") })`);
-			check("folds: after focus moves to a field without a key or pointer, a late answer folds nothing and the field stays shown and focused", shownC && kept.late && kept.section === true && kept.focus === "f-label" && JSON.stringify(t3) === JSON.stringify(t4), JSON.stringify({ shownC, kept, t3, t4 }));
-		} finally {
-			sim.foldsDelayMs = 0;
-		}
-		await open("key-configured");
-		const next = await b.evaluate(`({ theme: document.getElementById("sec-theme").open, reading: document.getElementById("sec-reading").open })`);
-		check("theme band: the late answer left the memory as it was; the next panel opens folded as remembered", next.theme === false && next.reading === false && sim.folds.get("key")["sec-theme"] === false, JSON.stringify(next));
 		// The empty key keeps its fact on the folded row, whatever theme is
 		// stored; a reading picked with the band open leaves no held line.
 		sim.folds = new PanelFoldMemory();
@@ -3932,8 +4212,8 @@ try {
 		await open("key-missing");
 		await b.evaluate("window.scrollTo(0, 0)");
 		const savedKey = sim.settings.readingKey;
-		await doubleAt('#reading-status [data-status-action="pick"]');
-		check("re-review: a double click on Pick another reading opens the picker and keeps the saved reading", sim.writes.length === 0 && sim.settings.readingKey === savedKey && (await b.evaluate(`document.activeElement?.id`)) === "picker-search", JSON.stringify(writes()));
+		await doubleAt('.hw-guide [data-status-action="pick"]');
+		check("re-review: a double click on Pick another for this key only opens the picker and keeps the saved reading", sim.writes.length === 0 && sim.settings.readingKey === savedKey && (await b.evaluate(`document.activeElement?.id`)) === "picker-search", JSON.stringify(writes()));
 		await b.viewport(400, 900, 1);
 
 		// A held Enter arms a group remove once and never confirms it.
@@ -4036,11 +4316,11 @@ try {
 	// ---- truth: data states --------------------------------------------------
 	await open("key-unavailable");
 	const down = await b.evaluate(`({ ph: document.getElementById("picker-search").placeholder, missing: document.getElementById("picker-search").classList.contains("missing"), tone: document.getElementById("reading-status").dataset.tone, state: document.getElementById("head-state").textContent })`);
-	check("truth: an unavailable source never reads as a missing reading", !/not found/i.test(down.ph) && !down.missing && down.tone === "danger" && down.state === "No HWiNFO data", JSON.stringify(down));
+	check("truth: an unavailable source never reads as a missing reading", !/missing/i.test(down.ph) && !down.missing && down.tone === "danger" && down.state === "Start HWiNFO", JSON.stringify(down));
 	await b.click('#reading-status [data-status-action="setup"]');
 	await sleep(150);
 	const setup = await b.evaluate(`({ open: document.getElementById("setup-help").open, focus: document.activeElement === document.querySelector("#setup-help > summary") })`);
-	check("truth: HWiNFO setup steps opens the steps themselves and puts focus on them (one click, bench 2026-09-23)", setup.open && setup.focus, JSON.stringify(setup));
+	check("truth: All setup steps opens the steps themselves and puts focus on them (one click, bench 2026-09-23)", setup.open && setup.focus, JSON.stringify(setup));
 	// A source forced to one provider says so in the unavailable state and
 	// points at the setting; Auto (the fixture's globals) says nothing extra.
 	const autoLines = await b.evaluate(`[...document.querySelectorAll("#reading-status p")].map((p) => p.textContent).join(" ")`);
@@ -4058,13 +4338,13 @@ try {
 	check("truth: a held source reads Reopening, never Live", held.state === "Reopening source · key unchanged" && held.tone === "warn" && /reopening HWiNFO's data source/.test(held.status) && /up to 15 s/.test(held.status), JSON.stringify(held));
 	await open("key-missing");
 	const miss = await b.evaluate(`({ ph: document.getElementById("picker-search").placeholder, tone: document.getElementById("reading-status").dataset.tone, head: document.getElementById("head-reading").textContent, label: document.getElementById("f-label").value })`);
-	check("truth: a missing reading is named, its label kept, a repair offered", /not found/i.test(miss.ph) && miss.tone === "warn" && miss.head === "Old CPU" && miss.label === "Old CPU", JSON.stringify(miss));
-	// The status sits above the palette; its repair reaches the picker.
+	check("truth: a missing reading is named, its label kept, a repair offered", miss.ph === "Sensor missing. Search to pick another" && miss.tone === "warn" && miss.head === "Old CPU" && miss.label === "Old CPU", JSON.stringify(miss));
+	// The offer sits above the palette; its link reaches the picker.
 	await b.evaluate(`document.getElementById("sec-reading").open = false`);
-	await b.click('#reading-status [data-status-action="pick"]');
+	await b.click('.hw-guide [data-status-action="pick"]');
 	await sleep(200);
 	const picked = await b.evaluate(`({ focus: document.activeElement?.id ?? null, open: document.getElementById("sec-reading").open, list: document.getElementById("picker-list").hidden === false })`);
-	check("truth: Pick another reading opens Reading and puts focus in the picker, writing nothing", picked.focus === "picker-search" && picked.open === true && picked.list === true && sim.writes.length === 0, JSON.stringify(picked));
+	check("truth: Pick another for this key only opens Reading and puts focus in the picker, writing nothing", picked.focus === "picker-search" && picked.open === true && picked.list === true && sim.writes.length === 0, JSON.stringify(picked));
 	await open("key-stale");
 	// The fixture's evidence clock reads 42 s; the header carries that age
 	// (the face's own words, then how long), never "Live".
@@ -4201,7 +4481,7 @@ try {
 		const keyFace = await headFace();
 		const keyGone = await gone();
 		const keyStatus = await b.evaluate(`document.getElementById("picker-search").placeholder`);
-		check("stored (key): a remote PC's reading draws the plain missing state, and opening writes nothing", keyFace !== null && keyFace === sim.face() && keyFace.includes("Sensor missing") && /not found/i.test(keyStatus) && !keyGone.remote && !keyGone.words && sim.writes.length === 0 && sim.globalWrites.length === 0, JSON.stringify({ face: keyFace?.length ?? null, missing: keyFace?.includes("Sensor missing"), keyStatus, keyGone, writes: writes() }));
+		check("stored (key): a remote PC's reading draws the plain missing state, and opening writes nothing", keyFace !== null && keyFace === sim.face() && keyFace.includes("Sensor missing") && /^Sensor missing/.test(keyStatus) && !keyGone.remote && !keyGone.words && sim.writes.length === 0 && sim.globalWrites.length === 0, JSON.stringify({ face: keyFace?.length ?? null, missing: keyFace?.includes("Sensor missing"), keyStatus, keyGone, writes: writes() }));
 
 		await open("dial-configured", { settings: { readingKey: remoteKey, futureBlob: FUTURE_BLOB } });
 		await sleep(250);
@@ -4895,13 +5175,6 @@ try {
 	// page error anywhere in the run fails here (external review AX83).
 	check("run: no page errors anywhere", pageErrors.length === 0, pageErrors.slice(0, 3).join(" | "));
 } catch (err) {
-	console.error("e2e-pi-panels crashed:", err);
-	failures.push(`crash: ${err?.message ?? err}`);
-} finally {
-	await b.close();
-	await sim.stop();
+	crashed(err);
 }
-
-console.log(`\n${failures.length === 0 ? "ALL GREEN" : `${failures.length} FAILED`}`);
-for (const f of failures) console.log(`  - ${f}`);
-process.exit(failures.length === 0 ? 0 : 1);
+await finish();

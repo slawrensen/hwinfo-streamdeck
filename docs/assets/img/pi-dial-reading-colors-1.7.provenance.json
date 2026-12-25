@@ -2,14 +2,14 @@
 	"command": "node scripts/capture-pi-reading-colors.mjs",
 	"kind": "Real property-inspector screenshot",
 	"note": "The shipped panel files, served byte for byte by a mock Stream Deck harness that adds only a page background style and the registration bootstrap the app would perform; cropped to the Display section. The external title bar reports the running page's build marker. Live HWiNFO Shared Memory readings. No installed app changes, hardware screenshot claim or sample readings.",
-	"captureTime": "2026-11-11T20:56:00.577Z",
-	"panelSha256": "3cf5c998cbb85e09c0692f0dfa1871f052e461c775f7a9ff350f9f2481bb4f54",
+	"captureTime": "2026-12-25T00:43:33.998Z",
+	"panelSha256": "88f6a6a4a6a73d8bfc909351d597cea84fbd18789531bf1aabc6c7bb2e0ccffe",
 	"file": "pi-dial-reading-colors-1.7.png",
-	"sha256": "159addc40eceedb793d7e953a2b404ba9dfd64b35200a772d0e51899e7a404a5",
+	"sha256": "1f565121ae8c84d3a032a4a723b07af99b9a71ee9cf50a3bfdec7a51f35b2b3f",
 	"width": 800,
 	"height": 1450,
 	"evidence": {
-		"build": "1.8.0.0-54",
+		"build": "1.9.0.0-8",
 		"rows": [
 			{
 				"key": "f0000501:0:1000000",
@@ -75,14 +75,14 @@
 			"textMode": "theme",
 			"source": "shared-memory"
 		},
-		"liveDialSha256": "e8562363e62199a466925ac390042fafda2a08d9600b40d9d049c5f62ca51ea8"
+		"liveDialSha256": "54bb34924b9717ff70fd9e3a67d65a396f1d3c3b1235a0529ab52717657f4834"
 	},
 	"sourceSha256": {
-		"com.lawrensen.hwinfo.sdPlugin/ui/sensor-dial.html": "e0aa3362503ad4a08afd0a27e6608297bc901e3d810e172304126de5d78ee52d",
-		"com.lawrensen.hwinfo.sdPlugin/ui/pi-model.js": "fc56880ea248ef57bc1e65d7b757dfccd161693434edac83117417a763cf9381",
-		"com.lawrensen.hwinfo.sdPlugin/ui/pi-shell.js": "8991e62c20c99a9d475245a7553ae4cd94d57a98b3f5bd607560c60587177307",
-		"com.lawrensen.hwinfo.sdPlugin/ui/pi-common.js": "d6b037f911fa79408230ed26889aa72c2bea6549a76be14bc0c90ce20d9fc39b",
-		"com.lawrensen.hwinfo.sdPlugin/ui/pi.css": "f2ea87f204a5f2f515098ce570b1945278ed86f1b9107eaf6d28d3f88d2b1eab",
-		"com.lawrensen.hwinfo.sdPlugin/bin/plugin.js": "72ddfa372492b2d7ecc10fe402830d95205d50dfdc6c032eb1232aed66fb283b"
+		"com.lawrensen.hwinfo.sdPlugin/ui/sensor-dial.html": "9cf2f712122f6573bfb78ae41895e61c8960909a6704027b0cf942cb8a15041e",
+		"com.lawrensen.hwinfo.sdPlugin/ui/pi-model.js": "589a1d78b0c8576bcd1a5effd0683f064f5516c571b7897c42f35fd0b0dd5e94",
+		"com.lawrensen.hwinfo.sdPlugin/ui/pi-shell.js": "eff6bdcbcc3e48f0fffc5b529c9801bad34dc87d9295c842fe20b577fde2612a",
+		"com.lawrensen.hwinfo.sdPlugin/ui/pi-common.js": "8996050368ccb35b13ef40e331a2de4f8e33c7d344a2abcb3efbdbeb9476ac66",
+		"com.lawrensen.hwinfo.sdPlugin/ui/pi.css": "6d04512a1f53c188237282c87971e51d3f15ca3889429d71aa3f1efef8df9b57",
+		"com.lawrensen.hwinfo.sdPlugin/bin/plugin.js": "7602ef0068e7147961da26ca4c3cc4f1f4c2fb97f5c08870358e0eb40e2e7ca1"
 	}
 }

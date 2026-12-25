@@ -483,6 +483,159 @@ body[data-kind="control"] > .hw-lede {
 	margin: var(--hw-s2) var(--hw-gutter) 0;
 }
 
+/* An empty key's readings, and the row that takes a press back: the status
+   box's note style, built once in #guide (pi-guide.js). */
+.hw-guide {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--hw-s2);
+	margin: var(--hw-s2) var(--hw-gutter) 0;
+}
+
+.hw-guide-done,
+.hw-guide-card {
+	box-sizing: border-box;
+	padding: var(--hw-s2) 10px;
+	border-radius: var(--hw-radius);
+	background: var(--hw-info-bg);
+}
+
+.hw-guide-done,
+.hw-guide-head,
+.hw-guide-row {
+	display: flex;
+	align-items: center;
+}
+
+.hw-guide-done {
+	justify-content: space-between;
+	gap: var(--hw-s2);
+	min-height: 40px;
+}
+
+.hw-guide p {
+	margin: 0;
+}
+
+.hw-guide-head {
+	flex-wrap: wrap;
+	justify-content: space-between;
+	gap: 0 var(--hw-s2);
+	min-height: var(--hw-target);
+}
+
+.hw-guide-title {
+	font-weight: 600;
+}
+
+/* Quiet: a link's words with the select's own arrow. */
+.hw-guide-gpu {
+	flex: 0 1 auto;
+	min-width: 0;
+	max-width: 100%;
+	min-height: var(--hw-target);
+	padding: 0;
+	background: var(--hw-info-bg);
+	border: none;
+	color: var(--hw-link);
+	font: inherit;
+	font-size: var(--hw-size-sm);
+	text-overflow: ellipsis;
+}
+
+/* One press each: the plain name is underlined, as every word that can be
+   pressed here is; HWiNFO's own name follows on the same line, cut at the
+   value, and the row's title has it whole. */
+.hw-guide-row {
+	width: calc(100% + 12px);
+	min-height: var(--hw-target);
+	margin: 0 -6px;
+	padding: 2px 6px;
+	background: none;
+	border: none;
+	border-radius: var(--hw-radius);
+	color: var(--hw-text);
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+
+.hw-guide-name {
+	flex: 0 1 auto;
+	color: var(--hw-link);
+	text-decoration: underline;
+}
+
+.hw-guide-label {
+	flex: 1 1 0;
+	min-width: 0;
+	overflow: hidden;
+	color: var(--hw-muted);
+	text-overflow: ellipsis;
+	white-space: pre;
+}
+
+.hw-guide-value {
+	flex: none;
+	padding-left: var(--hw-s2);
+	font-variant-numeric: tabular-nums;
+}
+
+.hw-guide-row:hover,
+.hw-guide-row:focus-visible,
+.hw-guide-card:has(.hw-guide-fill:is(:hover, :focus-visible)) .hw-guide-row[data-uses] {
+	background: rgba(142, 203, 255, 0.16);
+}
+
+.hw-guide-card:has(.hw-guide-fill:is(:hover, :focus-visible)) .hw-guide-row[data-uses] > .hw-guide-name {
+	text-decoration-thickness: 2px;
+}
+
+/* A reading to show in place of a missing one: its name and value beside
+   the press, or above it on a narrow panel, its whole source under both.
+   Every line wraps, none is cut. */
+.hw-guide-pick {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 2px var(--hw-s2);
+	margin: 0 0 var(--hw-s2);
+	overflow-wrap: anywhere;
+}
+
+.hw-guide-pick > p {
+	flex: 1 1 120px;
+}
+
+.hw-guide-pick .hw-guide-value {
+	white-space: nowrap;
+}
+
+.hw-guide-pick > .hw-guide-source {
+	flex-basis: 100%;
+	color: var(--hw-muted);
+}
+
+.hw-guide .hw-guide-notes {
+	margin-bottom: var(--hw-s1);
+}
+
+.hw-guide-notes > span {
+	display: inline-block;
+}
+
+.hw-guide-fill,
+.hw-guide-rows {
+	margin-bottom: var(--hw-s1);
+}
+
+@media (forced-colors: active) {
+	.hw-guide-done,
+	.hw-guide-card {
+		border: 1px solid CanvasText;
+	}
+}
+
 /* --- the look band: the palette, first under the face ---------------------- */
 
 /* One line names what is drawn and where it comes from ("Theme  Default
@@ -1067,8 +1220,13 @@ body[data-kind="control"] > .hw-lede {
 	border: 0;
 }
 
-.hw-status p {
+.hw-status p,
+.hw-status ol {
 	margin: 0 0 var(--hw-s1);
+}
+
+.hw-status ol {
+	padding-left: 18px;
 }
 
 /* The live region is always rendered (a region inserted together with its
@@ -1302,6 +1460,11 @@ body[data-kind="control"] > .hw-lede {
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
+}
+
+/* Two cards of one name differ in the number at its end. */
+.hw-row[data-at^="suggested"] .hw-label {
+	white-space: normal;
 }
 
 .hw-row .hw-val {

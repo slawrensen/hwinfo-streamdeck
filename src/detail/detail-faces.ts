@@ -11,7 +11,7 @@
  * inherit the opener's thresholds (a temperature limit is meaningless on
  * a power or clock reading), so they always render at the normal level.
  */
-import type { PollerStatus } from "../poller";
+import type { PollerStatus, SourceMode } from "../poller";
 import type { Reading } from "../hwinfo/types";
 import { t } from "../i18n";
 import { immediateLevel } from "../alerts/key-alerts";
@@ -25,7 +25,7 @@ import { backgroundOption, keyIdentitySurface, keyLookOf, type KeyBackground } f
 import { quadIdentityOf, renderDualKey, renderQuadKey, renderReadingKey, renderStatusKey, renderTripleKey, type DualKeyRow, type QuadKeyCell, type TripleKeyRow } from "../ui/key-renderer";
 import { exactFallback, formatMeasurement, formatQuadMeasurement, type MeasureOptions } from "../ui/measure";
 import { measureFor } from "../ui/reading-format";
-import { keyLabel, missingReadingScreen, missingRowLabel, statusScreen } from "../ui/state-screens";
+import { keyLabel, missingReadingScreen, missingRowLabel, readingLabel, readingSourceOff, statusScreen } from "../ui/state-screens";
 import { mixToward, quadIdentityColor, type TextColors, type TextSettings } from "../ui/text-colors";
 import { classifyTypeAccent, resolvePalette, type Palette, type ThemesConfig } from "../ui/themes";
 import type { DetailPage } from "./detail-group";
@@ -39,6 +39,8 @@ export type DetailFaceContext = {
 	readonly config: ThemesConfig;
 	readonly deckThemeId: string;
 	readonly typeAccents: boolean;
+	/** The Data source setting (readingSourceOff). */
+	readonly sourceMode?: SourceMode | undefined;
 	/** The opener's measurement options (decimals, °F, deck data units). */
 	readonly measure: MeasureOptions;
 	/** The opener's effective Text setting (own override else deck-wide). */
@@ -81,12 +83,12 @@ export function composeBackFace(state: DeviceDetailState, status: PollerStatus, 
 	if (screen !== null) {
 		return renderStatusKey({ ...screen, returnMark: true });
 	}
-	const { snapshot } = status as Extract<PollerStatus, { state: "ok" }>;
+	const { snapshot, source } = status as Extract<PollerStatus, { state: "ok" }>;
 	const reading = snapshot.byKey.get(state.primaryKey);
-	if (reading === undefined) {
-		return renderStatusKey({ ...missingReadingScreen(), returnMark: true });
-	}
 	const p = state.presentation;
+	if (reading === undefined) {
+		return renderStatusKey({ ...missingReadingScreen(keyLabel(p.label, ""), readingSourceOff(state.primaryKey, source, ctx.sourceMode)), returnMark: true });
+	}
 	const shown = ctx.openerAlert?.(alertIdentityOf(reading));
 	const level = shown?.level ?? immediateLevel(parseAlertConfig(p), reading, 0, ctx.measure.fahrenheit);
 	const accent = ctx.typeAccents ? classifyTypeAccent(reading.type, reading.unit, reading.label) : null;
@@ -96,7 +98,7 @@ export function composeBackFace(state: DeviceDetailState, status: PollerStatus, 
 	const measure = measureOf(state, ctx, reading);
 	const measured = formatMeasurement(reading.value, reading.unit, measure);
 	return renderReadingKey({
-		label: keyLabel(p.label, reading.label),
+		...readingLabel(p.label, reading),
 		valueText: measured.valueText,
 		unitText: measured.unitText,
 		statBadge: "",
@@ -145,7 +147,7 @@ export function composeReadingFace(state: DeviceDetailState, key: string | undef
 	const value = statValue(reading, mode);
 	const measured = formatMeasurement(value, reading.unit, measure);
 	return renderReadingKey({
-		label: keyLabel(customLabel, reading.label),
+		...readingLabel(customLabel, reading),
 		valueText: measured.valueText,
 		unitText: measured.unitText,
 		statBadge: readingStatBadge(reading, mode),
@@ -160,7 +162,7 @@ export function composeReadingFace(state: DeviceDetailState, key: string | undef
  * Micro-labels for one dense quad tile: the leading tokens every present
  * label shares are stripped, so a chunk of "GPU Memory Junction
  * Temperature / GPU Hot Spot Temperature / GPU Thermal Limit / GPU Core
- * Voltage" reads MEMO / HOT / THER / CORE instead of GPU four times, and
+ * Voltage" reads MEM / HOT / THER / CORE instead of GPU four times, and
  * "Core 0..3 VID" reads 0 / 1 / 2 / 3. Every label keeps at least one
  * token, missing readings (undefined) sit out the comparison, and with
  * fewer than two present labels nothing is stripped, which is exactly
@@ -196,7 +198,7 @@ export function readingRow(reading: Reading | undefined, mode: StatMode, measure
 	}
 	const value = statValue(reading, mode);
 	const measured = formatMeasurement(value, reading.unit, measure);
-	return { label: keyLabel(customLabel, reading.label), valueText: measured.valueText, unitText: measured.unitText, statBadge, ...color, ...(measure.exact === true ? { exact: true, fallback: exactFallback(value, reading.unit, measure, false) } : {}) };
+	return { ...readingLabel(customLabel, reading), valueText: measured.valueText, unitText: measured.unitText, statBadge, ...color, ...(measure.exact === true ? { exact: true, fallback: exactFallback(value, reading.unit, measure, false) } : {}) };
 }
 
 /** A hand-grouped tile's label override for one cell; "" means none. */
@@ -278,15 +280,16 @@ export function composeChunkFace(state: DeviceDetailState, keys: readonly string
 			// saved color remains chosen unless provenance explicitly says otherwise.
 			const identity = quadIdentityOf(spec?.colors[i], i);
 			const color = quadIdentityColor(spec?.automaticColors?.[i] === true ? { ...identity, chosen: false } : identity, labeled, ctx.text, text, keyIdentitySurface(background, palette));
-			const label = specLabel(spec, i) ?? micros[i] ?? "";
+			const typed = specLabel(spec, i);
 			if (reading === undefined) {
 				// The same positional placeholder as the rows above.
-				return { label, valueText: "—", unitText: "", color };
+				return { label: typed ?? micros[i] ?? "", valueText: "—", unitText: "", color };
 			}
 			const measure = measureOf(state, ctx, reading);
 			const value = statValue(reading, mode);
 			const measured = formatQuadMeasurement(value, reading.unit, measure);
-			return { label, valueText: measured.valueText, unitText: measured.unitText, color, ...(measure.exact === true ? { exact: true, fallback: exactFallback(value, reading.unit, measure, true) } : {}) };
+			const named = typed !== undefined ? { label: typed } : readingLabel(undefined, { key: reading.key, label: micros[i] ?? "" });
+			return { ...named, valueText: measured.valueText, unitText: measured.unitText, color, ...(measure.exact === true ? { exact: true, fallback: exactFallback(value, reading.unit, measure, true) } : {}) };
 		}),
 		labels: labeled,
 		sharedBadge,

@@ -170,6 +170,50 @@ describe("alerts on the key face, stepped by ticks", () => {
 		assert.deepEqual(f.writes, []);
 	});
 
+	it("Alert after does not run while the poller holds its last values, nor through a stretch with no reads", () => {
+		let holding = false;
+		const hold = mock.method(poller, "isHolding", () => holding);
+		restores.push(() => hold.mock.restore());
+		publish(reading("a", 85));
+		const f = fixture({ readingKey: "a", warnValue: "80", alertDwellMs: "10000" });
+		f.appear();
+		const amber = (): boolean => f.face().includes(`fill="${WARN_BG}"`);
+		const read = (seconds: number): boolean => {
+			for (let s = 0; s < seconds; s++) {
+				mono += 1000;
+				publish(reading("a", 85));
+				tick();
+			}
+			return amber();
+		};
+		assert.equal(read(4), false, "4 s of 10 s");
+		holding = true;
+		for (let s = 0; s < 7; s++) {
+			mono += 1000;
+			tick();
+		}
+		f.settings({ readingKey: "a", warnValue: "80", alertDwellMs: "10000", label: "CPU" } as ReadingSettings);
+		assert.equal(amber(), false, "11 s since the first reading, 4 s of them read");
+		f.action.onWillDisappear({ action: f.handle } as never);
+		mono += 1000;
+		f.appear();
+		assert.equal(amber(), false, "a page flip away and back during the hold reads nothing either");
+		holding = false;
+		assert.equal(read(10), false, "the reads are back: the wait started again with the first of them");
+		assert.equal(read(1), true);
+		// The PC sleeps ten minutes: the earned level is back at once, a new wait starts over.
+		mono += 600_000;
+		assert.equal(read(1), true);
+		publish(reading("a", 70));
+		tick();
+		assert.equal(amber(), false);
+		assert.equal(read(3), false);
+		mono += 600_000;
+		assert.equal(read(1), false, "3 s of readings and ten minutes asleep");
+		assert.equal(read(10), true);
+		assert.deepEqual(f.writes, []);
+	});
+
 	it("an opted-in key snoozes on the press that finds it alerting, and the next press acts normally", async () => {
 		publish(reading("a", 85));
 		const f = fixture({ readingKey: "a", warnValue: "80", alertSnoozeMs: "900000" });
@@ -215,6 +259,58 @@ describe("alerts on the key face, stepped by ticks", () => {
 		await tap(f);
 		assert.equal(f.navigation.left, 1);
 		assert.doesNotMatch(f.face(), BAND);
+	});
+});
+
+describe("a press on a key that shows a status instead of a value", () => {
+	const two: ReadingSettings = { readingKey: "a", secondaryReadingKey: "b", keyLayout: "dual" };
+	const four: ReadingSettings = { readingKey: "a", secondaryReadingKey: "b", quadReadingKey3: "c", keyLayout: "quad" };
+	const other = (): PollerStatus => publish(reading("x", 40));
+	const dead: [string, ReadingSettings, () => PollerStatus][] = [
+		["HWiNFO closed", { readingKey: "a" }, () => ({ state: "unavailable", reason: "not-running", message: "fixture" })],
+		["sharing switched off", { readingKey: "a" }, () => ({ state: "unavailable", reason: "disabled", message: "fixture" })],
+		["data that stopped updating", { readingKey: "a" }, () => ({ state: "stale", source: "shared-memory", staleForMs: 16_000, snapshot: (publish(reading("a", 40)) as Extract<PollerStatus, { state: "ok" }>).snapshot })],
+		["the reading gone from HWiNFO's list", { readingKey: "a" }, other],
+		["both of two readings gone", two, other],
+		["all of three readings gone", four, other],
+		["no reading chosen", { readingKey: "" }, other]
+	];
+	for (const press of [undefined, "tap-cycle-hold-details"]) {
+		for (const [name, settings, status] of dead) {
+			it(`${name}: ${press === undefined ? "the press" : "the tap"} writes nothing, and the key shows its saved statistic when the value is back`, async () => {
+				const stored = { ...settings, statMode: "max", ...(press === undefined ? {} : { pressBehavior: press }) } as ReadingSettings;
+				latest = status();
+				const f = fixture(stored);
+				f.appear();
+				const face = f.face();
+				await tap(f);
+				await tap(f);
+				assert.deepEqual(f.writes, []);
+				assert.equal(f.face(), face);
+				publish(...["a", "b", "c"].map((key) => ({ ...reading(key, 40), valueMin: 30, valueMax: 90, valueAvg: 50 })));
+				tick();
+				if (settings.readingKey !== "") assert.match(f.face(), />90/, "still MAX, as saved");
+				await tap(f);
+				assert.deepEqual(f.writes.map((w) => (w as ReadingSettings).statMode), settings.readingKey === "" ? [] : ["avg"], "one step from what the person had");
+			});
+		}
+	}
+
+	it("a key that shows any value cycles as before: one of two readings gone, a reading with no number, values held through a failed read", async () => {
+		const pressed = async (settings: ReadingSettings): Promise<unknown[]> => {
+			const f = fixture(settings);
+			f.appear();
+			await tap(f);
+			return f.writes;
+		};
+		publish(reading("b", 40));
+		assert.deepEqual(await pressed(two), [{ ...two, statMode: "min" }], "the second row follows the press");
+		publish({ ...reading("a", Number.NaN), valueMin: 30, valueMax: 90 });
+		assert.deepEqual(await pressed({ readingKey: "a" }), [{ readingKey: "a", statMode: "min" }], "its session low is still there to see");
+		publish(reading("a", 40));
+		const hold = mock.method(poller, "isHolding", () => true);
+		restores.push(() => hold.mock.restore());
+		assert.deepEqual(await pressed({ readingKey: "a" }), [{ readingKey: "a", statMode: "min" }]);
 	});
 });
 

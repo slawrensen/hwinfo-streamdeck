@@ -22,7 +22,7 @@ export const EN = {
 	face: {
 		staleGadget: { title: "Age unknown", hint: "check Gadget" },
 		staleShared: { title: "Not updating", hint: "check sharing" },
-		notRunning: { title: "Start HWiNFO", hint: "not detected" },
+		notRunning: { title: "Start HWiNFO", hint: "check sharing" },
 		busy: { title: "Source busy", hint: "retrying" },
 		gadgetEmpty: { title: "Tick sensors", hint: "in Gadget" },
 		disabled: { title: "Shared Memory", hint: "is off" },
@@ -40,7 +40,7 @@ export const EN = {
 	dial: {
 		staleGadget: { title: "Age unknown", value: "check Gadget" },
 		staleShared: { title: "Not updating", value: "check sharing" },
-		notRunning: { title: "Start HWiNFO", value: "not detected" },
+		notRunning: { title: "Start HWiNFO", value: "check sharing" },
 		busy: { title: "Source busy", value: "retrying" },
 		gadgetEmpty: { title: "Tick sensors", value: "in Gadget" },
 		disabled: { title: "Shared Memory off", value: "enable in HWiNFO" },
@@ -65,10 +65,10 @@ export const EN = {
 		sharedStale: "No new Shared Memory measurement evidence for {seconds}s. Check HWiNFO and Shared Memory Support; a busy connection can also prevent reads.",
 		gadgetWithheldNames: "Gadget rows with an incomplete name are withheld, and so are two ticked readings that share a source name and label (HWiNFO lists some twice, such as a fan in RPM and in percent). Untick or relabel one of the two in HWiNFO and the other comes back on its own.",
 		gadgetContradictory: "A Gadget row whose formatted value contradicts its raw value is withheld; the plugin log names the slot.",
-		notRunning: "The plugin could not open a sensor feed. Check that HWiNFO is running in Sensors-only mode with Shared Memory Support enabled, or enable Gadget reporting and tick the sensors you need.",
+		notRunning: "HWiNFO is closed, or it is not sharing its sensors.",
 		busy: "The sensor source was busy or changed during a read. The plugin retries automatically. If this persists, choose \"Copy support report\" under Advanced, Support.",
 		gadgetEmpty: "The Gadget registry is present but has no readable sensor rows. In HWiNFO, open Configure Sensors and the HWiNFO Gadget tab. Check Enable reporting to Gadget and tick \"Report value in Gadget\" for the readings you need.",
-		disabled: "HWiNFO reports Shared Memory Support as disabled. Re-enable it in HWiNFO Settings; the free version switches it off after 12 hours.",
+		disabled: "HWiNFO says Shared Memory Support is off. Tick it again in HWiNFO's Settings. The free version stops it after 12 hours.",
 		accessDenied: "Windows denied access needed to read the sensor source. Choose \"Copy support report\" under Advanced, Support. This error alone does not identify which access rule failed.",
 		unsupported: "This plugin needs 64-bit (x64) Windows: HWiNFO's interfaces aren't readable on this system (macOS and Windows-on-ARM are unsupported).",
 		bridgeFailed: "The native HWiNFO bridge (bin/hwsm.node) could not load. Reinstall the plugin from its release package. If Windows or security software reports a block, keep that report and the package hash for support. A load failure alone does not identify the cause.",
@@ -115,6 +115,18 @@ export const EN = {
 			matchesNothing: "Matches nothing in HWiNFO's list right now",
 			listEmpty: "Tick readings for this graph in the dial settings"
 		},
+		/** A reading HWiNFO does not list and the strip has no name for: its
+		 * kind, from its saved key (src/strip/names.ts). */
+		kind: {
+			temperature: "Temperature",
+			voltage: "Voltage",
+			fan: "Fan",
+			current: "Current",
+			power: "Power",
+			clock: "Clock",
+			usage: "Usage",
+			reading: "Reading"
+		},
 		/** The Ambient style's words, bottom left of its first slot. */
 		ambient: {
 			mark: "{window}",
@@ -127,6 +139,33 @@ export const EN = {
 			place: "{n} of {count}",
 			more: "{name} +{count}",
 			everyUnit: "Every {unit}"
+		}
+	},
+	/** A reading shown in place of one HWiNFO no longer lists: the panel's
+	 * list under Reading links and the answers to a press
+	 * (src/editors/stand-in-editor.ts). */
+	standin: {
+		unnamed: "{kind}, saved as {key}",
+		notAKey: "not a reading key",
+		state: {
+			inForce: "In use: it shows wherever the missing reading was saved.",
+			resting: "Resting: HWiNFO lists the missing reading again, so it shows itself.",
+			waiting: "Waiting: HWiNFO does not list the reading to show right now.",
+			changed: "Not applied: the reading to show now reports another unit or type.",
+			ignored: "Ignored by the plugin: not a valid row, a missing reading in two rows, or more than 128 rows. Kept as stored.",
+			unknown: "No HWiNFO data to check it against right now."
+		},
+		refused: {
+			malformed: "This needs two different Shared Memory readings.",
+			unreadableList: "The stored readingStandIns value is not a list. Fix or remove it in Configuration documents first.",
+			cap: "The list holds 128 of these, the most it can hold. Remove one first.",
+			notStored: "That one is no longer stored.",
+			notLive: "This needs live Shared Memory readings to check against. Nothing changed.",
+			listed: "HWiNFO lists that reading again, so it shows itself. Nothing changed.",
+			toMissing: "HWiNFO does not list the reading to show right now. Nothing changed.",
+			kind: "The two are different kinds of reading, so one cannot show in place of the other.",
+			staleBasis: "The list changed in another panel or document since it was shown. Check it and press again.",
+			failed: "The Stream Deck app did not take the change. Nothing changed; try again."
 		}
 	}
 } as const;
@@ -146,6 +185,78 @@ export const PANEL = {
 			minutes15: "15 minutes",
 			readings: "Readings",
 			allKeysAnd: "All keys and dials"
+		},
+		/** Key and dial panels, right under the header: what this key or dial
+		 * needs next (ui/pi-model.js statusOf, ui/pi-guide.js). */
+		guide: {
+			/** The face's own first line for the state, on the panel's lines. */
+			sensorMissing: "Sensor missing",
+			sharedMemoryOff: "Shared Memory off",
+			pickAnother: "{state}. Search to pick another",
+			/** The first group of a typed search, in every reading list. */
+			suggested: "Suggested",
+			checkAgain: "Check again",
+			allSetupSteps: "All setup steps",
+			openHwinfo: "Open HWiNFO.",
+			tickSharing: "In its Settings, tick Shared Memory Support.",
+			goesOn: "This panel goes on by itself when readings arrive.",
+			/** An empty key's card: this PC's readings, one press each. */
+			pressAReading: "Press a reading for this key",
+			gpuOfTheRows: "GPU the GPU rows read",
+			cpuTemperature: "CPU temperature",
+			cpuUsage: "CPU usage",
+			cpuPower: "CPU power",
+			ramUsage: "RAM usage",
+			gpuTemperature: "GPU temperature",
+			gpuUsage: "GPU usage",
+			gpuPower: "GPU power",
+			fanOrPump: "Fan or pump",
+			fillKeys: "Fill {count} empty keys on this page",
+			searchAll: "Search all readings",
+			/** The row after a press there. */
+			undo: "Undo",
+			keySet: "This key is set.",
+			filledOne: "1 key filled.",
+			filled: "{count} keys filled.",
+			stillEmpty: "{count} still empty.",
+			emptyAgainOne: "This key is empty again.",
+			emptyAgain: "{count} keys are empty again.",
+			changedSinceOne: "1 changed since and stays.",
+			changedSince: "{count} changed since and stay.",
+			notSet: "Nothing was set. The list is loaded again: press once more.",
+			noAnswer: "No answer from the plugin.",
+			sourceOff: "This reading comes from Shared Memory, which HWiNFO is not sharing now. Turn Shared Memory Support on again, or link it to a Gadget reading.",
+			/** A saved reading HWiNFO does not list, and another in its place.
+			 * {name} is the label it was picked under, or one of the lost* below. */
+			notListed: "HWiNFO no longer lists {name}. If it comes back, it shows again by itself.",
+			lostTemperature: "a temperature saved here",
+			lostVoltage: "a voltage saved here",
+			lostFan: "a fan saved here",
+			lostCurrent: "a current saved here",
+			lostPower: "a power reading saved here",
+			lostClock: "a clock saved here",
+			lostUsage: "a usage saved here",
+			lostReading: "a reading saved here",
+			keyMisses: "This key misses {count} more.",
+			dialMisses: "This dial misses {count} more.",
+			stripMisses: "This strip misses {count} more.",
+			everyPage: "It then shows on every page.",
+			looksStay: "Labels, colors and alerts stay.",
+			onScreenNow: "On screen now: {list}.",
+			keysAndDials: "{keys} and {dials}",
+			oneKey: "1 key",
+			manyKeys: "{count} keys",
+			oneDial: "1 dial",
+			manyDials: "{count} dials",
+			showThis: "Show this instead",
+			pickForKey: "Pick another for this key only",
+			pickForDial: "Pick another for this dial only",
+			pickForStrip: "Pick another for this strip only",
+			shownInPlace: "Shown in its place on every page.",
+			inPlaceOf: "In place of {name}, which HWiNFO no longer lists.",
+			inPlaceOfMore: "In place of {name} and {count} more, which HWiNFO no longer lists.",
+			removeEverywhere: "Remove on every page",
+			seeLinks: "Reading links"
 		},
 		/** Sensor Dial panel, Strip section. */
 		strip: {
@@ -306,7 +417,6 @@ export const PANEL = {
 			dialElsewhere: "Dial {n} is in another strip",
 			dialOutside: "Dial {n} is outside the strip",
 			dialIn: "Dial {n} is in the strip",
-			dialStayed: "Dial {n} is still in the strip this dial left",
 			thisStrip: "This strip",
 			dialsMissing: "Dials {dials} are missing",
 			dialRun: "{from} to {to}",
@@ -315,7 +425,6 @@ export const PANEL = {
 			markDial: "Dial {n}, {state}",
 			markSelf: "this dial",
 			markIn: "in this strip",
-			markStayed: "still in the strip this dial left",
 			markMissing: "missing, add a Sensor Dial",
 			markLeft: "left the strip",
 			markElsewhere: "in another strip",
@@ -323,6 +432,7 @@ export const PANEL = {
 			markNotIn: "not in a strip",
 			markCopy: "holds a different copy of this strip",
 			actionRejoin: "Rejoin",
+			choiceFirst: "Choose Keep the strip's setup or Use this dial's copy first.",
 			actionMove: "Move here",
 			actionInclude: "Include",
 			// Build screens: the link, its list and its one button.
@@ -407,7 +517,15 @@ export const PANEL = {
 			filterTheOther: "Filter the other source's readings",
 			matchingReading: "Matching reading",
 			link: "Link",
-			storedLinksLabel: "Stored links"
+			storedLinksLabel: "Stored links",
+			replacedBy: "replaced by {name}",
+			inPlaceLabel: "Readings shown in place of missing ones",
+			inPlaceOf: "In place of {name}",
+			shows: "Shows {name}",
+			remove: "Remove",
+			removeAgain: "Press again to remove",
+			removed: "Removed. Keys and dials that saved the missing reading show it as missing again.",
+			replacedCount: "{count} replaced"
 		},
 		/** Advanced, Calculated readings. */
 		calc: {

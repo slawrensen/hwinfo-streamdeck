@@ -27,6 +27,75 @@ zero orphan processes after the full suite.
 
 ## Entries
 
+### 2026-12-24: 1.9 against the released 1.8.0, plugin process only
+
+1.9 measures the same as 1.8.0 for keys, dials and strips, and costs less
+with a long Gadget list. Nothing here measures the Stream Deck app, its
+drawing, a device or the settings panels, and this is not a soak.
+
+**Subjects.** The released 1.8.0 pack `d3249010…` (`bin/plugin.js`
+`72ddfa37…`, 620,186 B) and a 1.9.0.0 pack `0e8b266b…` (`bin/plugin.js`
+`e2a0cede…`, 651,855 B). `hwsm.node` is the same file in both
+(`7aa0d75a…`). After that pack the settings panels, the docs, the short
+names on faces and the rules for a reading shown in place of a missing one
+changed. No key or dial here shows a reading in place of a missing one.
+
+**Method.** `npm run perf:plugin`, as in the 2026-10-25 comparison: one
+mock Stream Deck app with a simulated + XL, the same settings documents
+and the same synthetic catalog of 600 readings for both, a fresh plugin
+process per run, order A B B A, 30 s windows after 30 s of warm-up (75 s
+and 315 s where a graph has a window to fill). Node v24.16.0, 1 s poll. My
+PC was rendering for another project meanwhile, so I first ran 1.8.0
+against itself four times: its own runs spread from 0.22 to 0.25% of one
+core on `deck` and from 0.35 to 0.44% on the split strip.
+
+Medians, 1.8.0 / 1.9.0:
+
+| Workload | CPU % of one core | Private MB | Handles | Alloc MB/s | Image B/s | Feedback B/s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `deck`: 36 keys, six dials | 0.235 / 0.238 | 33.9 / 34.2 | 196 / 196 | 0.77 / 0.78 | 25,008 / 25,005 | 7,831 / 7,830 |
+| `dense`: 36 four-reading keys, six dials | 0.582 / 0.482 | 39.8 / 40.7 | 196 / 196 | 1.26 / 1.27 | 73,309 / 73,309 | 7,831 / 7,831 |
+| `trend-5m`: 36 sparkline keys, six two-row dials | 0.492 / 0.464 | 51.7 / 49.1 | 196 / 196 | 1.29 / 1.24 | 82,417 / 82,377 | 35,393 / 35,387 |
+| `strip-whole-xl`: one graph across six dials | 0.304 / 0.284 | 34.4 / 34.9 | 196 / 196 | 0.45 / 0.44 | 0 / 0 | 14,757 / 14,759 |
+| Split strip, Ambient on 48 readings beside Group on 32 | 0.389 / 0.387 | 54.1 / 55.5 | 196 / 196 | 1.34 / 1.34 | 0 / 0 | 42,637 / 42,640 |
+
+Both builds sent the same number of pictures in every window. Two runs of
+one build differed by up to 0.14 points of CPU here, so none of the CPU
+differences counts, the lower figures included. The split strip is one
+workload more than the repository's harness has.
+
+**Hiding, showing, losing HWiNFO.** A page of twelve keys and a split strip
+left the deck and came back twelve times, and three of those times the
+source went away as well (a one-off driver on the same mock app, two runs
+per build, the plugin's own waits shortened). In both builds the page was
+drawn again after 48 ms, and keys had values again 1.0 s after the source
+came back. Meanwhile the handle count did not move, no settings were
+written and nothing was sent to a hidden key.
+
+**Gadget with many readings.** Since 1.9 the next Gadget read starts no
+sooner than ten times what the last one took. The packaged plugins ran on
+Node 20.20.2, as in the Stream Deck app, with six dials and a throwaway
+registry key whose first row changed every 2 s. "Thread" is the share of
+the plugin's one thread in use over 12 s. "Late" counts the dial turns, of
+120, whose picture took more than 50 ms.
+
+| Ticked readings, Read every | Thread, 1.8.0 / 1.9.0 | Late, 1.8.0 / 1.9.0 | Slowest turn, 1.8.0 / 1.9.0 |
+| --- | ---: | ---: | ---: |
+| 39, 1 s | 1.1% / 1.1% | 0 / 0 | 18 / 17 ms |
+| 200, 1 s | 4.8% / 4.8% | 0 / 3 | 45 / 64 ms |
+| 554, 1 s | 18.2% / 9.6% | 21 / 4 | 234 / 194 ms |
+| 554, 250 ms | 69.9% / 10.3% | 42 / 12 | 186 / 180 ms |
+
+Two runs per build, order A B B A, each on a fresh key, except the thread
+share of the two short lists: those reads are not spaced out, and there
+the table has the median of four runs in which both builds read one key at
+the same time. On fresh keys 1.9 had come out higher at 200 readings (5.7
+and 6.4% against 5.4 and 4.7%); on one shared key the difference is gone.
+
+A read takes as long as before, so a turn that lands on one still waits
+for it. The price of the spacing: at 554 readings the list is read about
+every 2 s instead of every second. HWiNFO rewrites it every 2 s on my PC.
+
 ### 2026-11-12: an app restart, an HWiNFO restart and a sleep on the 1.8 plugin
 
 The soak below held none of the three events the release runbook asks
@@ -884,7 +953,7 @@ The soak this release rests on is the 2026-09-02 entry below: 48 h on
 the 2026-08-30 pack (`54913122…`), whose runtime differs from this
 candidate by the Gadget provider's scan loop (src/hwinfo/gadget-
 registry.ts), the custom-list key parser (src/detail/detail-settings.ts:
-a Gadget key is "g:<source>:<label>" and carries spaces, and the parser
+a Gadget key is `g:<source>:<label>` and carries spaces, and the parser
 cut it at the first one, a defect introduced on the density branch and
 never released), a poller comment, and three user-facing strings. The
 shared-memory poller, the renderers and the native bytes the soak

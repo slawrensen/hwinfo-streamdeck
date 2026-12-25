@@ -279,7 +279,7 @@ function ambientWords(b: SceneBuilder, f: PaneFrame, info: GroupPaneInfo, drawn:
 	const x = f.left + 6;
 	// For a moment after a screen change the screen's name and place take
 	// the mark's words; a stale or missing source keeps saying so.
-	const mark = unavailable ? t("strip.ambient.unavailable") : stale ? t("strip.ambient.stale") : (b.screenWords(f, x, f.right - 6 - x, MARK_SIZE, 700) ?? t("strip.ambient.mark", { window: WINDOW_LABEL[f.window] }));
+	const mark = unavailable ? t("strip.ambient.unavailable") : stale ? (f.input.series.some((s) => s.ageUnknown === true) ? t("face.staleGadget.title") : t("strip.ambient.stale")) : (b.screenWords(f, x, f.right - 6 - x, MARK_SIZE, 700) ?? t("strip.ambient.mark", { window: WINDOW_LABEL[f.window] }));
 	const color = b.look.text.label;
 	// With no panel and no edge (Clear, Stars, Nebula) a shadow keeps the
 	// words readable over the picture.

@@ -15,6 +15,7 @@ import type { StripEncoders, StripLayout } from "../../src/strip/geometry";
 import type { StripSceneInput } from "../../src/strip/scene";
 import { stripConfigOf, type StripConfigV1 } from "../../src/strip/settings";
 import type { DialBackground } from "../../src/ui/dial-background";
+import type { DataUnitsPref } from "../../src/ui/measure";
 
 /** One poll: its time (ms) and each reading's value (undefined: not listed). */
 export type TilesSample = { readonly t: number; readonly values: readonly (number | undefined)[] };
@@ -40,6 +41,12 @@ export type TilesFixtureParams = {
 	/** A whole strip of this many screens (the position line). */
 	readonly screens?: number;
 	readonly decimals?: string;
+	/** Another view of the same Group ("now"); Tiles when absent. */
+	readonly view?: "tiles" | "now";
+	/** The strip's own unit and decimals per reading (issue #59). */
+	readonly readingFormats?: Readonly<Record<string, unknown>>;
+	/** The deck's Data units; Decimal when absent. */
+	readonly dataUnits?: DataUnitsPref;
 	/** The history allowance (bytes) the Group pool may spend. */
 	readonly groupBudgetBytes?: number;
 };
@@ -68,9 +75,9 @@ export function tilesFixture(params: TilesFixtureParams): TilesFixture {
 	const unit = params.unit ?? "%";
 	const keys = params.labels.map((_, i) => tilesKeyOf(i));
 	const window = params.window ?? "1m";
-	const group = { from: "list", keys, view: "tiles", ...(params.limits === undefined ? {} : { limits: { below: false, ...params.limits, unit } }) };
+	const group = { from: "list", keys, view: params.view ?? "tiles", ...(params.limits === undefined ? {} : { limits: { below: false, ...params.limits, unit } }) };
 	const raw = { style: "group", series: [], group, ...(params.overlays === undefined ? {} : { overlays: params.overlays }) };
-	const config = stripConfigOf({ layout: params.layout ?? "whole", encoders: params.encoders ?? 6, window, background: params.background ?? "theme", theme: params.theme ?? "graphite", decimals: params.decimals ?? "auto", panes: [raw, raw] });
+	const config = stripConfigOf({ layout: params.layout ?? "whole", encoders: params.encoders ?? 6, window, background: params.background ?? "theme", theme: params.theme ?? "graphite", decimals: params.decimals ?? "auto", ...(params.readingFormats === undefined ? {} : { readingFormats: params.readingFormats }), panes: [raw, raw] });
 	const clock = { now: 0 };
 	const store = new HistoryStore({ now: () => clock.now, scheduledIntervalMs: 2000, ...(params.groupBudgetBytes === undefined ? {} : { groupBudgetBytes: params.groupBudgetBytes }) });
 	store.setInterest("strip", keys.map((savedKey) => ({ savedKey, window: [window] })), { pool: "group" });
@@ -87,11 +94,12 @@ export function tilesFixture(params: TilesFixtureParams): TilesFixture {
 	const base: GroupView = { ...freshView(), groupHighlight: [highlight === null ? null : (keys[highlight] ?? null), highlight === null ? null : (keys[highlight] ?? null)] };
 	const sources = { status, history: store, now, labelOf: (key: string) => params.labels[keys.indexOf(key)] };
 	const screens = params.screens === undefined ? {} : { screens: { count: params.screens, at: 0, alerts: [] } };
-	const live = frameInput({ config, encoders: config.encoders ?? 6, view: base, sources, ...screens });
+	const dataUnits = params.dataUnits === undefined ? {} : { dataUnits: params.dataUnits };
+	const live: StripSceneInput = { ...frameInput({ config, encoders: config.encoders ?? 6, view: base, sources, ...screens }), ...dataUnits };
 	if (params.pausedAgoMs === undefined) return { input: live, config, keys, status, now, store };
 	const paused = (p: 0 | 1): PaneView => ({ mode: "paused", agoMs: params.pausedAgoMs as number, label: "14:02:51", frozenAt: now, window, series: live.panes[p]?.series ?? [], group: groupFrameOf(config.panes[p], status) });
 	const view: GroupView = { ...base, panes: [paused(0), paused(1)] };
-	return { input: frameInput({ config, encoders: config.encoders ?? 6, view, sources, ...screens }), config, keys, status, now, store };
+	return { input: { ...frameInput({ config, encoders: config.encoders ?? 6, view, sources, ...screens }), ...dataUnits }, config, keys, status, now, store };
 }
 
 /** Polls every `pollMs` over `seconds`, the values from `value(i, t)`. */

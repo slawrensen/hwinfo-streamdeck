@@ -1,5 +1,5 @@
 {
-	"version": "1.8.0",
+	"version": "1.9.0",
 	"command": "npx tsx scripts/docs-v18-images.mjs",
 	"globals": {
 		"theme": "void",
@@ -297,6 +297,31 @@
 			]
 		},
 		{
+			"file": "docs/assets/img/filled-page-1.9.jpg",
+			"width": 1600,
+			"height": 1432,
+			"sha256": "857da5488079c037d7b107d067ec986cebece473b7b323a2a74beb3fa13867c9",
+			"kind": "production-renderer board",
+			"sampleData": true,
+			"shows": "Elgato's Stream Deck + XL image with eight Sensor Reading keys as Fill leaves them (the reading and nothing else, on the default look) and the first of the screens Build screens makes, a Lanes graph of the CPU's temperature, usage and power.",
+			"faces": [
+				"6cd9847ba2fc44ea4e750d89823971005fdef413c6679e93584263afbfbf40de",
+				"8794f137edaea6b6329941e546f8e68e99f0683656ccde1c666d85b2f51c43fd",
+				"f2e00494653ba8ed5a4f87cb944eb8d4f4146faabdd31f75696648d200ec4e16",
+				"858dfe4eefc7c8c195e12b7eb96e735a8a0266b1b0a604136b1e8568e1c089e2",
+				"c751d256c78b2a15b92013c7395bf4c9cbf059a529b9b29a41852f7f6a9d12bc",
+				"e7693a8e3a710642db9c725e18f7c0d47be3dd2bc9d15838ad05d3cec1afe8d1",
+				"d13835fa883bf850041d4a3025c02f5314d1d7d08833fd68d997f835fdfa60e6",
+				"ba0af4974a8de648405469d95c7e7f6a989a410b8e597eac5701339cbad627fd",
+				"7d0a5e89059160075f30e969b16c65e57b86fe5d8be23adb9e6d998c40d0bcbe",
+				"f213786518d4f6751a032ea3dc714cca563ca1baa9e66ec223c0d897c56d4c21",
+				"d980ae40bd175aa76dd5f55c676c86079347a10db0afbd8901bdabc375f158e7",
+				"c83401f5ec8ca674fb52ddd65e104b3c614a4581c0c4965df86803e98969af27",
+				"e9f6b369605e513476d7c9142affb8f97f26e708f88b28346b1239483460a683",
+				"35f61acd011a503443897e01834c5f0980fab59979a36ca9a76450b9a2aa8468"
+			]
+		},
+		{
 			"file": "docs/assets/img/deck-plus-1.8.png",
 			"width": 1600,
 			"height": 960,
@@ -346,6 +371,23 @@
 			]
 		},
 		{
+			"file": "docs/assets/img/dial-alerts-1.9.png",
+			"width": 1464,
+			"height": 530,
+			"sha256": "7f6a5b378e3cdb049ff04c692ce24e4e2b8ef9c6226fed3b31ab3d1a39730a47",
+			"kind": "production-renderer board",
+			"sampleData": true,
+			"shows": "One dial of a CPU temperature with Warn at 80 and Critical at 90, at 62.4, 82.4 and 96.2 °C, on Void and on Ember.",
+			"faces": [
+				"9b2fb9ab7f72a952d273c82b246970b1dc63d99750da8a55db4651b290678c86",
+				"8754636bf150ce0a7558b8c74673017186d9c262872d403aa2de04d2096b9076",
+				"e9a4f3b0b11f56f48495c73d82eb753d6084147d893b355c25c0560c726aaa01",
+				"61f2e0d87be461516539b41ddac476e30c66ac23edba0915ecdf4cd627ba4ceb",
+				"9b52e78774094f4ac0893c1641ce45e22aebb5e0167d91b02faab621e9a6c319",
+				"90b863a4bcd817daee48b91b41bde5e8a6ccaae0b498050bdbf79afa9e3469e1"
+			]
+		},
+		{
 			"file": "docs/assets/img/reading-units-1.8.png",
 			"width": 648,
 			"height": 348,
@@ -362,7 +404,7 @@
 			"file": "docs/assets/img/strip-graphs-1.8.png",
 			"width": 1920,
 			"height": 2536,
-			"sha256": "f8ef15a38320659b183744b4328c772bd64fd15746bb399917d555abf51346dc",
+			"sha256": "289f94fb75c1811224e42ce8ace7445be6ef2666439c5407ad32b001e75a5886",
 			"kind": "production-renderer board",
 			"sampleData": true,
 			"shows": "The nine Strip display graph styles, Group's Tiles view and an Equal split, each across a whole Stream Deck + XL strip on Void.",
@@ -429,10 +471,10 @@
 				"a822d440ea512c4b6b6f059577efa05d6ccb35d9fea36f78a4edf6b0330a2e27",
 				"59c82c1badde647cc8f7d2873eccc187ab0c0c9d0f030908c870aba60a242772",
 				"7abf338fef0285dbb52b2a99307af8ea4981eb14fe8d1ef81e7e845cbc5b7344",
-				"e9a0af60debf37a29d2722a325cc16dcb1a9967d17985f2c61173f91f83f15c8",
+				"0f4889a2ad644fad454058f1e5f828924a1139bf9c9e858e5bc2709f390b0b3a",
 				"39e40c9788f6f4b3caa7c08e9d36039754386a9eddaed70e2f798ab1045febd5",
 				"938ca8e021987644730d1437b583932e4aeb4410fad6d66e64e8db1c591b0691",
-				"f963222caad4bc731fa819e15dff0e5a0eb5caef8ea4aec68cfe1e3caba3833e"
+				"ab1adfd51cfffa19a91d9c72315db33db21bdba98a12dec138c63e6872efbc9e"
 			]
 		},
 		{
@@ -731,6 +773,31 @@
 				"0a250a99441450c180ca2fc37f98b805b733d58c55c6b6366d5234bfdf3257f4",
 				"c5901bbe6bb7843ef808768289b902a3d5ac74e1f24cfff13a9e32600dc825d7",
 				"c7a9457c7470898ced75384378fdfbf83e7620daa7d9c9018d897e913d504981"
+			]
+		},
+		{
+			"file": "marketing/shot-13-fill.png",
+			"width": 1920,
+			"height": 960,
+			"sha256": "8b67e29405fd56a5a2105dfe409b5027ca127e27910f036271a7f914b65990af",
+			"kind": "production-renderer board",
+			"sampleData": true,
+			"shows": "Marketplace still: an empty key's settings beside the filled page, on Elgato's device image.",
+			"faces": [
+				"6cd9847ba2fc44ea4e750d89823971005fdef413c6679e93584263afbfbf40de",
+				"8794f137edaea6b6329941e546f8e68e99f0683656ccde1c666d85b2f51c43fd",
+				"f2e00494653ba8ed5a4f87cb944eb8d4f4146faabdd31f75696648d200ec4e16",
+				"858dfe4eefc7c8c195e12b7eb96e735a8a0266b1b0a604136b1e8568e1c089e2",
+				"c751d256c78b2a15b92013c7395bf4c9cbf059a529b9b29a41852f7f6a9d12bc",
+				"e7693a8e3a710642db9c725e18f7c0d47be3dd2bc9d15838ad05d3cec1afe8d1",
+				"d13835fa883bf850041d4a3025c02f5314d1d7d08833fd68d997f835fdfa60e6",
+				"ba0af4974a8de648405469d95c7e7f6a989a410b8e597eac5701339cbad627fd",
+				"7d0a5e89059160075f30e969b16c65e57b86fe5d8be23adb9e6d998c40d0bcbe",
+				"f213786518d4f6751a032ea3dc714cca563ca1baa9e66ec223c0d897c56d4c21",
+				"d980ae40bd175aa76dd5f55c676c86079347a10db0afbd8901bdabc375f158e7",
+				"c83401f5ec8ca674fb52ddd65e104b3c614a4581c0c4965df86803e98969af27",
+				"e9f6b369605e513476d7c9142affb8f97f26e708f88b28346b1239483460a683",
+				"35f61acd011a503443897e01834c5f0980fab59979a36ca9a76450b9a2aa8468"
 			]
 		}
 	]

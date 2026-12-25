@@ -3,9 +3,9 @@
 	<head>
 		<meta charset="utf-8" />
 		<title>Sensor Reading settings</title>
-		<script src="pi-client.js?v=1.8.0.0-54"></script>
+		<script src="pi-client.js?v=1.9.0.0-8"></script>
 		<!-- ?v= busts the webview cache; bump it with the plugin version. -->
-		<link rel="stylesheet" href="pi.css?v=1.8.0.0-54" />
+		<link rel="stylesheet" href="pi.css?v=1.9.0.0-8" />
 	</head>
 	<body data-kind="key">
 		<header class="hw-head" id="hw-head" data-kind="key" data-pin>
@@ -43,6 +43,9 @@
 		     right under the header's state line: above the palette, and in
 		     view even when Reading is folded. Empty (no space) when all is well. -->
 		<div class="hw-status hw-status-top" id="reading-status" role="status" aria-live="polite" aria-atomic="false" data-tone=""></div>
+		<!-- What an empty key offers, what can show in place of a missing
+		     reading, and the undo of a press there. -->
+		<div class="hw-guide" id="guide" hidden></div>
 
 		<!-- The palette, first under the face, folds like every section and
 		     opens on a first visit. Its theme line is the fold row: folded,
@@ -76,6 +79,8 @@
 					</div>
 					<p class="hw-sr-only" id="picker-help">Type part of a reading or sensor name. Arrow keys browse, Enter picks, Tab or a click elsewhere closes without changing anything.</p>
 				</div>
+				<!-- While another reading shows in place of a missing one. -->
+				<p class="hw-help" id="reading-standin" hidden></p>
 
 				<div class="hw-row2">
 					<div class="hw-field">
@@ -620,6 +625,7 @@
 						<div class="hw-actions"><button class="hw-btn" id="links-link" type="button" aria-disabled="true" aria-describedby="links-note" data-l10n="pi.links.link">Link</button></div>
 						<div class="hw-status" id="links-note" role="status" aria-live="polite" data-tone=""></div>
 						<ul class="hw-link-list" id="links-list" aria-label="Stored links" data-l10n-aria-label="pi.links.storedLinksLabel"></ul>
+						<ul class="hw-link-list" id="links-standins" aria-label="Readings shown in place of missing ones" data-l10n-aria-label="pi.links.inPlaceLabel" hidden></ul>
 						<ul class="hw-help hw-link-prereq" id="links-prereq" hidden></ul>
 					</div>
 				</details>
@@ -697,12 +703,13 @@
 			</div>
 		</details>
 
-		<script src="pi-model.js?v=1.8.0.0-54"></script>
-		<script src="pi-strings.js?v=1.8.0.0-54"></script>
-		<script src="pi-shell.js?v=1.8.0.0-54"></script>
-		<script src="pi-common.js?v=1.8.0.0-54"></script>
-		<script src="pi-control.js?v=1.8.0.0-54"></script>
-		<script src="pi-links.js?v=1.8.0.0-54"></script>
-		<script src="pi-calc.js?v=1.8.0.0-54"></script>
+		<script src="pi-model.js?v=1.9.0.0-8"></script>
+		<script src="pi-strings.js?v=1.9.0.0-8"></script>
+		<script src="pi-shell.js?v=1.9.0.0-8"></script>
+		<script src="pi-common.js?v=1.9.0.0-8"></script>
+		<script src="pi-guide.js?v=1.9.0.0-8"></script>
+		<script src="pi-control.js?v=1.9.0.0-8"></script>
+		<script src="pi-links.js?v=1.9.0.0-8"></script>
+		<script src="pi-calc.js?v=1.9.0.0-8"></script>
 	</body>
 </html>

@@ -29,6 +29,8 @@ self.hwStripModel = (() => {
 	const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 	// The Filter grammar is pi-model.js's (loaded first, as the panel does).
 	const hwModel = self.hwModel;
+	// So is the role finder Build asks for its readings.
+	const { pickRole, localReadings, rankedFans } = hwModel;
 
 	const STYLES = ["trend", "area", "compare", "lanes", "heat", "group", "ambient", "meters", "events"];
 	const STYLE_NAMES = { trend: "Trend", area: "Area", compare: "Compare", lanes: "Lanes", heat: "Heat", group: "Group", ambient: "Ambient", meters: "Meters", events: "Events" };
@@ -342,12 +344,16 @@ self.hwStripModel = (() => {
 	 * first reading, drawn by count. */
 	const NEW_GROUP = () => ({ from: "folder", keys: [], view: "auto" });
 	/** The rule a pane switched to Ambient starts with: every reading in
-	 * one unit, the pane's first reading's unit, else °C. */
+	 * one unit, the pane's first reading's (`unit`), else °C. */
 	const NEW_AMBIENT = (unit) => ({ from: "unit", unit: typeof unit === "string" && unit !== "" && unit !== "Yes/No" && unit.length <= UNIT_MAX ? unit : "°C", keys: [], view: "auto" });
 	const isRuleStyle = (style) => RULE_STYLES.includes(style);
 	/** The rule a rule pane draws: its own, else the plugin's default
 	 * (groupRuleOf in src/strip/group.ts). */
-	const ruleOf = (p) => p.group ?? (p.style === "ambient" ? { from: "unit", unit: "°C", keys: [] } : { from: "folder", keys: [] });
+	const ruleOf = (p) => p.group ?? (p.style === "ambient" ? NEW_AMBIENT() : NEW_GROUP());
+	/** Whether a Unit rule takes a reading in `unit`: its own unit, or the
+	 * other of °C and °F (unitRuleTakes in src/strip/group.ts). A rule with
+	 * no unit is for °C. */
+	const unitRuleTakes = (rule, unit) => valueBetweenUnits(0, rule.unit ?? "°C", unit) !== undefined;
 	const windowOf = (raw) => (WINDOWS.includes(raw) ? raw : undefined);
 
 	/** One pane as the panel edits it, salvaged like the plugin reads it. */
@@ -759,40 +765,35 @@ self.hwStripModel = (() => {
 	 * another strip, or joined outside this strip's dials) or "dashed" (no
 	 * Sensor Dial there).
 	 */
-	function slotLook(slot, line, stayed = false) {
-		// A dial still in the strip this dial left is in a strip other than
-		// the one being made.
-		if (stayed) return "dot";
+	function slotLook(slot, line) {
 		if (line.kind === "joined") return "on";
 		if (slot.state === "none") return "dashed";
 		if (line.kind !== "conflict" && (slot.state === "other" || slot.state === "outside")) return "dot";
 		return "hollow";
 	}
 
-	/** The columns of the dials still in the strip this dial left (it keeps
-	 * that strip's copy and is not joined), while a new strip is being made
-	 * here: no new strip takes them (the plugin refuses it), and Rejoin goes
-	 * back to them. */
-	function stayedColumns(st, making) {
-		if (!making || !isDoc(st) || st.self?.joined !== false || typeof st.self?.groupId !== "string") return [];
+	/** The columns of the other dials still in the strip this dial holds a
+	 * copy of and is not joined to (it left, or a pasted copy waits for its
+	 * choice). No new strip takes them (the plugin refuses it), so none is
+	 * made on this dial meanwhile: Rejoin goes back to them. */
+	function besideColumns(st) {
+		if (!isDoc(st) || st.self?.joined !== false || typeof st.self?.groupId !== "string") return [];
 		return (Array.isArray(st.slots) ? st.slots : []).filter((s) => s.self !== true && (s.state === "joined" || s.state === "outside")).map((s) => s.column);
 	}
 
 	/** Whether a slot needs the person: on a running strip, every dial not
-	 * drawing in it; while a strip is being made, a missing dial, one in
-	 * another strip that is not yet included, and one still in the strip
-	 * this dial left (`stayed`). */
-	function slotNeeds(slot, line, { live = false, making = false, take = [], stayed = false } = {}) {
+	 * drawing in it; while a strip is being made, a missing dial and one in
+	 * another strip that is not yet included. */
+	function slotNeeds(slot, line, { live = false, making = false, take = [] } = {}) {
 		if (live) return line.kind !== "joined";
-		if (making) return slot.state === "none" || (slot.state === "other" && !take.includes(slot.column)) || stayed;
+		if (making) return slot.state === "none" || (slot.state === "other" && !take.includes(slot.column));
 		return false;
 	}
 
 	/** A slot's problem in a few words, for the status line. `left`: a dial
 	 * that keeps a left copy of this strip. */
-	function slotProblem(slot, line, n, left, stayed = false) {
+	function slotProblem(slot, line, n, left) {
 		if (line.kind === "conflict") return T("pi.strip.dialOtherCopy", "Dial {n} holds a different copy", { n });
-		if (stayed) return T("pi.strip.dialStayed", "Dial {n} is still in the strip this dial left", { n });
 		switch (slot.state) {
 			case "none":
 				return T("pi.strip.dialMissing", "Dial {n} is missing", { n });
@@ -824,11 +825,10 @@ self.hwStripModel = (() => {
 
 	/** What a screen reader says for one mark: its dial, its state, this
 	 * dial, and the action it offers. */
-	function slotLabel(slot, line, action, left, stayed = false) {
+	function slotLabel(slot, line, action, left) {
 		const n = slot.column + 1;
 		let state;
 		if (line.kind === "conflict") state = T("pi.strip.markCopy", "holds a different copy of this strip");
-		else if (stayed) state = T("pi.strip.markStayed", "still in the strip this dial left");
 		else if (line.kind === "joined") state = T("pi.strip.markIn", "in this strip");
 		else if (slot.state === "none") state = T("pi.strip.markMissing", "missing, add a Sensor Dial");
 		else if (slot.state === "dormant" && left) state = T("pi.strip.markLeft", "left the strip");
@@ -865,13 +865,11 @@ self.hwStripModel = (() => {
 		const leftOf = (slot) => ctx.groupId !== null && slot.groupId === ctx.groupId;
 		const slotAt = (column) => (Array.isArray(st.slots) ? st.slots : []).find((s) => s.column === column);
 		const actionOf = (slot, line) => (making && slot.state === "other" ? "include" : live ? line.action : null);
-		const stayed = new Set(stayedColumns(st, making));
 		const marks = (Array.isArray(st.slots) ? st.slots : []).map((slot) => {
 			const line = slotLine(slot, ctx);
-			const still = stayed.has(slot.column);
-			const needs = slotNeeds(slot, line, { live, making, take, stayed: still });
+			const needs = slotNeeds(slot, line, { live, making, take });
 			const act = actionOf(slot, line);
-			return { column: slot.column, look: slotLook(slot, line, still), kind: line.kind, self: slot.self === true, needs, half: layout === "split" && (live || making) && slot.column >= count / 2 ? 1 : 0, line, label: slotLabel(slot, line, act === null ? null : actionWord(act), leftOf(slot), still) };
+			return { column: slot.column, look: slotLook(slot, line), kind: line.kind, self: slot.self === true, needs, half: layout === "split" && (live || making) && slot.column >= count / 2 ? 1 : 0, line, label: slotLabel(slot, line, act === null ? null : actionWord(act), leftOf(slot)) };
 		});
 		const problems = marks.filter((m) => m.needs);
 		const shown = making || problems.length > 0 || marks.some((m) => m.kind === "conflict");
@@ -888,11 +886,8 @@ self.hwStripModel = (() => {
 		}
 		if (chosen !== undefined && (chosen.needs || chosen.kind === "conflict" || focus === chosen.column)) {
 			const slot = slotAt(chosen.column);
-			const still = stayed.has(chosen.column);
-			const text = chosen.kind === "joined" && !still ? T("pi.strip.dialIn", "Dial {n} is in the strip", { n: chosen.column + 1 }) : slotProblem(slot, chosen.line, chosen.column + 1, leftOf(slot), still);
-			// The slot's own line says "in this strip": the strip it is in is
-			// not the one being made.
-			status = { lead: "", text, tone: chosen.needs ? "warn" : "", title: still ? text : chosen.line.text };
+			const text = chosen.kind === "joined" ? T("pi.strip.dialIn", "Dial {n} is in the strip", { n: chosen.column + 1 }) : slotProblem(slot, chosen.line, chosen.column + 1, leftOf(slot));
+			status = { lead: "", text, tone: chosen.needs ? "warn" : "", title: chosen.line.text };
 			action = actionOf(slot, chosen.line);
 		} else if (live || making) {
 			const half = layout !== "split" ? T("pi.strip.wholeStrip", "Whole strip") : n <= count / 2 ? T("pi.strip.leftHalf", "Left half") : T("pi.strip.rightHalf", "Right half");
@@ -997,7 +992,7 @@ self.hwStripModel = (() => {
 	 * screen draws. "" when there is nothing to name it by yet (an empty
 	 * filter, a reading HWiNFO does not list). The plugin's rules exactly
 	 * (src/strip/screens.ts autoScreenName). `ctx.readingOf(key)` gives
-	 * { label, source, found }.
+	 * { label, source, found }; `ctx.groups` is the panel's sensor list.
 	 */
 	function autoName(raw, ctx = {}) {
 		const p = paneOf(raw);
@@ -1015,7 +1010,7 @@ self.hwStripModel = (() => {
 		}
 		const rule = ruleOf(p);
 		if (rule.from === "filter") return rule.filter ?? "";
-		if (rule.from === "unit") return typeof rule.unit === "string" && rule.unit !== "" ? T("pi.strip.screenEveryUnit", "Every {unit}", { unit: displayUnit(rule.unit, ctx.fahrenheit === true) }) : "";
+		if (rule.from === "unit") return typeof rule.unit === "string" && rule.unit !== "" ? T("pi.strip.screenEveryUnit", "Every {unit}", { unit: displayUnit(ruleUnitIn(rule, ctx.groups), ctx.fahrenheit === true) }) : "";
 		if (rule.from === "list") return ticked(rule.keys);
 		const first = p.series.length === 0 ? null : look(p.series[0].key);
 		return first !== null && first !== undefined && first.found !== false && typeof first.source === "string" ? first.source : "";
@@ -1091,6 +1086,11 @@ self.hwStripModel = (() => {
 		const p = hwModel.detailFilterGlob(alternative);
 		return (units) => hwModel.globMatch(p, units);
 	}
+
+	/** The unit a Unit rule's readings are in now, for its name and the Unit
+	 * select: the first one listed that it takes, else the rule's own
+	 * (ruleUnitIn in src/strip/group.ts). */
+	const ruleUnitIn = (rule, groups) => localReadings(groups).find(({ reading }) => unitRuleTakes(rule, reading.unit))?.reading.unit ?? rule.unit ?? "°C";
 
 	/** The candidates a Filter rule matches against, from the panel's
 	 * sensor list: "<source> <label>" of each reading, one per measurement. */
@@ -1185,61 +1185,6 @@ self.hwStripModel = (() => {
 		return out;
 	}
 
-	// --- roles ------------------------------------------------------------------
-	// Build asks for its CPU and GPU readings by role: a sensor type plus
-	// words in the source and label, ranked. Nothing names a machine-specific
-	// key, and the panel shows what it found before anything is written. A
-	// role that must be `named` takes only a reading whose label says so,
-	// and one it `excludes` never.
-	const TYPE = { temp: 1, fan: 3, power: 5, usage: 7, other: 8 };
-	const ROLES = {
-		gpuTemp: { words: "GPU temperature", type: TYPE.temp, source: /\b(gpu|graphics|geforce|radeon|nvidia|arc)\b/i, label: /\bgpu\b/i, prefer: [/^gpu temperature$/i, /gpu (core )?temp/i], avoid: /hot ?spot|memory|junction|vrm|mem\b/i },
-		// The GPU's own load: "GPU Core Load" (NVIDIA), "GPU Utilization"
-		// (AMD), "GPU D3D Usage" (Intel); never its memory, an engine, the
-		// bus or a fan's duty in %.
-		gpuLoad: { words: "GPU load", type: TYPE.usage, source: /\b(gpu|graphics|geforce|radeon|nvidia|arc)\b/i, label: /\bgpu\b.*\b(load|usage|utili[sz]ation)\b/i, prefer: [/gpu core load/i, /gpu utili[sz]ation/i, /gpu (core )?usage/i, /gpu d3d usage/i], avoid: null, named: true, excludes: /memory|\bmem\b|controller|video|\bbus\b|encod|decod|\bfan|copy|comput/i },
-		cpuTemp: { words: "CPU temperature", type: TYPE.temp, source: /\b(cpu|processor)\b/i, label: /\bcpu\b|tctl|tdie|package/i, prefer: [/tctl|tdie/i, /package/i, /^cpu$/i, /core max/i], avoid: /ccd|core \d|socket|vrm/i },
-		cpuUsage: { words: "CPU usage", type: TYPE.usage, source: /\b(cpu|processor)\b/i, label: /cpu usage|total cpu|max cpu/i, prefer: [/total cpu usage/i, /cpu usage/i], avoid: /thread|core \d/i },
-		cpuPower: { words: "CPU power", type: TYPE.power, source: /\b(cpu|processor)\b/i, label: /package power|cpu power|ppt/i, prefer: [/package power/i, /cpu power/i], avoid: /core \d|soc|misc/i },
-		cooling: { words: "Fan or pump", type: TYPE.fan, source: /.*/, label: /fan|pump|aio/i, prefer: [/pump|aio/i, /cpu fan/i, /gpu fan/i], avoid: null },
-		// The PC's memory in use: HWiNFO's "Physical Memory Load", an Other
-		// reading (8), never the page file's "Virtual Memory Load" or a GPU's
-		// memory.
-		ramLoad: { words: "RAM usage", type: TYPE.other, source: /.*/, label: /\b(physical memory|memory|ram) (load|usage)\b/i, prefer: [/^physical memory load$/i], avoid: null, named: true, excludes: /virtual|\bgpu\b|vram|d3d|dedicated|dynamic|commit|page|swap|controller|\bbus\b/i }
-	};
-
-	/** How well a reading fits a role, or -1 when it does not fit at all. */
-	function fit(role, group, reading) {
-		if (reading.type !== role.type) return -1;
-		if (role.excludes !== undefined && role.excludes.test(reading.label)) return -1;
-		const inSource = role.source.test(group.name);
-		const named = role.label.test(reading.label);
-		if (role.named === true ? !named : !inSource && !named) return -1;
-		let score = (inSource ? 4 : 0) + (named ? 2 : 0);
-		const at = role.prefer.findIndex((re) => re.test(reading.label));
-		if (at >= 0) score += 2 * (role.prefer.length - at);
-		if (role.avoid !== null && role.avoid.test(reading.label)) score -= 5;
-		return score;
-	}
-
-	/** The reading that fits a role best in `groups` (one not in `used`, and
-	 * never a Yes/No reading), as a pick; key null when none fits. */
-	function pickRole(roleId, groups, used) {
-		const role = ROLES[roleId];
-		let best = null;
-		for (const group of groups) {
-			for (const reading of Array.isArray(group.readings) ? group.readings : []) {
-				if (used.has(reading.key) || reading.unit === "Yes/No") continue;
-				const score = fit(role, group, reading);
-				if (score < 0) continue;
-				if (best === null || score > best.score) best = { score, group, reading };
-			}
-		}
-		if (best === null) return { role: roleId, words: role.words, key: null, label: "", source: "", unit: "" };
-		used.add(best.reading.key);
-		return { role: roleId, words: role.words, key: best.reading.key, label: best.reading.label, source: best.group.name, unit: best.reading.unit ?? "" };
-	}
-
 	// --- Build screens for this PC ------------------------------------------------
 	// Up to seven screens from this PC's own sensors, each only when its
 	// readings are here: CPU (lanes of its temperature, usage and power),
@@ -1270,31 +1215,6 @@ self.hwStripModel = (() => {
 	// only what fits.
 	const BUILD_RULE_RINGS = 106;
 
-	/** This PC's readings once each (a linked alias counts once), with
-	 * their folder. */
-	function localReadings(groups) {
-		const out = [];
-		const seen = new Set();
-		for (const group of Array.isArray(groups) ? groups : []) {
-			if (!isDoc(group)) continue;
-			for (const r of Array.isArray(group.readings) ? group.readings : []) {
-				if (!isDoc(r) || typeof r.key !== "string" || seen.has(r.key)) continue;
-				for (const k of Array.isArray(r.keys) ? r.keys : []) seen.add(k);
-				seen.add(r.key);
-				out.push({ reading: r, group });
-			}
-		}
-		return out;
-	}
-
-	/** This PC's fans and pumps in RPM (none in `used`), the pump first, then
-	 * the CPU's and the GPU's fans, then the rest as HWiNFO lists them. */
-	function rankedFans(groups, used = new Set()) {
-		return localReadings(groups)
-			.filter(({ reading }) => reading.unit === "RPM" && !used.has(reading.key))
-			.map((f, at) => ({ ...f, at, score: fit(ROLES.cooling, f.group, { ...f.reading, type: ROLES.cooling.type }) }))
-			.sort((a, b) => b.score - a.score || a.at - b.at);
-	}
 	/** Fans as Meters, a meter each. */
 	const fansPane = (fans) => ({ style: "meters", series: fans.map((f) => f.reading.key), group: null, labels: fans.map((f) => f.reading.label), count: fans.length });
 	/** Fans past the dials: Group Now, a column per reading in RPM. */
@@ -1343,9 +1263,11 @@ self.hwStripModel = (() => {
 		// readings in one unit.
 		const clocks = filterReport(CLOCKS_FILTER, groups, { style: "group" }).count;
 		if (clocks.status === "ok" && clocks.sameUnit >= CLOCKS_MIN && ringsFit(Math.min(clocks.sameUnit, GROUP_DRAW_MAX))) out.push({ id: "clocks", name: T("pi.strip.buildClocks", "Core clocks"), style: "group", series: [], group: { from: "filter", filter: CLOCKS_FILTER, keys: [], view: "rows" }, labels: [], count: clocks.sameUnit, unit: clocks.unit });
-		// Every temperature: Ambient over every °C reading.
-		const temps = local.filter(({ reading }) => reading.unit === "°C" && (reading.value === undefined || Number.isFinite(reading.value))).length;
-		if (temps >= 2 && ringsFit(Math.min(temps, AMBIENT_DRAW_MAX))) out.push({ id: "temps", name: T("pi.strip.buildTemps", "Every temperature"), style: "ambient", series: [], group: { from: "unit", unit: "°C", keys: [], view: "auto" }, labels: [], count: temps, unit: "°C" });
+		// Every temperature: Ambient over every one, in °C or °F as HWiNFO
+		// reports them.
+		const every = NEW_AMBIENT("°C");
+		const temps = local.filter(({ reading }) => unitRuleTakes(every, reading.unit) && (reading.value === undefined || Number.isFinite(reading.value)));
+		if (temps.length >= 2 && ringsFit(Math.min(temps.length, AMBIENT_DRAW_MAX))) out.push({ id: "temps", name: T("pi.strip.buildTemps", "Every temperature"), style: "ambient", series: [], group: every, labels: [], count: temps.length, unit: temps[0].reading.unit });
 		return out.slice(0, BUILD_MAX);
 	}
 
@@ -1668,8 +1590,9 @@ self.hwStripModel = (() => {
 	/**
 	 * What a screen draws from, as one string two screens can be compared
 	 * by: its ticked readings (or a custom list) as a set, a folder by its
-	 * reading, a filter as typed, a unit rule by its unit. null when it has
-	 * nothing yet. `canon(key)` folds a linked alias into its reading.
+	 * reading, a filter as typed, a unit rule by its unit (°F as °C, which
+	 * takes the same readings). null when it has nothing yet. `canon(key)`
+	 * folds a linked alias into its reading.
 	 */
 	function readingsOf(raw, canon = (key) => key) {
 		const p = paneOf(raw);
@@ -1677,7 +1600,7 @@ self.hwStripModel = (() => {
 		if (!isRuleStyle(p.style)) return keys(p.series.map((s) => s.key));
 		const rule = ruleOf(p);
 		if (rule.from === "filter") return rule.filter === undefined ? null : `filter:${nameKey(rule.filter)}`;
-		if (rule.from === "unit") return `unit:${rule.unit ?? "°C"}`;
+		if (rule.from === "unit") return `unit:${["°C", "Δ°C"].find((unit) => unitRuleTakes(rule, unit)) ?? rule.unit}`;
 		if (rule.from === "list") return keys(rule.keys);
 		return p.series.length === 0 ? null : `folder:${canon(p.series[0].key)}`;
 	}
@@ -1765,7 +1688,7 @@ self.hwStripModel = (() => {
 		if (rule.from === "filter") return filterReport(rule.filter, groups, { style: p.style }).count.drawn;
 		const max = ruleDrawMax(p.style);
 		if (rule.from === "list") return Math.min(rule.keys.length, max);
-		if (rule.from === "unit") return Math.min(filterCandidates(groups).filter((c) => c.unit === (rule.unit ?? "°C") && ruleDraws(p.style, c)).length, max);
+		if (rule.from === "unit") return Math.min(filterCandidates(groups).filter((c) => unitRuleTakes(rule, c.unit) && ruleDraws(p.style, c)).length, max);
 		if (folder === null) return 0;
 		return unitCount(folder.readings.filter((r) => ruleDraws(p.style, r)).map((r) => r.unit ?? ""), max, p.style === "ambient").drawn;
 	}
@@ -1781,7 +1704,7 @@ self.hwStripModel = (() => {
 		if (rule.from === "list") return rule.keys[0] ?? null;
 		if (rule.from === "folder") return p.series[0]?.key ?? null;
 		const candidates = filterCandidates(groups);
-		if (rule.from === "unit") return candidates.find((c) => c.unit === (rule.unit ?? "°C") && c.unit !== "Yes/No")?.key ?? null;
+		if (rule.from === "unit") return candidates.find((c) => unitRuleTakes(rule, c.unit) && c.unit !== "Yes/No")?.key ?? null;
 		if (rule.filter === undefined) return null;
 		const alternatives = filterAlternatives(rule.filter).map(alternativeMatcher);
 		return candidates.find((c) => alternatives.some((match) => match(c.units)))?.key ?? null;
@@ -1863,6 +1786,7 @@ self.hwStripModel = (() => {
 		AMBIENT_DRAW_MAX,
 		NEW_GROUP,
 		NEW_AMBIENT,
+		ruleOf,
 		isRuleStyle,
 		groupRuleOf,
 		groupFilterOf,
@@ -1911,7 +1835,7 @@ self.hwStripModel = (() => {
 		paneColumns,
 		slotLine,
 		slotLook,
-		stayedColumns,
+		besideColumns,
 		dialMap,
 		dialNumbers,
 		summary,
@@ -1920,6 +1844,7 @@ self.hwStripModel = (() => {
 		proposeScreens,
 		buildProposal,
 		ruleRingsOf,
+		ruleUnitIn,
 		buildScreensOps,
 		originsOfOps,
 		buildScreenLine,

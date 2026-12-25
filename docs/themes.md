@@ -6,7 +6,7 @@ description: Compare the seven themes and control text, accents and shared defau
 
 Pick a theme in the strip below a key or dial's settings header. Choose **Default** to follow the shared theme, or a named preset for that key or dial only. A key's **Background** can show the page background set in the Stream Deck app ([Background](sensor-reading.md#background), new in 1.8).
 
-For a see-through touch strip, use **Display → Background** on a dial. [Transparent backgrounds](sensor-dial.md#transparent-background) are available in 1.7.1. **Stars**, **Dusk** and **Nebula** draw a picture of the plugin's own across the whole deck ([Deck backgrounds](#deck-backgrounds-stars-dusk-and-nebula), new in 1.8).
+For a see-through touch strip, use **Display → Background** on a dial ([Transparent background](sensor-dial.md#transparent-background), new in 1.7.1). **Stars**, **Dusk** and **Nebula** draw a picture of the plugin's own across the whole deck ([Deck backgrounds](#deck-backgrounds-stars-dusk-and-nebula), new in 1.8).
 
 ## The seven presets
 
@@ -38,7 +38,7 @@ Set the shared theme in **Advanced → Shared defaults → Theme**. It applies t
 
 A named preset stays local. This lets you keep one dial in Ember while the rest follow Midnight, for example.
 
-**Background** and **Words in the accent color** (new in 1.8, on the key and the dial panel alike) set the shared [Background](sensor-reading.md#background) and accent words for every key, dial and [strip display](strip-display.md) whose own choice is **Default**. One with its own choice keeps it. Below them, a line counts the keys, dials and strips on screen that keep their own choice, for example "4 dials and 1 strip use their own background". **Use it everywhere** (press it twice: the first press asks) sets every HWiNFO key, dial and strip back to **Default** for these two choices only: the ones on screen at once, the others the next time they appear. A choice made after that stays.
+**Background** and **Words in the accent color** (new in 1.8, on the key and the dial panel alike) set the shared [Background](sensor-reading.md#background) and accent words for every key, dial and [strip display](strip-display.md) whose own choice is **Default**. One with its own choice keeps it. Below them, a line counts the keys, dials and strips on screen that keep their own choice, for example "4 dials and 1 strip use their own background". **Use it everywhere** (press it twice: the first press asks) sets every HWiNFO key, dial and strip back to **Default** for these two choices, and with the Background its own **Stars** and **Sky color** go back to the shared ones. Nothing else changes. The ones on screen follow at once, the others the next time they appear. A choice made on this PC after that stays. A key, dial or strip that arrives later without one (from a profile exported on a PC where the button was never pressed, from a backup made before the press, or pasted from either) counts as chosen before the press: its own **Background**, **Stars**, **Sky color** and **Words in the accent color** go back the first time it appears.
 
 ### Precedence
 
@@ -53,7 +53,7 @@ A per-key or per-dial theme wins over the shared theme. Change that key or dial 
 
 <a class="image-link" data-image-viewer href="{{ '/assets/img/pi-theme-share.png' | relative_url }}" aria-label="Enlarge image"><img src="{{ '/assets/img/pi-theme-share.png' | relative_url }}" width="800" height="420" loading="lazy" decoding="async" alt="The top of a key&#x27;s settings panel: the header with the key&#x27;s live face in Ember, then the theme line reading Theme, Ember (set on this key) and a Make shared link, above eight named chips: Default, Void, Graphite, Ultraviolet, Midnight, Forest, Ember, selected, and Paper."></a>
 
-*Settings-panel capture.*
+*A key with its own theme, **Ember**.*
 
 Folding the strip keeps the chosen chip and its source visible. A new key with no reading shows the theme after you select one.
 
@@ -119,7 +119,7 @@ Automatic quad identity colors adjust for their backgrounds. Individually chosen
 
 <a class="image-link" data-image-viewer href="{{ '/assets/img/pi-key-text.png' | relative_url }}" aria-label="Enlarge image"><img src="{{ '/assets/img/pi-key-text.png' | relative_url }}" width="800" height="284" loading="lazy" decoding="async" alt="Text color on Custom color, with the Custom text color well set to #660000 and the unticked Dim labels, units and stats (the value keeps the exact color) checkbox."></a>
 
-*Settings-panel capture.*
+*A key with **Text color** on **Custom color**.*
 
 ## Text font
 
@@ -157,6 +157,6 @@ Set **Warn at** or **Critical at** in the Alerts section. The [threshold guide](
 | Warning | Amber (`#E8940D`) | Black |
 | Critical | Red (`#CB2114`) | White |
 
-Keys recolor the whole face. A single-reading dial changes its range-bar fill; an overview dial changes the alerting row's value. The rest of the dial keeps its theme. Overview alert foregrounds adjust for contrast against the row background.
+Keys recolor the whole face. A single-reading dial changes its number and its range bar's fill; an overview dial changes the alerting row's value. The rest of the dial keeps its theme. On **Ember**, on the **Clear** background, and where a color you chose for the numbers sits close to amber or red, the face or the row is filled like a key's alert face instead. Alert numbers adjust for contrast against the background they stand on.
 
 Custom text and type accents do not replace alert colors. Physical recognition across displays and color-vision differences has not been established.

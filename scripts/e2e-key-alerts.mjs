@@ -10,6 +10,9 @@
 //   a second reading's own limit recolors a dual key and the other row gives
 //   way; without alertRules a dual key alerts on reading 1 alone, as before
 //   no key writes its settings outside a stat cycle
+//   the panel's Fill and Undo over the app's own socket: each empty key of
+//   the page is written once, a key in a Multi Action and one with a label
+//   never, and Undo leaves the documents as they were
 //
 // Run with `npm run e2e:key-alerts` (after `npm run build`).
 import assert from "node:assert/strict";
@@ -17,6 +20,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import { WebSocketServer } from "ws";
 import { buildInfo, decodeSvg, makeCheck, pluginArgv, sleep, waitUntil } from "./lib/e2e-common.mjs";
 
@@ -47,6 +51,7 @@ const check = (name, ok, detail = "") => {
 
 const frames = new Map(); // context -> decoded SVG frames
 const settingsWrites = []; // { context, payload }
+const toPanel = []; // what the open panel is sent
 let globals = { pollIntervalMs: "250" };
 let pluginWs = null;
 let registered = false;
@@ -78,6 +83,9 @@ wss.on("connection", (ws) => {
 				}
 				break;
 			}
+			case "sendToPropertyInspector":
+				toPanel.push(msg.payload);
+				break;
 			default:
 				break;
 		}
@@ -174,6 +182,29 @@ try {
 	check("without alertRules a dual key alerts on reading 1 alone, as before", lastFace("ctx-legacy-dual") !== "" && !lastFace("ctx-legacy-dual").includes(`fill="${WARN_BG}"`));
 
 	check("no key wrote its settings outside a stat cycle", settingsWrites.every((w) => w.context === "ctx-warn"), JSON.stringify(settingsWrites.map((w) => w.context)));
+
+	// Fill and Undo from the panel, over the socket.
+	const reading = { action: "com.lawrensen.hwinfo.reading", device: "dev1" };
+	appear("ctx-fill-a", {});
+	appear("ctx-fill-b", { theme: "ember", future: { keep: 1 } });
+	appear("ctx-fill-label", { label: "Water" });
+	send({ event: "willAppear", ...reading, context: "ctx-fill-multi", payload: { settings: {}, controller: "Keypad", isInMultiAction: true } });
+	await waitUntil(() => lastFace("ctx-fill-b") !== "" && lastFace("ctx-fill-multi") !== "", 4000);
+	send({ event: "propertyInspectorDidAppear", ...reading, context: "ctx-fill-b" });
+	const ask = async (payload) => {
+		send({ event: "sendToPlugin", ...reading, context: "ctx-fill-b", payload });
+		await waitUntil(() => toPanel.some((p) => p.event === "fillResult" && p.opId === payload.opId), 4000);
+		return toPanel.find((p) => p.event === "fillResult" && p.opId === payload.opId);
+	};
+	const since = settingsWrites.length;
+	const filled = await ask({ event: "fillKeys", opId: "one", scope: "page", readings: [TEMP, FAN] });
+	const written = settingsWrites.slice(since);
+	const savedAs = (key, label, unit) => ({ [key]: { label, unit } });
+	check("Fill writes each empty key of the page once, with its label, and answers with the asking key's own", isDeepStrictEqual(written, [{ context: "ctx-fill-a", payload: { readingKey: TEMP, savedAs: savedAs(TEMP, "Test Temp", "°C") } }, { context: "ctx-fill-b", payload: { theme: "ember", future: { keep: 1 }, readingKey: FAN, savedAs: savedAs(FAN, "Test Fan", "RPM") } }]) && filled?.written === 2 && filled.left === 0 && isDeepStrictEqual(filled.settings, written[1]?.payload), JSON.stringify({ written, filled }));
+	await waitUntil(() => /Test Temp/.test(lastFace("ctx-fill-a")) && /Test Fan/.test(lastFace("ctx-fill-b")), 4000);
+	check("the deck shows both at once", /Test Temp/.test(lastFace("ctx-fill-a")) && /Test Fan/.test(lastFace("ctx-fill-b")));
+	const undone = await ask({ event: "undoFill", opId: "two" });
+	check("Undo leaves both documents as they were", isDeepStrictEqual(settingsWrites.slice(since + 2), [{ context: "ctx-fill-a", payload: {} }, { context: "ctx-fill-b", payload: { theme: "ember", future: { keep: 1 } } }]) && undone?.written === 2 && undone.changed === 0, JSON.stringify({ writes: settingsWrites.slice(since + 2), undone }));
 } catch (error) {
 	scenarioError = error;
 } finally {
@@ -196,7 +227,9 @@ for (const required of [
 	"Alert after holds the level back at first",
 	"and shows it once it lasted",
 	"a second reading's own limit recolors a dual key, and the other row gives way",
-	"without alertRules a dual key alerts on reading 1 alone, as before"
+	"without alertRules a dual key alerts on reading 1 alone, as before",
+	"Fill writes each empty key of the page once, with its label, and answers with the asking key's own",
+	"Undo leaves both documents as they were"
 ]) {
 	if (!checksRun.includes(required)) {
 		console.log(`FAIL  required leg did not run: ${required}`);

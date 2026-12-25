@@ -25,7 +25,8 @@
  * - A skipped read says nothing about the reading, so what it cost is judged
  *   by what came next: the next segment is brief (Segment.brief) when the same
  *   measurement resumes from the same source, in the same unit and type,
- *   within MIN_BRIEF_GAP_MS or BRIEF_GAP_SCANS scans. It stays its own segment
+ *   within MIN_BRIEF_GAP_MS or BRIEF_GAP_SCANS scans (of the producer, or of
+ *   the reads as they are really spaced). It stays its own segment
  *   and gains no sample; a line may draw straight across it, and Inspect still
  *   finds nothing inside it. A later unavailable, stale, missing, sleep or
  *   stopped replaces "skipped" as the reason, so that boundary is never brief.
@@ -34,7 +35,7 @@
  *   readout (evidenceAgeOf) and never moves a point.
  *
  * The legacy 36-sample rings in the poller are a separate path and are not
- * touched by anything here.
+ * touched by anything here; they only share briefGapLimitMs.
  */
 import { monotonicNow } from "../clock";
 import { measurementIdentityOf } from "../hwinfo/calculated";
@@ -67,9 +68,19 @@ const MIN_TICK_GAP_MS = 5_000;
  * segment is brief up to max(this, BRIEF_GAP_SCANS x the longer of the
  * producer's scan interval and the scheduled poll): one missed read at any
  * cadence is under it (at most a scan and a poll, plus the read itself), and
- * at the 2 s default it comes to this floor. */
+ * at the 2 s default it comes to this floor. A Gadget list that rests
+ * between scans is polled on the first tick after its rest, so its
+ * scheduled poll is the interval plus that rest (HistoryTick restMs). */
 const MIN_BRIEF_GAP_MS = 5_000;
 const BRIEF_GAP_SCANS = 2.5;
+
+/** The brief-gap limit above: how far apart the samples on either side of a
+ * skipped read may be for the line to carry on. The poller's Recent samples
+ * rings keep their samples across a skipped read by the same limit. */
+export function briefGapLimitMs(producerPeriodMs: number | undefined, scheduledIntervalMs: number): number {
+	return Math.max(MIN_BRIEF_GAP_MS, BRIEF_GAP_SCANS * Math.max(producerPeriodMs ?? 0, scheduledIntervalMs));
+}
+
 /** A wake event this soon after a tick gap ended the runs belongs to the
  * same sleep. Node runs the overdue tick on resume, usually before the app
  * relays systemDidWakeUp, and that relay delay is unmeasured; a second
@@ -83,10 +94,15 @@ const TIER_INDICES: readonly TierIndex[] = [0, 1, 2];
  * the producer stamp (or the Gadget scan revision) moved, so a steady value
  * is still a fresh sample; `evidenceAgeMs` is how old that evidence already
  * was when read (a Shared Memory stamp seen only after it aged; 0 when a
- * value change between reads proved it live). */
+ * value change between reads proved it live); `restMs` is how much further
+ * apart than the scheduled interval this source's reads are (the poller
+ * rests a long Gadget list between scans), 0 or absent when they are not.
+ * A stale tick carries the snapshot it published when it read one: no
+ * sample is taken from it, only what each saved key stands for. */
 export type HistoryTick =
-	| { kind: "ok"; at: number; snapshot: SensorSnapshot; source: SnapshotSource; evidence: boolean; stampAdvanced: boolean; evidenceAgeMs: number }
-	| { kind: "stale" | "unavailable" | "skipped"; at: number };
+	| { kind: "ok"; at: number; snapshot: SensorSnapshot; source: SnapshotSource; evidence: boolean; stampAdvanced: boolean; evidenceAgeMs: number; restMs?: number }
+	| { kind: "stale"; at: number; snapshot?: SensorSnapshot }
+	| { kind: "unavailable" | "skipped"; at: number };
 
 /**
  * A fixed-capacity ring of buckets for one tier. Entry layout, per slot:
@@ -192,6 +208,9 @@ export interface Segment {
 	readonly brief?: true;
 }
 
+/** What a saved key stands for: a measurement in one unit and type. */
+export type Standing = Pick<Segment, "identity" | "unit" | "type">;
+
 type Tiers = [BucketRing | null, BucketRing | null, BucketRing | null];
 
 interface Series {
@@ -204,6 +223,11 @@ interface Series {
 	readonly consumers: Map<string, ReadonlySet<TierIndex>>;
 	open: Segment | null;
 	readonly closed: Segment[];
+	/** With no run open: what the last snapshot that published the saved
+	 * key said it stands for. The newest recorded run can be another
+	 * reading's (the key was re-paired, or its unit was rewritten, and no
+	 * sample has arrived since); a view draws by this, not by that run. */
+	stands?: Standing;
 	nextOrdinal: number;
 	lastValue: number;
 	/** The newest sample's evidence age (NaN before the first sample). */
@@ -309,15 +333,29 @@ export class HistoryStore implements HistoryReader {
 	 * saved key now stands for another measurement (or none). No samples. */
 	realign(snapshot: SensorSnapshot, source: SnapshotSource): void {
 		for (const series of this.series.values()) {
-			if (series.open === null) continue;
 			const reading = snapshot.byKey.get(series.savedKey);
-			if (reading === undefined || !Number.isFinite(reading.value)) {
-				this.close(series, "missing");
-				continue;
+			if (series.open !== null) {
+				const why = reading === undefined || !Number.isFinite(reading.value) ? "missing" : identityBreak(series.open, reading, source);
+				if (why !== undefined) this.close(series, why);
 			}
-			const why = identityBreak(series.open, reading, source);
-			if (why !== undefined) this.close(series, why);
+			this.noteStanding(series, reading);
 		}
+	}
+
+	/** Keeps Series.stands. A face names the reading the snapshot gives for
+	 * its saved key at once, so its history must follow at once too: the
+	 * frames before the next sample would otherwise draw the last recorded
+	 * run, its low and its high under another reading's name. A reading
+	 * with no number yet still says what the key stands for; a key the
+	 * snapshot does not publish keeps what it last stood for. */
+	private noteStanding(series: Series, reading: Reading | undefined): void {
+		if (series.open !== null || reading === undefined) return;
+		const identity = measurementIdentityOf(reading);
+		const was = series.stands;
+		if (was !== undefined && was.identity === identity && was.unit === reading.unit && was.type === reading.type) return;
+		series.stands = { identity, unit: reading.unit, type: reading.type };
+		series.revision++;
+		this.rev++;
 	}
 
 	ingest(tick: HistoryTick): void {
@@ -334,29 +372,40 @@ export class HistoryStore implements HistoryReader {
 		this.lastTickAt = at;
 		this.stoppedAt = null;
 		if (tick.kind !== "ok") {
-			// A skipped read may have hidden a write, so every skip ends the run,
-			// as every 1.7.1 ring did. The sample after it decides whether that
-			// boundary was brief; stale or unavailable here replaces "skipped".
+			// A skipped read may have hidden a write, so every skip ends the run.
+			// The sample after it decides whether that boundary was brief (the
+			// poller's rings ask the same of briefGapLimitMs); stale or
+			// unavailable here replaces "skipped".
 			this.closeAll(tick.kind);
+			// A read judged stale still names every reading on the faces (a
+			// Gadget key before any change is seen, a stamp that was old at
+			// first sight). A pair changed while nothing was published
+			// republished nothing, so this read is the first to say what the
+			// key now stands for, and a strip draws its line while stale.
+			if (tick.kind === "stale" && tick.snapshot !== undefined) {
+				for (const series of this.series.values()) this.noteStanding(series, tick.snapshot.byKey.get(series.savedKey));
+			}
 			return;
 		}
 		for (const series of this.series.values()) {
 			const reading = tick.snapshot.byKey.get(series.savedKey);
 			if (reading === undefined || !Number.isFinite(reading.value)) {
 				this.close(series, "missing");
+				this.noteStanding(series, reading);
 				continue;
 			}
 			if (series.open !== null) {
 				const why = identityBreak(series.open, reading, tick.source);
 				if (why !== undefined) this.close(series, why);
 			}
+			this.noteStanding(series, reading);
 			if (!tick.evidence) continue;
 			// The 1.7.1 dedupe: a same-value repeat under an unchanged stamp
 			// is the same observation read twice.
 			if (series.open !== null && !tick.stampAdvanced && Object.is(series.lastValue, reading.value)) continue;
 			if (series.open === null) {
 				const identity = measurementIdentityOf(reading);
-				const brief = this.isBrief(series.closed[series.closed.length - 1], identity, reading, tick.source, at, tick.snapshot.producerPeriodMs);
+				const brief = this.isBrief(series.closed[series.closed.length - 1], identity, reading, tick.source, at, tick.snapshot.producerPeriodMs, tick.restMs);
 				series.open = { ordinal: series.nextOrdinal++, source: tick.source, identity, type: reading.type, unit: reading.unit, startAt: at, lastSampleAt: at, ...(brief ? { brief: true } : {}) };
 			}
 			for (const ring of series.tiers) ring?.put(at, reading.value, series.open.ordinal);
@@ -425,7 +474,7 @@ export class HistoryStore implements HistoryReader {
 		// repaints every tick while the data holds still).
 		const cached = ring.lastView;
 		if (cached !== null && cached.revision === series.revision && cached.width === width && Object.is(cached.now, now) && sameKeys(cached.linkedKeys, linkedKeys)) return cached.view;
-		const view = buildView({ ring, windowMs: spec.windowMs, open: series.open, closed: series.closed, revision: series.revision }, width, now, linkedKeys);
+		const view = buildView({ ring, windowMs: spec.windowMs, open: series.open, closed: series.closed, stands: series.stands, revision: series.revision }, width, now, linkedKeys);
 		ring.lastView = { revision: series.revision, width, now, linkedKeys: linkedKeys === undefined ? undefined : [...linkedKeys], view };
 		return view;
 	}
@@ -626,9 +675,9 @@ export class HistoryStore implements HistoryReader {
 	}
 
 	/** Whether a segment starting now continues `before` after a moment's miss. */
-	private isBrief(before: Segment | undefined, identity: string, reading: Reading, source: SnapshotSource, at: number, producerPeriodMs: number | undefined): boolean {
+	private isBrief(before: Segment | undefined, identity: string, reading: Reading, source: SnapshotSource, at: number, producerPeriodMs: number | undefined, restMs = 0): boolean {
 		if (before?.endReason !== "skipped" || before.identity !== identity || before.source !== source || before.unit !== reading.unit || before.type !== reading.type) return false;
-		return at - before.lastSampleAt <= Math.max(MIN_BRIEF_GAP_MS, BRIEF_GAP_SCANS * Math.max(producerPeriodMs ?? 0, this.scheduledIntervalMs));
+		return at - before.lastSampleAt <= briefGapLimitMs(producerPeriodMs, this.scheduledIntervalMs + (restMs > 0 ? restMs : 0));
 	}
 
 	private close(series: Series, reason: GapReason): void {

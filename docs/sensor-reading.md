@@ -16,11 +16,11 @@ Show one to four HWiNFO readings on a display key. Add a graph to the single-rea
 | Press behavior | [Cycle statistics or open details](#pressing-the-key) |
 
 <details markdown="1">
-<summary>See the complete Sensor Reading settings panel</summary>
+<summary>See a key's settings in one picture</summary>
 
 <a class="image-link" data-image-viewer href="{{ '/assets/img/settings-panel.png' | relative_url }}" aria-label="Enlarge image"><img src="{{ '/assets/img/settings-panel.png' | relative_url }}" width="800" height="4800" loading="lazy" decoding="async" alt="Sensor Reading settings: Theme, Reading, Display, Alerts, Press and Advanced."></a>
 
-*Settings-panel capture. Open the image to read individual controls.*
+*A key's settings, from the top to **Calculated readings**. Open the image to read individual controls.*
 
 </details>
 
@@ -32,15 +32,25 @@ The header shows the last rendered key face, reading and data state. A message b
 
 ### Reading
 
-Search by reading or sensor name. Each result shows its value when the list loaded; **Reload the sensor list** refreshes it. Arrow keys browse, Enter selects, and Tab, another click in the box or a click elsewhere closes the list. Stream Deck keeps Escape for its own use. Enter with an empty search leaves the selection unchanged.
+Search by reading or sensor name, or in everyday words such as `cpu temp`, `ram`, `gpu usage`, `graphics card`, `case fan`, `fan speed`, `vram`, `fps`, `disk` or `download`. The main CPU, GPU, memory and fan readings that match come first, under **Suggested**. Each result shows its value when the list loaded; **Reload the sensor list** refreshes it. Arrow keys browse, Enter selects, and Tab, another click in the box or a click elsewhere closes the list. Stream Deck keeps Escape for its own use. Enter with an empty search leaves the selection unchanged.
 
 Shared Memory stores HWiNFO's `sensor-id : instance : reading-id`; Gadget uses its source name and reading label. Selections survive reordering and restarts while that identity remains valid. Renaming a Gadget source or reading changes its identity.
 
-**Sensor missing / pick again** means the saved reading is absent from a readable source. Its settings remain saved and it recovers if that identity returns. When the source itself is unavailable, the panel reports that instead. See [identities and provider links](data-sources.md).
+**Sensor missing** means the saved reading is absent from a readable source. The key's second line is its own label, or the reading's name when the plugin knows it, or *pick again*. Its settings remain saved and it recovers if that identity returns. If the part is gone for good, the settings offer [another reading in its place](data-sources.md#replace-a-reading-hwinfo-no-longer-lists), on every page at once. When the source itself is unavailable, the panel reports that instead.
+
+### An empty key
+
+> **New in 1.9.**
+
+Until a Sensor Reading key has a reading, its settings list up to eight of this PC's readings under **Press a reading for this key**: each by plain name, with HWiNFO's own name and the value beside it. One press sets the key. Readings that other keys of the page show already are left out. With two or more GPUs, a list beside the title picks the one the GPU rows read.
+
+- **Fill 8 empty keys on this page** sets one reading on each, left to right and top to bottom. It adds no keys: first drag **Sensor Reading** onto each key you want filled. The button stands above the list with two or more empty keys and says how many it fills. It leaves alone every key with a reading, a label or a limit, one set to a layout of several readings, a key in a Multi Action and the keys of a detail page.
+- **Undo** stays for up to ten minutes, while the plugin runs, in the settings of each key that was filled. It empties the keys that still hold the reading they were given; one you changed since stays.
+- **Search all readings** goes to the **Reading** box.
 
 ### Label on the key
 
-Custom text for the key. Leave it blank to use the sensor's own (HWiNFO-renamed) label. Labels size themselves to the key: a short name like `CCD1` renders large, a longer one steps down through smaller sizes, and only a name too wide for the smallest size is truncated with an ellipsis. A stat badge (MIN / MAX / AVG) sits in its own gap under the label, so it never costs the label any width.
+Custom text for the key. Leave it blank to use the sensor's own (HWiNFO-renamed) label. Labels size themselves to the key: a short name like `CCD1` renders large, a longer one steps down through smaller sizes. A name from HWiNFO, renamed there or not, that still does not fit drops tags such as `(SVI3 TFN)` and takes short words, such as `GPU Temp` for `GPU Temperature`; it is cut with an ellipsis only when those are too wide as well. A label you typed keeps its words, and is cut where it does not fit. A stat badge (MIN / MAX / AVG) sits in its own gap under the label, so it never costs the label any width.
 
 ### Theme
 
@@ -128,7 +138,7 @@ Useful pairs include CPU/GPU temperature, network download/upload, or one sensor
 
 <a class="image-link" data-image-viewer href="{{ '/assets/img/pi-key-dual.png' | relative_url }}" aria-label="Enlarge image"><img src="{{ '/assets/img/pi-key-dual.png' | relative_url }}" width="800" height="1928" loading="lazy" decoding="async" alt="The Sensor Reading key&#x27;s settings panel with Readings on this key on Two readings, stacked: the header with the two-row face, CPU (Tctl/Tdie) over GPU Temperature, and Live · Shared Memory; the theme strip on Default (shared: Void); Reading with Reading 2 on GPU Temperature, an empty Label 2 and Row 2 shows on The same stat as row 1; Display with Text color, Background, Value shown, Decimals, the °F box and the folded Unit and decimals per reading; Alerts folded on the first reading&#x27;s limits; Press with A press on Cycles current, min, max, avg; and Advanced folded."></a>
 
-<a class="image-link" data-image-viewer href="{{ '/assets/img/multi-readouts.png' | relative_url }}" aria-label="Enlarge image"><img src="{{ '/assets/img/multi-readouts.png' | relative_url }}" width="2820" height="358" loading="lazy" decoding="async" alt="Production-rendered examples of stacked, three-row and four-cell keys, alongside dial overview layouts."></a>
+<a class="image-link" data-image-viewer href="{{ '/assets/img/multi-readouts.png' | relative_url }}" aria-label="Enlarge image"><img src="{{ '/assets/img/multi-readouts.png' | relative_url }}" width="2820" height="358" loading="lazy" decoding="async" alt="Examples of stacked, three-row and four-cell keys, alongside dial overview layouts."></a>
 
 **Shared rules for all multi-reading key layouts:**
 
@@ -162,7 +172,7 @@ Choose **Readings on this key → Four readings, quad grid**. The first reading 
 - The four color wells change individual cells. The preset reads **Custom** when no preset matches.
 - **Show a small label in each cell** puts a short label above each value. Labels use the cell color and values use the theme's text color. Unticked, values take the cell colors.
 
-Labels use **Label on the key** and **Label 2 / 3 / 4**, falling back to the first word of each reading's name. Only the first four characters appear. Values compact to at most four characters: decimals drop first, then large numbers shorten, such as `48700` to `49k`. A reading set under [Unit and decimals per reading](#unit-and-decimals-per-reading) keeps its exact text instead: those cells draw at one shared size, smaller than the other cells when the text needs it, down to 18 px. A cell whose text needs less than 18 px drops its decimals and draws the whole number at its own size, down to 16 px, leaving the other cells at theirs; a number too wide even then shortens to four characters over its unit, such as `1.2M` GB.
+Labels use **Label on the key** and **Label 2 / 3 / 4**, falling back to the first word of each reading's name, in its short form when it has one (`MEM` for Memory, `AVG` for Average). Only the first four characters appear. Values compact to at most four characters: decimals drop first, then large numbers shorten, such as `48700` to `49k`. A reading set under [Unit and decimals per reading](#unit-and-decimals-per-reading) keeps its exact text instead: those cells draw at one shared size, smaller than the other cells when the text needs it, down to 18 px. A cell whose text needs less than 18 px drops its decimals and draws the whole number at its own size, down to 16 px, leaving the other cells at theirs; a number too wide even then shortens to four characters over its unit, such as `1.2M` GB.
 
 <a class="image-link" data-image-viewer href="{{ '/assets/img/pi-key-quad.png' | relative_url }}" aria-label="Enlarge image"><img src="{{ '/assets/img/pi-key-quad.png' | relative_url }}" width="800" height="2204" loading="lazy" decoding="async" alt="The Sensor Reading key&#x27;s settings panel with Readings on this key on Four readings, quad grid: the header with the four-cell face; the theme strip on Default (shared: Void); Reading with Reading 2 on GPU Temperature, Reading 3 on GPU Clock and Reading 4 on PUMP SYS1, each label field showing &quot;4 chars max&quot;, and the line saying cells fill in reading order; Display with Text color, Background, Value shown, Decimals, the °F box, the folded Unit and decimals per reading, Cell colors on Signal (four hues) with four color wells, and the unticked Show a small label in each cell box; then Alerts, Press and Advanced."></a>
 
@@ -208,7 +218,7 @@ On a two-reading key where both readings have their own format, both values draw
 
 When a number is too long for its place in the layout at the chosen unit (a fixed **B** on a reading of several GB, for example), the face drops its decimals, and if the number is still too long, shortens it (`22.0T` B), keeping the unit and never cutting digits. The row in the settings panel then says what the key shows and what fits, for example *Shows 22031 GB on this key. TB fits with 2 decimals.* On the three-row layout, more decimals leave less room for the row labels; short labels (**Label on the key**, **Label 2**, **Label 3**) keep the rows apart.
 
-The format follows the reading, not the slot: moving a reading to another slot keeps its format, and picking another reading for a slot does not carry the old one's over. A [reading link](data-sources.md#link-readings-across-providers) keeps it across Shared Memory and Gadget; without one, a reading that changes provider shows **Sensor missing** and gets its format back when it returns. Detail pages and the Back tile show the formats of the readings the key itself shows; other readings there use the key's **Decimals**.
+The format follows the reading, not the slot: moving a reading to another slot keeps its format, and picking another reading for a slot does not carry the old one's over. A [reading link](data-sources.md#link-readings-across-providers) keeps it across Shared Memory and Gadget; without one, a reading shows a status screen while its own source is not in use and gets its format back when it returns. Detail pages and the Back tile show the formats of the readings the key itself shows; other readings there use the key's **Decimals**.
 
 The format changes only what the face shows. **Warn at**, **Critical at**, the Bar and Ring ranges and the graph keep using HWiNFO's own number and unit, so changing a unit never re-arms or silences an alert; type limits in HWiNFO's unit even when the key shows another. A [Strip Display](strip-display.md#unit-and-decimals-per-reading) keeps its own unit and decimals per reading, set from a dial of the strip. A version from before 1.8 ignores these choices and shows Auto with the key's **Decimals**; the choices stay saved and apply again after an update.
 
@@ -236,13 +246,13 @@ Bar and Ring find their range automatically:
 - Everything else spans the **values actually seen**. On Shared Memory that is HWiNFO's session min/max plus the plugin's own recent samples. Gadget has no min/max, so there the range follows a moving window of the last 36 samples and starts again after a gap. There are no manual bounds to type.
 - **Warn at / Critical at** draw amber and red zones that escalate **toward the alarmed end**: amber then red at the high side normally, mirrored to the low side when the alert is set to fire on a drop, the classic instrument convention (a fuel gauge is red at empty, a tachometer at the top). The range widens to keep the zones visible.
 
-The zones are **fixed landmarks**, drawn as muted shades so they read as markers, not state; the **moving fill is the live value**, and it keeps its full color (accent normally, amber/red while alerting) over them. The gauge follows the **live** value even while the key's text shows MIN, MAX, or AVG, exactly like alert coloring. The dual, triple and quad layouts have no strip, so **Graph under the value** hides there.
+The zones are **fixed landmarks**, drawn as muted shades so they read as markers, not state; the **moving fill is the live value**, drawn over them in full color: the accent normally, and in an alert a dark fill on the amber face or a light one on the red face. The gauge follows the **live** value even while the key's text shows MIN, MAX, or AVG, exactly like alert coloring. The dual, triple and quad layouts have no strip, so **Graph under the value** hides there.
 
 Sparkline notes, for the default **Recent samples** [Time window](#time-window):
 
 - It holds the last **36 samples**. Since 1.7, its history buffer accepts subsecond value changes and advancing producer timestamps. Repeated held frames do not add points. The collection rate depends on HWiNFO and the plugin's poll interval.
 - Collection continues for subscribed readings while any Sensor Reading key or Sensor Dial is visible. With none visible, polling stops and samples stay in memory. Returning can append to them; the line is spaced by samples and does not measure that pause.
-- A skipped read, missing or non-finite reading, stale data, source transition or native-unit/type change clears the affected segment. A poll-interval change clears all segments; a pairing edit clears only a segment whose saved key now stands for a different measurement. Restarting the plugin also clears history. See [collection rules](data-sources.md#freshness-and-local-history).
+- A missing or non-finite reading, stale data, a source transition or a native-unit/type change clears the affected segment. A read the plugin has to skip because HWiNFO is busy keeps the samples and adds none for the miss; the line starts again only when the next sample comes more than 5 seconds after the last one, or more than 2.5 of HWiNFO's polling periods or of the time between two reads when that is longer. A poll-interval change clears all segments; a pairing edit clears only a segment whose saved key now stands for a different measurement. Restarting the plugin also clears history. See [collection rules](data-sources.md#freshness-and-local-history).
 - It **survives a °C/°F toggle** unchanged (same data, just relabelled), and a frozen HWiNFO holds the line's last real shape instead of flattening it.
 - The sparkline self-scales to its own visible min/max, so the shape reflects recent variation, not absolute magnitude.
 
@@ -273,7 +283,7 @@ The window starts empty when you choose it and fills from the right. A short his
 The line breaks wherever no new reading came in, and each run of the line ends at its last reading. A gap is drawn as a gap, never as zero:
 
 - **HWiNFO closed**: the line stops at the last reading. The key keeps showing that reading, end dot included, until about 15 seconds after it arrived, and then shows **Start HWiNFO** until HWiNFO is back. The line starts again after a gap as long as HWiNFO was closed.
-- **Stale data**: after 15 seconds without a new reading the key shows **Not updating** (Shared Memory) or **Age unknown** (Gadget). The run ends at the last reading that arrived, 15 seconds before that screen appeared.
+- **Stale data**: after 15 seconds without a new reading, or longer when HWiNFO is set to update less often, the key shows **Not updating** (Shared Memory). On Gadget it shows **Age unknown** after 15 seconds. The run ends at the last reading that arrived, before that screen appeared.
 - **Sleep**: the PC sleeping, or no key or dial visible for longer than three **Read every** intervals (at least 5 seconds), because polling stops then.
 - **Unit changes**: when HWiNFO starts reporting the reading in another unit or as another reading type, the readings in the old unit are left out of the window rather than converted, and the line starts again from the right. The key's own **°F** box only changes the display and keeps the line.
 - A missing reading, a source switch, or a pairing edit that points the saved reading at another measurement.
@@ -285,7 +295,7 @@ A time window keeps its history across a **Read every** change. That history liv
 
 ### Warn at / Critical at
 
-Type the numbers in the unit the key shows; the panel saves that unit with them, so a later **°F** switch converts them. Byte and rate thresholds use the native value before [Data units](#advanced-shared-by-all-keys-and-dials) re-tiers it. When the live value crosses **Warn at**, the whole key flips to an amber field with black text; at **Critical at**, a red field with white text (aviation-style master caution/warning). These two alert palettes are global and never tinted per theme, so warn and critical look the same on every theme. Leave a field blank to disable it. Decimal commas are accepted (`70,5` works as `70.5`); text that is not a number is kept as typed and flagged under the field (*Not a number. Alerts ignore this field until it is one.*), and alerts ignore it. The folded Alerts section reads back what is in force, with the comparison the key really uses, for example *Warn ≥ 80 °C · critical ≥ 90 °C*; on a key that draws two or more readings it ends in *first reading*. On those keys every other reading gets a row with limits of its own, and a folded **Timing** block holds **Alert after**, **Clear by** and **Snooze lasts** (for a press while alerting); see [limits for each reading](thresholds-alerts.md#limits-for-each-reading-on-a-key) and [timing](thresholds-alerts.md#timing-on-a-key).
+Type the numbers in the unit the key shows; the panel saves that unit with them, so a later **°F** switch converts them. If the key later shows a reading in any other unit, the limits stay off and the panel says so until you type them again. Byte and rate thresholds use the native value before [Data units](#advanced-shared-by-all-keys-and-dials) re-tiers it. When the live value crosses **Warn at**, the whole key flips to an amber field with black text; at **Critical at**, a red field with white text (aviation-style master caution/warning). These two alert palettes are global and never tinted per theme, so warn and critical look the same on every theme. Leave a field blank to disable it. Decimal commas are accepted (`70,5` works as `70.5`); text that is not a number is kept as typed and flagged under the field (*Not a number. Alerts ignore this field until it is one.*), and alerts ignore it. The folded Alerts section reads back what is in force, with the comparison the key really uses, for example *Warn ≥ 80 °C · critical ≥ 90 °C*; on a key that draws two or more readings it ends in *first reading*. On those keys every other reading gets a row with limits of its own. On every key, a folded **Timing** block holds **Alert after**, **Clear by** and **Snooze lasts** (for a press while alerting); see [limits for each reading](thresholds-alerts.md#limits-for-each-reading-on-a-key) and [timing](thresholds-alerts.md#timing-on-a-key).
 
 See [Thresholds & alerts](thresholds-alerts.md) for the full behavior.
 
@@ -309,7 +319,7 @@ What I checked, on HWiNFO 8.48 over Shared Memory: the PresentMon sensor publish
 
 ## Pressing the key
 
-By default, pressing the key cycles the displayed stat: **current → MIN → MAX → AVG → current**. The badge under the label updates to match, and the choice is saved back to the key's settings (so it's the same as changing **Value shown** in the panel). Warn/critical coloring keeps tracking the live value throughout.
+By default, pressing the key cycles the displayed stat: **current → MIN → MAX → AVG → current**. The badge under the label updates to match, and the choice is saved back to the key's settings (so it's the same as changing **Value shown** in the panel). Warn/critical coloring keeps tracking the live value throughout. A press while the key shows a status instead of a value changes nothing.
 
 On a dual key with **Row 2 shows** at its default (the same stat as row 1), the press cycles **both rows together**, one shared badge centered on the divider. A second row pinned to a fixed stat stays put while the first row cycles, so a configured pair (say a pinned maximum under a live value) survives any press.
 
@@ -325,9 +335,9 @@ The detail view's own Back tile is this same Sensor Reading action with one diff
 
 ## Status screens
 
-A two-line message replaces the value when a reading cannot be shown. **Start HWiNFO / not detected**, **Shared Memory / is off**, **Not updating / check sharing** and **Age unknown / check Gadget** describe different source states. **Sensor missing / pick again** concerns the saved selection.
+A two-line message replaces the value when a reading cannot be shown. **Start HWiNFO / check sharing**, **Shared Memory / is off**, **Not updating / check sharing** and **Age unknown / check Gadget** describe different source states. **Sensor missing** concerns the saved selection.
 
-Use the [complete status table](status-screens.md#key-screens) or [Troubleshooting](troubleshooting.md) for the exact message. The settings header offers **Check again**, **HWiNFO setup steps**, **Reload sensor list** or **Pick another reading** as appropriate. A source outage preserves the saved selection and settings.
+Use the [complete status table](status-screens.md#key-screens) or [Troubleshooting](troubleshooting.md) for the exact message. The box under the settings header offers the steps that can help with that message ([In the settings panel](status-screens.md#in-the-settings-panel)). A source outage preserves the saved selection and settings.
 
 **Access denied** and **Source error** need the evidence in **Advanced → Support → Copy support report**. **Bridge failed / reinstall** can require an installation repair and plugin restart; the message alone does not identify the cause.
 
@@ -336,8 +346,8 @@ Use the [complete status table](status-screens.md#key-screens) or [Troubleshooti
 **Advanced** contains these groups:
 
 - **Shared defaults:** Theme, Text color, Background, Words in the accent color (shown on Glass, Tint and Outline), Stars and Sky color (shown on Stars, Dusk and Nebula, and while this key or dial draws one of them), Text font, Accent colors and Data units. When keys, dials or strips on screen keep a Background or Words of their own, a line under these counts them, with **Use it everywhere** to set them back to **Default** (see [Per-key vs. shared](themes.md#per-key-vs-shared)).
-- **Connection:** Data source, Read every, source links and HWiNFO setup steps.
-- **Reading links** and **Calculated readings** (new in 1.8): see [Link readings](data-sources.md#link-readings-across-providers) and [Calculated readings](data-sources.md#calculated-readings).
+- **Connection:** Data source, Read every and HWiNFO setup steps.
+- **Reading links** and **Calculated readings** (new in 1.8): see [Link readings](data-sources.md#link-readings-across-providers) and [Calculated readings](data-sources.md#calculated-readings). Readings shown in place of missing ones are listed under Reading links too.
 - **Support:** Copy support report.
 - **Configuration documents:** copy or replace this key's settings and the shared settings.
 

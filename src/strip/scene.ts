@@ -72,11 +72,12 @@ import type { Palette } from "../ui/themes";
 import { shortSpan, timeTicks } from "./axes";
 import { cursorBucketsBack, DEFAULT_BUCKET_PX, graphExtent, laneHeight, LANES_TOP, onlyTrendBuckets, ownsLayout, paneExtents, panePlotOf, plotFor, readoutExtent, SLICE_W, spreadCells, SPREAD_PAD, stripWidth, type BucketPx, type PaneExtent, type PanePlot, type StripEncoders } from "./geometry";
 import { areaPrims, bandSpan, bandsOpenUpward, binView, bucketX, cellAt, cellsExtent, drawnUnitOf, extentOf, heatCells, linePrims, lineRunsOf, NO_BINS, observedSpans, scaleOf, Scratch, toNative, unionExtent, valueAt, yOf, type Bins, type Extent, type Run, type Span, type YMap } from "./graph";
+import { readingNameOf } from "./names";
 import { emitPrim, snap, type Layer, type Prim, type TextPrim } from "./prims";
 import { fitNameRung, nameRungs, onlyStacks, phraseRungs, planReadout, planSpread, type ReadoutBox, type ReadoutItem, type ReadoutPlan } from "./readout";
 import { GROUP_BAND_OPACITY, GROUP_BAR_OPACITY, GROUP_BOTTOM, GROUP_NAMED_LINES, GROUP_NOW_GUTTER, GROUP_TOP, groupColumns, groupDrawOf, groupGraphExtent, groupPlotOf, groupRows, groupRuleOf, ICE_RAMP, type GroupDraw, type GroupStatus } from "./group";
 import { ambientPane, ambientPlotOf, everyReadingStopped } from "./ambient";
-import { tileShapeOf, tilesPane } from "./tiles";
+import { tileShapeOf, tilesPane, unitPerValue, valueWithUnit, widestWithUnit } from "./tiles";
 import { activePanes, drawnSeries, isRuleStyle, isValuesOnly, paneWindowOf, seriesLimitsOf, type StripConfigV1, type StripGapMode, type StripPaneV1, type StripStyle } from "./settings";
 import { autoTarget, candidateScales, endText, nextHeldScale, reserveSlot, resolvedScale, scaleKindOf, scaleStartsAtZero, scaleTicks, scaleUnitWord, scaleView, slotTexts, stampedLimits, tickNative, toView, type HeldScale, type ResolvedScale, type ScaleAsk, type ScaleDialInfo, type ScaleTicks, type ScaleView, type TypedEnds } from "./scale";
 import { eventsStyle } from "./events";
@@ -188,7 +189,11 @@ export type SeriesState = "ok" | "stale" | "missing" | "unavailable";
 export type StripSeriesInput = {
 	/** The pane series' saved key. */
 	readonly key: string;
-	/** Display name: the pane's own name for it, else the reading's label. */
+	/** Every key the reading answers to (Reading.linkedKeys): what the strip
+	 * keeps under the other source's key of a confirmed pair is still its. */
+	readonly linkedKeys?: readonly string[];
+	/** Display name: the pane's own name for it, else the reading's label;
+	 * "" when neither is known (readingNameOf draws what the key tells). */
 	readonly name: string;
 	/** Native unit ("" when unknown); a view's unit wins when present. */
 	readonly unit: string;
@@ -200,6 +205,9 @@ export type StripSeriesInput = {
 	/** The history budget refused this window: no line can draw, and the
 	 * strip names the reading "no history room" instead. */
 	readonly noRoom?: true;
+	/** Stale on Gadget, which gives no producer time: how old the value is
+	 * cannot be known, and the strip says that instead of "stale". */
+	readonly ageUnknown?: true;
 };
 
 /**
@@ -300,6 +308,9 @@ export type StripSceneInput = {
 	/** The payload fallback past the bucket ladder (slicer.ts): an Ambient
 	 * pane draws half its readings. */
 	readonly reduced?: true;
+	/** The fallback before that one: Tiles gives its units no lines of their
+	 * own (tiles.ts tileWords). */
+	readonly oneLineUnits?: true;
 	/** Strip Screens (a whole strip with two or more): the position line
 	 * on rows 0 to 2, one segment per screen, `at` lit, and a hidden screen
 	 * holding a reading past its critical limit dashed in the critical
@@ -364,9 +375,16 @@ export type RowText = {
 	readonly edge: string;
 	/** The surface the colors are lifted on. */
 	readonly surface: string;
+	/** The weakest pixel beside a letter: EDGE_SHARE of the edge over pure
+	 * white, or pure black for Paper. What an alert color is held to. */
+	readonly beside: string;
 	readonly text: TextColors;
 	readonly custom: boolean;
 };
+
+/** The least share of the edge color in a pixel it lays beside a letter
+ * (three stacked layers of half or more). */
+const EDGE_SHARE = 7 / 8;
 
 /** The opacity of the theme background in the surface the row words'
  * colors are lifted on (RowText): the lowest at which every theme's light
@@ -400,11 +418,12 @@ function rowTextOf(palette: Palette, text: TextColors, settings: TextSettings): 
 	const light = luminanceOf(palette.value) > luminanceOf(palette.bg);
 	const surface = blendOver(palette.bg, ROW_SURFACE_OPACITY, light ? "#FFFFFF" : "#000000");
 	const edge = haloRingColor(palette);
+	const beside = blendOver(edge, EDGE_SHARE, light ? "#FFFFFF" : "#000000");
 	const custom = appliedTextMode(settings) === "custom";
-	if (custom) return { edge, surface, text, custom };
+	if (custom) return { edge, surface, beside, text, custom };
 	const unit = readableValueColor(text.unit, surface);
 	const lifted: TextColors = { value: readableValueColor(text.value, surface), unit, label: noDimmerThan(readableValueColor(text.label, surface), unit, surface), badge: readableValueColor(text.badge, surface) };
-	return { edge, surface, text: lifted, custom };
+	return { edge, surface, beside, text: lifted, custom };
 }
 
 /** The surface a look's words sit on: Glass's hardest panel, the art's
@@ -631,7 +650,7 @@ export type SeriesDraw = {
 function statusWord(s: StripSeriesInput, bins: Bins): string | undefined {
 	if (s.state === "missing") return "not found";
 	if (s.state === "unavailable") return "unavailable";
-	if (s.state === "stale") return "stale";
+	if (s.state === "stale") return s.ageUnknown === true ? t("face.staleGadget.title") : "stale";
 	if (s.noRoom === true && bins.n === 0) return noHistoryRoom();
 	return bins.n === 0 && !Number.isFinite(s.current ?? Number.NaN) ? "no data" : undefined;
 }
@@ -689,6 +708,9 @@ export type PaneFrame = {
 	/** Overlay anchors: the edges of the present slots of this pane. */
 	readonly left: number;
 	readonly right: number;
+	/** What stands in LIVE's place while every reading has stopped, on a pane
+	 * with no value of its own to say it (Tiles). */
+	readonly stopped?: string | undefined;
 };
 
 /** The pane being drawn: what the runtime holds for its scales, how its
@@ -717,6 +739,8 @@ export class SceneBuilder {
 	/** Rows 0 to 3 carry the Strip Screens position line (buildStripScene
 	 * sets it): a Tiles tab goes under its column instead. */
 	screenRow = false;
+	/** StripSceneInput.oneLineUnits (buildStripScene sets it). */
+	oneLineUnits = false;
 	/** Each reading's resolved measure, this build only. */
 	private readonly measures = new Map<string, MeasureOptions>();
 
@@ -770,9 +794,24 @@ export class SceneBuilder {
 	}
 
 	/** A value's or a mark's own color on a row: lifted to the numeric
-	 * floor on the rows' surface (an alert color included). */
+	 * floor on the rows' surface. */
 	onRows(color: string): string {
 		return readableValueColor(color, this.look.rows.surface);
+	}
+
+	/** An alert color on a row: the one Meters, Events and the bands draw,
+	 * held at its own hue to the floor on the edge its letters stand in (a
+	 * hair lighter on the dark themes, darker on Paper). The lift onRows
+	 * gives would turn red into a pale pink among pale words. */
+	alertOnRows(level: "warn" | "crit"): string {
+		return readableColorAtHue(this.alertColors[level], this.look.rows.beside, 4.5);
+	}
+
+	/** A value's color on a row: the alert color while it is past its own
+	 * reading's limit (levelOf, as Meters and Events judge it), else `color`. */
+	valueOnRows(f: PaneFrame, d: SeriesDraw, value: number, color: string): string {
+		const level = this.levelOf(f, d, value);
+		return level === null ? this.onRows(color) : this.alertOnRows(level);
 	}
 
 	/**
@@ -836,12 +875,12 @@ export class SceneBuilder {
 	 * key's or a dial's). The strip's measure itself when it keeps none, so
 	 * a reading with no format takes exactly the path it took before.
 	 */
-	measureOf(d: { readonly input: { readonly key: string }; readonly unit: string }): MeasureOptions {
+	measureOf(d: { readonly input: Pick<StripSeriesInput, "key" | "linkedKeys">; readonly unit: string }): MeasureOptions {
 		if (this.formats === undefined) return this.measure;
 		const id = `${d.input.key}\u0000${d.unit}`;
 		let m = this.measures.get(id);
 		if (m === undefined) {
-			m = measureFor(this.measure, this.formats, { key: d.input.key, unit: d.unit });
+			m = measureFor(this.measure, this.formats, { key: d.input.key, linkedKeys: d.input.linkedKeys, unit: d.unit });
 			this.measures.set(id, m);
 		}
 		return m;
@@ -918,7 +957,7 @@ export class SceneBuilder {
 	 * of the row and leave the window's words or a color scale no room. */
 	badge(f: PaneFrame): { text: string; left: number; size: number } {
 		const view = f.input.view;
-		const text = view.mode === "paused" ? `PAUSED${view.label !== undefined ? ` ${view.label}` : ""}` : "LIVE";
+		const text = view.mode === "paused" ? `PAUSED${view.label !== undefined ? ` ${view.label}` : ""}` : (f.stopped ?? "LIVE");
 		const size = view.mode === "paused" ? pausedBadgeSize(f) : BADGE_SIZE;
 		return { text, left: f.right - PAD - widthOf(text, size, 700), size };
 	}
@@ -931,7 +970,7 @@ export class SceneBuilder {
 		const badge = this.badge(f);
 		// LIVE would contradict readings that have all stopped; its slot stays
 		// reserved, so nothing beside it moves.
-		if (f.input.view.mode === "paused" || !everyReadingStopped(f.input.series)) this.rowText(f.right - PAD, BOTTOM_BASELINE, "end", badge.size, 700, f.input.view.mode === "paused" ? t.badge : t.unit, badge.text);
+		if (f.input.view.mode === "paused" || f.stopped !== undefined || !everyReadingStopped(f.input.series)) this.rowText(f.right - PAD, BOTTOM_BASELINE, "end", badge.size, 700, f.input.view.mode === "paused" ? t.badge : t.unit, badge.text);
 		const room = badge.left - ROW_BADGE_GAP - reserve - (f.left + PAD);
 		const words = f.input.notice ?? this.screenWords(f, f.left + PAD, room, ROW_SIZE, 600, this.afterWindow(f, leftText)) ?? leftText;
 		this.flowWords(f.left + PAD, BOTTOM_BASELINE, ROW_SIZE, t.unit, words, room);
@@ -1004,16 +1043,17 @@ export class SceneBuilder {
 		return undefined;
 	}
 
-	/** The current value (or a status word) right-aligned on the top row, at
-	 * `size`. Returns its left edge; with `dry`, draws nothing. */
-	currentValue(f: PaneFrame, draw: SeriesDraw | undefined, value: number | undefined, color: string, size = VALUE_SIZE, dry = false): number {
+	/** The current value (or a status word, at `wordSize`) right-aligned on the
+	 * top row, at `size`, in `color` until it is past its limit (valueOnRows).
+	 * Returns its left edge; with `dry`, draws nothing. */
+	currentValue(f: PaneFrame, draw: SeriesDraw | undefined, value: number | undefined, color: string, size = VALUE_SIZE, dry = false, wordSize: number = LABEL_SIZE): number {
 		const pane = f.pane;
 		if (!pane.overlays.current || draw === undefined) return f.right - PAD;
 		const word = value === undefined ? (statusWord(draw.input, draw.bins) ?? "no data") : undefined;
 		const t = this.rowColors;
 		if (word !== undefined) {
-			if (!dry) this.rowText(f.right - PAD, TOP_BASELINE, "end", LABEL_SIZE, 600, t.unit, word);
-			return f.right - PAD - widthOf(word, LABEL_SIZE, 600);
+			if (!dry) this.rowText(f.right - PAD, TOP_BASELINE, "end", wordSize, 600, t.unit, word);
+			return f.right - PAD - widthOf(word, wordSize, 600);
 		}
 		const m = this.formatOf(draw, value as number);
 		let x = f.right - PAD;
@@ -1021,7 +1061,7 @@ export class SceneBuilder {
 			if (!dry) this.rowText(x, TOP_BASELINE, "end", LABEL_SIZE, 600, t.unit, m.unitText);
 			x -= widthOf(m.unitText, LABEL_SIZE, 600) + 4;
 		}
-		if (!dry) this.rowText(x, TOP_BASELINE, "end", size, 700, this.onRows(color), m.valueText);
+		if (!dry) this.rowText(x, TOP_BASELINE, "end", size, 700, this.valueOnRows(f, draw, value as number, color), m.valueText);
 		return x - widthOf(m.valueText, size, 700);
 	}
 
@@ -1034,15 +1074,16 @@ export class SceneBuilder {
 	 * is never cut mid-word. Only when chips and values alone cannot fit
 	 * does an item go, whole, from the end. `bright` names the item whose
 	 * value draws in its reading's own color (the highlighted reading when
-	 * no large value stands at the right). Returns whether every item kept
-	 * a name; with `dry`, draws nothing.
+	 * no large value stands at the right); a value `levelOf` finds past its
+	 * limit draws in the alert color, on any item. Returns whether every item
+	 * kept a name; with `dry`, draws nothing.
 	 */
-	legend(f: PaneFrame, draws: readonly SeriesDraw[], highlight: number, limit: number, extra?: (d: SeriesDraw) => string, opts: { readonly bright?: number; readonly dry?: boolean } = {}): boolean {
+	legend(f: PaneFrame, draws: readonly SeriesDraw[], highlight: number, limit: number, extra?: (d: SeriesDraw) => string, opts: { readonly bright?: number; readonly dry?: boolean; readonly levelOf?: (d: SeriesDraw) => "warn" | "crit" | null } = {}): boolean {
 		if (!f.pane.overlays.legend || draws.length === 0) return true;
 		const t = this.rowColors;
 		const chipW = draws.length > 1 ? CHIP + 4 : 0;
 		const gap = 12;
-		const names = draws.map((d) => d.input.name || d.input.key);
+		const names = draws.map((d) => readingNameOf(d.input));
 		const joined = (name: string, suffix: string): string => (name === "" ? suffix : suffix === "" ? name : `${name} ${suffix}`);
 		const items = draws.map((d, i) => {
 			const suffix = noRoomOf(d) ? noHistoryRoom() : (extra?.(d) ?? "");
@@ -1092,12 +1133,13 @@ export class SceneBuilder {
 			if (opts.dry === true) return;
 			if (chipW > 0) this.rect("rows", x, TOP_BASELINE - CHIP - 1, CHIP, CHIP, `fill="${it.d.color}"`);
 			const fill = it.d.index === highlight ? t.label : t.unit;
-			if (opts.bright === it.d.index && it.suffix !== "" && name !== "") {
-				// The name in its word color, the value in its reading's color.
+			const level = noRoomOf(it.d) ? null : (opts.levelOf?.(it.d) ?? null);
+			const own = level !== null ? this.alertOnRows(level) : opts.bright === it.d.index ? this.onRows(it.d.color) : undefined;
+			if (own !== undefined && it.suffix !== "") {
+				// The name in its word color, the value after it in its own.
 				this.rowText(x + chipW, TOP_BASELINE, "start", LABEL_SIZE, 600, fill, name);
-				this.rowText(x + chipW + widthOf(`${name} `, LABEL_SIZE, 600), TOP_BASELINE, "start", LABEL_SIZE, 600, this.onRows(it.d.color), it.suffix);
-			} else if (opts.bright === it.d.index && it.suffix !== "") this.rowText(x + chipW, TOP_BASELINE, "start", LABEL_SIZE, 600, this.onRows(it.d.color), it.suffix);
-			else if (text !== "") this.rowText(x + chipW, TOP_BASELINE, "start", LABEL_SIZE, 600, fill, text);
+				this.rowText(x + chipW + (name === "" ? 0 : widthOf(`${name} `, LABEL_SIZE, 600)), TOP_BASELINE, "start", LABEL_SIZE, 600, own, it.suffix);
+			} else if (text !== "") this.rowText(x + chipW, TOP_BASELINE, "start", LABEL_SIZE, 600, fill, text);
 		});
 		return complete;
 	}
@@ -1298,7 +1340,7 @@ export class SceneBuilder {
 		const ordered = [...draws.filter((d) => d.index === highlight), ...draws.filter((d) => d.index !== highlight)];
 		const colorOf = (d: SeriesDraw): string => {
 			const level = this.levelOf(f, d, this.reading(f, d));
-			return this.onRows(level !== null ? this.alertColors[level] : d.color);
+			return level !== null ? this.alertOnRows(level) : this.onRows(d.color);
 		};
 		const past = (side: "hi" | "lo"): SeriesDraw | undefined =>
 			ordered.find((d) => {
@@ -1393,7 +1435,7 @@ export class SceneBuilder {
 			const x = Math.round(bucketX(f.plot, d.bins.j[at] as number));
 			const y = Math.round(yOf(map, value));
 			if (x < f.left || x >= f.right) continue;
-			this.rect("marks", x - 2, y - 2, 4, 4, `fill="${d.color}"`);
+			this.rect("marks", x - 2, y - 2, 4, 4, `fill="${this.dimUnlessLive(d, d.color)}"`);
 			if (!labelled) continue;
 			const text = `${kind} ${this.statOf(d, value)} in ${WINDOW_LABEL[f.window]}`;
 			const baseline = Math.min(PLOT_BOTTOM - 1, Math.max(map.top + 9, y + 4));
@@ -1493,7 +1535,7 @@ export class SceneBuilder {
 				// The other side of its edge line, for a label the rows' bands
 				// keep off its own side.
 				const alt = upward ? edgeY + SMALL_SIZE + 1 : edgeY - 2;
-				const name = draw.input.name || draw.input.key;
+				const name = readingNameOf(draw.input);
 				labels.push({ y, color, text: band.label, ...(band.label.startsWith(`${name} `) ? { name } : {}), ...(alt >= map.top + SMALL_SIZE && alt <= map.bottom ? { alt } : {}) });
 			}
 		}
@@ -1513,7 +1555,7 @@ export class SceneBuilder {
 		const left = Math.max(f.plot.x0, f.left) + PAD + indent;
 		const right = Math.min(f.plot.x1, f.right) - PAD;
 		const cap = Math.min(170, right - left);
-		const peers = f.input.series.map((s) => s.name || s.key);
+		const peers = f.input.series.map(readingNameOf);
 		const placed: TextPrim[] = [];
 		/** The label's best place on the row at baseline y: whole in the
 		 * first gap that holds it, else the longest cut. */
@@ -1591,7 +1633,7 @@ export class SceneBuilder {
 			sizing,
 			...(fallback.length === 0 ? {} : { fallback }),
 			unit: numeric && f.pane.overlays.unit ? m.unitText : "",
-			names: f.pane.overlays.legend ? nameRungs(d.input.name || d.input.key, peers) : []
+			names: f.pane.overlays.legend ? nameRungs(readingNameOf(d.input), peers) : []
 		};
 	}
 
@@ -1665,7 +1707,7 @@ export class SceneBuilder {
 		const scale = scaleOf(extentOf(d.bins), {}, d.unit, this.measure.fahrenheit);
 		if (scale === null || !(at.x1 > at.x0)) return;
 		const k = (at.x1 - at.x0) / (f.plot.x1 - f.plot.x0);
-		for (const line of linePrims(d.runs, f.plot, { lo: scale.lo, hi: scale.hi, top: at.y0, bottom: at.y1 }, d.color, 1.5, "marks", this.backing(1.5))) {
+		for (const line of linePrims(d.runs, f.plot, { lo: scale.lo, hi: scale.hi, top: at.y0, bottom: at.y1 }, this.dimUnlessLive(d, d.color), 1.5, "marks", this.backing(1.5), (ink) => this.dimUnlessLive(d, ink))) {
 			this.prims.push({ ...line, pts: line.pts.map((v, i) => (i % 2 === 0 ? snap(at.x0 + (v - f.plot.x0) * k) : v)) });
 		}
 	}
@@ -1673,7 +1715,7 @@ export class SceneBuilder {
 	/** A pane's reading names, which each reading's name rungs are
 	 * shortened against (their shared leading words go first). */
 	peerNames(draws: readonly SeriesDraw[]): string[] {
-		return draws.map((d) => d.input.name || d.input.key);
+		return draws.map((d) => readingNameOf(d.input));
 	}
 
 	/** Left of the graph: the pane's first dial slot shows every value. */
@@ -1804,7 +1846,7 @@ export class SceneBuilder {
 		const { bucketPx } = f.plot;
 		const buckets = Math.max(1, Math.floor((at.x1 - at.x0) / bucketPx));
 		const plot: PanePlot = { x0: at.x0, x1: at.x0 + buckets * bucketPx, bucketPx, buckets };
-		this.prims.push(...linePrims(lineRunsOf(binView(history, buckets, this.scratch), history, gapMode), plot, map, d.color, 1.5, "marks", this.backing(1.5)));
+		this.prims.push(...linePrims(lineRunsOf(binView(history, buckets, this.scratch), history, gapMode), plot, map, this.dimUnlessLive(d, d.color), 1.5, "marks", this.backing(1.5), (ink) => this.dimUnlessLive(d, ink)));
 	}
 
 	/**
@@ -1867,7 +1909,7 @@ export class SceneBuilder {
 		if (hiMap !== null && highlightDraw !== undefined) {
 			if (style === "area") {
 				// One fill paint per pane: each pane's area takes its own color.
-				const paint = this.look.halo ? this.paint(`a${f.index}`, highlightDraw.color, 0.3) : this.look.structure;
+				const paint = this.look.halo ? this.paint(`a${f.index}`, this.dimUnlessLive(highlightDraw, highlightDraw.color), 0.3) : this.look.structure;
 				this.prims.push(...areaPrims(highlightDraw.runs, f.plot, hiMap, paint));
 			}
 		}
@@ -1882,8 +1924,8 @@ export class SceneBuilder {
 			for (const d of [...b.draws.filter((x) => x !== main), ...(main === undefined ? [] : [main])]) {
 				const strong = style === "compare" || d === main;
 				const width = strong ? 2 : 1.5;
-				const color = strong ? d.color : mixToward(d.color, this.look.surface, 0.45);
-				this.prims.push(...linePrims(d.runs, f.plot, b.map, color, width, "marks", this.backing(width)));
+				const color = this.dimUnlessLive(d, strong ? d.color : mixToward(d.color, this.look.surface, 0.45));
+				this.prims.push(...linePrims(d.runs, f.plot, b.map, color, width, "marks", this.backing(width), (ink) => this.dimUnlessLive(d, ink)));
 			}
 		}
 		const base = drawable[0];
@@ -1920,7 +1962,8 @@ export class SceneBuilder {
 	 * one plain unit; with two units or a data unit each value carries its
 	 * own. Trend and Area keep the highlighted reading's value
 	 * large at the right while every name still fits beside it; otherwise
-	 * its legend value draws in its own color instead.
+	 * its legend value draws in its own color instead. While every reading
+	 * has stopped, one status word stands there for them all.
 	 */
 	legendRow(f: PaneFrame, rows: PaneFrame, draws: readonly SeriesDraw[], drawable: readonly SeriesDraw[], highlightDraw: SeriesDraw | undefined, unitCount: number): void {
 		const style = f.pane.style;
@@ -1930,6 +1973,7 @@ export class SceneBuilder {
 			return this.reading(f, d);
 		};
 		const values = new Map(drawable.map((d) => [d.index, valueOf(d)]));
+		const levelOf = (d: SeriesDraw): "warn" | "crit" | null => this.levelOf(f, d, values.get(d.index));
 		// A data unit picks its size step (k, M, G) per value, so each value
 		// carries its own unit word, always: a bare "2.00" beside "640" would
 		// read as the same step. Two units do too. One plain unit is shown
@@ -1955,9 +1999,19 @@ export class SceneBuilder {
 			this.rowText(limit, TOP_BASELINE, "end", LABEL_SIZE, 600, this.rowColors.unit, unitText);
 			return limit - widthOf(unitText, LABEL_SIZE, 600) - 8;
 		};
+		// A source that has stopped is one fact, not one for each reading: its
+		// word stands once, where the value stood, and steps down in a pane too
+		// narrow for it beside a name.
+		if (highlightDraw !== undefined && everyReadingStopped(draws.map((d) => d.input))) {
+			const gone = (d: SeriesDraw): string => (d.input.state === "missing" ? (statusWord(d.input, d.bins) as string) : "");
+			const leftAt = (wordSize: number, dry: boolean): number => this.currentValue(f, highlightDraw, undefined, "", VALUE_SIZE, dry, wordSize) - 10;
+			const wordSize = [LABEL_SIZE, ...ROW_STEPS].find((s) => this.legend(rows, draws, highlight, leftAt(s, true), gone, { dry: true })) ?? LABEL_SIZE;
+			this.legend(rows, draws, highlight, leftAt(wordSize, false), gone);
+			return;
+		}
 		// Compare's values share one scale, and its top end says the unit.
 		if (style === "compare") {
-			this.legend(rows, draws, highlight, f.right - PAD, shown);
+			this.legend(rows, draws, highlight, f.right - PAD, shown, { levelOf });
 			return;
 		}
 		const color = highlightDraw?.color ?? this.look.text.value;
@@ -1973,10 +2027,10 @@ export class SceneBuilder {
 		const valueLeft = this.currentValue(f, highlightDraw, value, color, VALUE_SIZE, true);
 		if (this.legend(rows, draws, highlight, valueLeft - 10, beside, { dry: true })) {
 			this.currentValue(f, highlightDraw, value, color);
-			this.legend(rows, draws, highlight, valueLeft - 10, beside);
+			this.legend(rows, draws, highlight, valueLeft - 10, beside, { levelOf });
 			return;
 		}
-		this.legend(rows, draws, highlight, unitWord(f.right - PAD), shown, { bright: highlight });
+		this.legend(rows, draws, highlight, unitWord(f.right - PAD), shown, { bright: highlight, levelOf });
 	}
 
 	/**
@@ -2138,7 +2192,7 @@ export class SceneBuilder {
 				const map: YMap = { lo: scale.held.lo, hi: scale.held.hi, top: plotTop, bottom: plotBottom };
 				if (ticks !== null) this.laneGrid(f, map, ticks);
 				this.bands(f, d, map);
-				this.prims.push(...linePrims(d.runs, f.plot, map, d.color, 2, "marks", this.backing(2)));
+				this.prims.push(...linePrims(d.runs, f.plot, map, this.dimUnlessLive(d, d.color), 2, "marks", this.backing(2), (ink) => this.dimUnlessLive(d, ink)));
 				this.hiddenTicks(f, d, plotBottom);
 			}
 			const headerY = laneTop + Math.ceil(TEXT_ASCENT * headerSize) + 1;
@@ -2150,7 +2204,7 @@ export class SceneBuilder {
 					const m = this.formatOf(d, live);
 					return f.pane.overlays.unit && m.unitText !== "" ? `${m.valueText} ${m.unitText}` : m.valueText;
 				})();
-				this.rowText(right, headerY, "end", headerSize, 700, d.input.state === "ok" && live !== undefined ? this.onRows(d.color) : t.unit, shown);
+				this.rowText(right, headerY, "end", headerSize, 700, d.input.state === "ok" && live !== undefined ? this.valueOnRows(f, d, live, d.color) : t.unit, shown);
 				right -= widthOf(shown, headerSize, 700) + 8;
 			}
 			if (ticks !== null && scale !== null) {
@@ -2183,12 +2237,14 @@ export class SceneBuilder {
 			// Each lane names its reading: a lane without its name would be an
 			// unlabelled axis.
 			const band = f.input.bands.find((b) => b.readingKey === d.input.key);
-			const name = d.input.name || d.input.key;
+			const name = readingNameOf(d.input);
 			const tail = noRoomOf(d) ? ` · ${noHistoryRoom()}` : "";
 			const room = Math.max(0, right - (f.left + PAD));
 			// A limit in the header is never cut: the name shortens by whole
 			// words beside it, then goes, then the limit gives way to the name.
-			const limited = band === undefined ? [] : [...nameRungs(name, this.peerNames(draws)).map((rung) => `${rung} (${band.label})${tail}`), `(${band.label})${tail}`];
+			// Beside a status word, which can be long, it shortens by whole words too.
+			const rungs = band === undefined && d.input.state === "ok" ? [] : nameRungs(name, this.peerNames(draws));
+			const limited = band === undefined ? rungs.map((rung) => `${rung}${tail}`) : [...rungs.map((rung) => `${rung} (${band.label})${tail}`), `(${band.label})${tail}`];
 			const label = limited.find((text) => widthOf(text, headerSize, 600) <= room) ?? fitText(`${name}${tail}`, headerSize, 600, room);
 			this.rowText(f.left + PAD, headerY, "start", headerSize, 600, i === highlight ? t.label : t.unit, label);
 		});
@@ -2297,7 +2353,7 @@ export class SceneBuilder {
 	heatLimits(f: PaneFrame, d: SeriesDraw, own: readonly AlertBand[], limits: string, upward: boolean, limit: number): void {
 		const t = this.rowColors;
 		const room = limit - (f.left + PAD);
-		const name = d.input.name || d.input.key;
+		const name = readingNameOf(d.input);
 		const bare = own.map((b) => `${b.level} ${bandNumber(upward ? b.from : b.to, d.unit, this.measureOf(d))}`).join(" · ");
 		const candidates: (readonly [string, number, string])[] = [];
 		// The name shortens by whole words beside its limits (never cut).
@@ -2391,9 +2447,11 @@ export class SceneBuilder {
 		return mixToward(this.look.text.label, this.look.surface, 0.6);
 	}
 
-	/** A stale reading draws dimmer than a live one. */
-	dimIfStale(d: SeriesDraw, color: string): string {
-		return d.input.state === "stale" ? mixToward(color, this.look.surface, 0.5) : color;
+	/** What a reading's history draws in: halfway to the background unless the
+	 * reading is live, so old data never looks alive, nor lights up again when
+	 * HWiNFO goes from stale to gone. */
+	dimUnlessLive(d: SeriesDraw, color: string): string {
+		return d.input.state === "ok" ? color : mixToward(color, this.look.surface, 0.5);
 	}
 
 	/**
@@ -2475,7 +2533,7 @@ export class SceneBuilder {
 	 * them which reading it is of how many, its unit and the group's source
 	 * ("5 of 32 · MHz · CPU [#0]: ..."; at home "max of 32 · ..."). */
 	groupReadout(f: PaneFrame, slot: PaneExtent, d: SeriesDraw, value: number | undefined, home: boolean, below: boolean, n: number, info: GroupPaneInfo, from: string): void {
-		const item = this.readoutItem(f, d, value, [d.input.name || d.input.key]);
+		const item = this.readoutItem(f, d, value, [readingNameOf(d.input)]);
 		const plan = planReadout([item], { x0: slot.x0, x1: slot.x1, y0: 0, y1: 86 }, { align: "right", names: f.pane.overlays.legend });
 		if (plan !== null) this.drawReadout(f, plan, [d], [item], [value], d.index);
 		const where = !home ? t("strip.group.position", { n: d.index + 1, total: n }) : below ? t("strip.group.lowest", { total: n }) : t("strip.group.highest", { total: n });
@@ -2591,11 +2649,11 @@ export class SceneBuilder {
 		for (const d of ordered) {
 			const main = d.index === lead;
 			const width = named || main ? 2 : 1;
-			const color = this.dimIfStale(d, named ? d.color : main ? highlight : d.color);
+			const color = this.dimUnlessLive(d, named ? d.color : main ? highlight : d.color);
 			// Muted lines stay out of the edge filter (base): on Outline and Tint
 			// a ringed hairline reads as a dark stroke, not as context.
 			const context = !named && !main;
-			this.prims.push(...linePrims(d.runs, f.plot, map, color, width, context ? "base" : "marks", context ? undefined : this.backing(width), (ink) => this.dimIfStale(d, ink)));
+			this.prims.push(...linePrims(d.runs, f.plot, map, color, width, context ? "base" : "marks", context ? undefined : this.backing(width), (ink) => this.dimUnlessLive(d, ink)));
 		}
 		this.cursorLine(f, top, GROUP_BOTTOM);
 		if (named && f.pane.overlays.legend) this.legend(f, draws, lead, f.right - PAD);
@@ -2639,15 +2697,15 @@ export class SceneBuilder {
 		const cellW = f.plot.bucketPx;
 		const testers = draws.map((d) => this.levelTester(f, d));
 		const levelAt = (d: SeriesDraw, v: number): "warn" | "crit" | null => (testers[d.index] as (value: number) => "warn" | "crit" | null)(v);
-		// One paint string per ramp step and alert level, stale or not. A
-		// stale row's ramp cells draw dimmer, never its alert cells: a dimmed
-		// alert color falls toward the ramp and the series colors.
+		// One paint string per ramp step and alert level, live or not. A row
+		// that is not live draws its ramp cells dimmer, never its alert cells:
+		// a dimmed alert color falls toward the ramp and the series colors.
 		const paints = new Map<string, string>();
 		const paintOf = (d: SeriesDraw, base: string, alert: boolean): string => {
-			const id = d.input.state === "stale" && !alert ? `s${base}` : base;
+			const id = d.input.state !== "ok" && !alert ? `s${base}` : base;
 			let p = paints.get(id);
 			if (p === undefined) {
-				p = `fill="${alert ? base : this.dimIfStale(d, base)}"`;
+				p = `fill="${alert ? base : this.dimUnlessLive(d, base)}"`;
 				paints.set(id, p);
 			}
 			return p;
@@ -2846,22 +2904,26 @@ export class SceneBuilder {
 			const e = extentOf(d.bins);
 			if (e !== null && w >= 3) {
 				const yTop = yOf(map, e.hi);
-				add(`fill="${this.dimIfStale(d, whisker)}"`, Math.round((col.x0 + col.x1) / 2) - 0.5, yTop, 1, Math.max(1, yOf(map, e.lo) - yTop));
+				add(`fill="${this.dimUnlessLive(d, whisker)}"`, Math.round((col.x0 + col.x1) / 2) - 0.5, yTop, 1, Math.max(1, yOf(map, e.lo) - yTop));
 			}
 			if (v === undefined) return;
 			const level = this.levelOf(f, d, v);
 			const k = Math.round(Math.min(1, Math.max(0, (v - scale.lo) / (scale.hi - scale.lo))) * (ramp.length - 1));
 			const color = level !== null ? this.alertColors[level] : i === lead ? highlight : (ramp[k] as string);
 			const y = yOf(map, v);
-			add(`fill="${this.dimIfStale(d, color)}" fill-opacity="${GROUP_BAR_OPACITY}"`, col.x0, y, w, Math.max(1, GROUP_BOTTOM - y));
+			add(`fill="${this.dimUnlessLive(d, color)}" fill-opacity="${GROUP_BAR_OPACITY}"`, col.x0, y, w, Math.max(1, GROUP_BOTTOM - y));
 		});
 		for (const [paint, rects] of fills) this.prims.push({ k: "cells", layer: "base", rects, paint });
 		const leadCol = cols[lead];
 		if (leadCol !== undefined) this.prims.push({ k: "cells", layer: "marks", rects: [leadCol.x0, GROUP_BOTTOM + 2, leadCol.x1 - leadCol.x0, 2], paint: `fill="${highlight}"` });
 		// Values above the bars: all of them when every one fits its column,
-		// else the highlighted reading's and the highest.
-		const texts = values.map((v, i) => (v === undefined ? "" : this.formatOf(draws[i] as SeriesDraw, v).valueText));
-		const everyFits = cols.every((c, i) => texts[i] === "" || widthOf(texts[i] as string, SMALL_SIZE, 700) <= c.x1 - c.x0 + 2);
+		// else the highlighted reading's and the highest. A number with its
+		// unit beside it asks for the widest the scale can print, so the
+		// labels never come and go as a reading crosses a size step.
+		const own = unitPerValue(this, f, draws);
+		const texts = values.map((v, i) => (v === undefined ? "" : valueWithUnit(this.formatOf(draws[i] as SeriesDraw, v), own)));
+		const widest = own ? widestWithUnit(this, draws, scale, SMALL_SIZE) : 0;
+		const everyFits = cols.every((c, i) => texts[i] === "" || (own ? widest : widthOf(texts[i] as string, SMALL_SIZE, 700)) <= c.x1 - c.x0 + 2);
 		let highest = -1;
 		values.forEach((v, i) => {
 			if (v !== undefined && (highest < 0 || v > (values[highest] as number))) highest = i;
@@ -2879,7 +2941,7 @@ export class SceneBuilder {
 			const y = Math.max(GROUP_TOP + 9, Math.round(yOf(map, v)) - 3);
 			const label = { x, y, anchor: "middle" as const, size: SMALL_SIZE, weight: 700 as const, text };
 			if (!this.clearOfText(label, paneStart, 1)) return;
-			this.inkText(x, y, "middle", SMALL_SIZE, 700, i === lead ? highlight : this.dimIfStale(d, t0.label), text);
+			this.inkText(x, y, "middle", SMALL_SIZE, 700, i === lead ? highlight : this.dimUnlessLive(d, t0.label), text);
 		});
 		// The scale's labels in the gutter, the unit once above them.
 		if (ticks !== null) {
@@ -3002,7 +3064,7 @@ export class SceneBuilder {
 			run.median.push(x, yOf(map, m));
 		}
 		flush();
-		if (leadDraw !== undefined) this.prims.push(...linePrims(leadDraw.runs, f.plot, map, this.dimIfStale(leadDraw, highlight), 2, "marks", this.backing(2), (ink) => this.dimIfStale(leadDraw, ink)));
+		if (leadDraw !== undefined) this.prims.push(...linePrims(leadDraw.runs, f.plot, map, this.dimUnlessLive(leadDraw, highlight), 2, "marks", this.backing(2), (ink) => this.dimUnlessLive(leadDraw, ink)));
 		this.cursorLine(f, top, GROUP_BOTTOM);
 	}
 }
@@ -3164,6 +3226,7 @@ export function buildStripScene(input: StripSceneInput): LogicalScene {
 	buildScratch.reset();
 	const b = new SceneBuilder(look, measure, input.alertColors, buildScratch);
 	b.formats = config.readingFormats;
+	b.oneLineUnits = input.oneLineUnits === true;
 	b.screenRow = input.screens !== undefined && input.screens.count >= 2 && config.layout === "whole";
 	if (look.background === "glass") {
 		b.paint("p", input.palette.bg, GLASS_OPACITY);
@@ -3485,9 +3548,9 @@ function bandNumber(value: number, unit: string, measure: MeasureOptions): strin
 /** The measure the strip's limits of one reading print with: the strip's
  * Decimals, °F and Data units, and the reading's own unit and decimals
  * when `formats` (the strip's readingFormats) holds them (issue #59). */
-function limitMeasure(measure: { readonly fahrenheit: boolean; readonly decimals: MeasureOptions["decimals"]; readonly dataUnits?: DataUnitsPref }, formats: unknown, key: string, unit: string): MeasureOptions {
+function limitMeasure(measure: { readonly fahrenheit: boolean; readonly decimals: MeasureOptions["decimals"]; readonly dataUnits?: DataUnitsPref }, formats: unknown, s: Pick<StripSeriesInput, "key" | "linkedKeys">, unit: string): MeasureOptions {
 	const base: MeasureOptions = { decimals: measure.decimals, fahrenheit: measure.fahrenheit, dataUnits: measure.dataUnits ?? "decimal" };
-	return formats === undefined ? base : measureFor(base, formats, { key, unit });
+	return formats === undefined ? base : measureFor(base, formats, { key: s.key, linkedKeys: s.linkedKeys, unit });
 }
 
 /**
@@ -3511,8 +3574,8 @@ export function stripBandsFor(pane: StripPaneV1, series: readonly StripSeriesInp
 		if (limits === null) continue;
 		const displayUnit = convertUnit(0, unit, measure.fahrenheit).unit;
 		const data = isDataUnit(unit);
-		const own = limitMeasure(measure, formats, s.key, unit);
-		const label = (level: "warn" | "crit", value: number): string => `${named ? `${s.name || s.key} ` : ""}${level} ${bandNumber(value, unit, own)}${data || displayUnit === "" ? "" : ` ${displayUnit}`}`;
+		const own = limitMeasure(measure, formats, s, unit);
+		const label = (level: "warn" | "crit", value: number): string => `${named ? `${readingNameOf(s)} ` : ""}${level} ${bandNumber(value, unit, own)}${data || displayUnit === "" ? "" : ` ${displayUnit}`}`;
 		const { warn, crit } = limits;
 		if (!band.below) {
 			if (warn !== undefined && (crit === undefined || warn < crit)) out.push({ level: "warn", from: warn, to: crit ?? Number.POSITIVE_INFINITY, readingKey: band.key, label: label("warn", warn), source: "strip" });
@@ -3541,7 +3604,7 @@ function groupBandsFor(pane: StripPaneV1, series: readonly StripSeriesInput[], m
 		const shown = stampedLimits(limits, unit, measure.fahrenheit);
 		if (shown === null) continue;
 		const displayUnit = convertUnit(0, unit, measure.fahrenheit).unit;
-		const own = limitMeasure(measure, formats, s.key, unit);
+		const own = limitMeasure(measure, formats, s, unit);
 		const label = (level: "warn" | "crit", value: number): string => `${level} ${bandNumber(value, unit, own)}${isDataUnit(unit) || displayUnit === "" ? "" : ` ${displayUnit}`}`;
 		const { warn, crit } = shown;
 		if (!limits.below) {

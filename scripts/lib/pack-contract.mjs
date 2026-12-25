@@ -55,6 +55,7 @@ export const SHIPPED_MEMBERS = Object.freeze([
 	"ui/pi-command.js",
 	"ui/pi-common.js",
 	"ui/pi-control.js",
+	"ui/pi-guide.js",
 	"ui/pi-links.js",
 	"ui/pi-model.js",
 	"ui/pi-shell.js",

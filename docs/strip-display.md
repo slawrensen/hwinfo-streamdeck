@@ -38,7 +38,7 @@ The list's first words, **Screens for this PC**, are a dropdown. **One reading o
 - **CPU and GPU**: Compare of the two temperatures, when they share one unit.
 - **Cooling**: a meter per fan or pump, or Group **Now** when they outnumber the dials.
 - **Core clocks**: Group **Rows** of each core's clock, with four or more cores.
-- **Every temperature**: Ambient of every °C reading.
+- **Every temperature**: Ambient of every temperature, in °C or °F as HWiNFO reports them.
 
 Each row of the list is one line. A row too long for the panel is cut short, and hovering it shows the whole row.
 
@@ -71,7 +71,7 @@ On a running Equal split, **Fill both halves** at the end of the line under the 
 | [**Meters**](#meters-and-events) | One per dial | Current values in large digits, each with a bar against its limits. |
 | [**Events**](#meters-and-events) | 1 to 4, Yes/No or with alert bands | When a Yes/No reading said Yes or a reading passed a limit. |
 
-<a class="image-link" data-image-viewer href="{{ '/assets/img/strip-graphs-1.8.png' | relative_url }}" aria-label="Enlarge image"><img src="{{ '/assets/img/strip-graphs-1.8.png' | relative_url }}" width="1920" height="2536" loading="lazy" decoding="async" alt="Eleven whole Stream Deck + XL strips, one under the other, each named: Trend with two temperature lines; Area with one filled line; Compare with three temperatures on one scale; Lanes with a temperature, a load and a power reading in three lanes; Heat as colored time bins with an amber cap where the reading passed its warn limit; Group with one large value and eight thin lines; Group in its Tiles view with sixteen small graphs; Ambient as many colored lines; Meters with six large values and bars; Events with amber bars where a Yes/No reading said Yes; and an Equal split with a Liquid meter of CPU usage in one half and memory usage in the other."></a>
+<a class="image-link" data-image-viewer href="{{ '/assets/img/strip-graphs-1.8.png' | relative_url }}" aria-label="Enlarge image"><img src="{{ '/assets/img/strip-graphs-1.8.png' | relative_url }}" width="1920" height="2536" loading="lazy" decoding="async" alt="Eleven whole Stream Deck + XL strips, one under the other, each named: Trend with two temperature lines; Area with one filled line; Compare with three temperatures on one scale; Lanes with a temperature, a load and a power reading in three lanes; Heat as colored time bins with an amber cap where the reading passed its warn limit; Group with one large value and eight thin lines; Group in its Tiles view with sixteen small graphs; Ambient as many colored lines; Meters with six large values and bars; Events with amber bars where a Yes/No reading said Yes; and an Equal split with a Liquid meter of CPU usage in one half and RAM usage in the other."></a>
 
 *On the Void theme. The last row is an [Equal split](#equal-split-pairs).*
 
@@ -94,13 +94,15 @@ Readings in more than one unit on a Trend, Area or Compare graph draw in stacked
 - **Large values on the left**: the first dial slot shows the values, and the graph takes the rest of the width.
 - **Large values only**: no graph, so the **Graph** list goes while it is on. Up to two readings per dial slot draw, spread across the pane. With **Time span** on, each has a line of its window beside its number where the cell leaves room, otherwise under it.
 
-A value that is stale, missing or not a number shows that word instead of digits. A value inside an alert band takes the alert color.
+A value that is stale, missing or not a number shows that word instead of digits.
 
 ### Show on the graph, bands and looks
 
 **Show on the graph** turns the current value, min and max, the unit, the names, the time span and **Scale and grid** on or off. **Scale and grid** adds round value ticks, time ticks, gridlines and the window's highest and lowest reading. A box the graph draws nothing for is hidden.
 
-**Alert bands** shade a warn and a critical range behind one reading, up to four per graph. Each band is drawn only against the reading it names.
+**Alert bands** shade a warn and a critical range behind one reading, up to four per graph. Each band is drawn only against the reading it names, and that reading's current value takes the band's color while it is inside.
+
+When HWiNFO stops updating, the lines and range marks fade and the graph says **stale**, or **Age unknown** on the Gadget source; with HWiNFO closed it says **unavailable**. A reading HWiNFO no longer lists is named by its last known name or its kind (**Temperature not found**), and the settings of the strip's dials offer [another to show in its place](data-sources.md#replace-a-reading-hwinfo-no-longer-lists).
 
 **Background** and **Words in the accent color** work as on a single dial ([Transparent background](sensor-dial.md#transparent-background)), set under **Display**. A new strip follows **Advanced → Shared defaults → Background**.
 
@@ -111,14 +113,14 @@ A value that is stale, missing or not a number shows that word instead of digits
 - **The folder of a ticked reading**: every reading of that HWiNFO sensor.
 - **Readings matching a filter**: the [detail filter](sensor-details.md#filter-patterns), over the sensor name and reading label together.
 - **A custom list**: the readings you tick, up to 128.
-- **Every reading in a unit**: every reading in the unit picked in **Unit**.
+- **Every reading in a unit**: every reading in the unit picked in **Unit**. °C and °F count as one: the graph takes the temperatures in whichever of the two HWiNFO reports.
 
 A Group draws one unit, the one with the most readings, and says how many it left out (**8 in other units left out**). It draws at most 32 and says so (**32 of 48 shown**). A reading HWiNFO stops listing keeps its place and counts as **not found**.
 
 **View** sets how they draw. **Auto** draws a named line each up to 4 readings, a highlighted line over muted lines for 5 to 8, and **Rows** from 9. It never picks **Tiles**.
 
 - **Rows**: a row per reading, time across, on one color scale. A row past a limit has a short bar at its left end, twice as wide for critical.
-- **Now**: a bar per reading up to its current value, with limits as lines across. Use it to spot one core below the rest.
+- **Now**: a bar per reading up to its current value, with limits as lines across. Use it to spot one core below the rest. Each bar has its number where every number fits, sizes and rates with their unit; otherwise only the highest and the highlighted one do.
 - **Spread**: the group's lowest to highest reading at each moment as a band, with its median and the highlighted reading as lines.
 - [**Tiles**](#tiles): a small history graph per reading.
 
@@ -140,15 +142,15 @@ Readings HWiNFO labels by core and thread (**Core 3 T1 Usage**) take a column pe
 | Bar along the bottom and an outline | Past a limit from **Alert bands**: 3 px tall for warn, 6 px for critical |
 | Dashed and empty | A reading HWiNFO no longer lists |
 
-Words are placed by tile size, labels, dial edges and the scale's widest number, not by the value. A narrow tile shrinks its value, then drops its name, then its value.
+Words are placed by tile size, labels, dial edges and the scale's widest number, not by the value. A narrow tile shrinks its value, then drops its name, then its value. Memory sizes and transfer rates carry their unit beside each number, or under it in a narrow tile, because each picks its own (453 MB beside 14.9 GB); readings all fixed to one unit keep one word at the bottom.
 
 ## Ambient
 
 **Ambient** draws up to 48 readings, each as a colored line on its own range, with no numbers or scale, so any units can share it. Red-orange is near a reading's highest in the window, through yellow, green and cyan to violet near its lowest.
 
-**Readings from** takes the same choices as Group, and defaults to **Every reading in a unit** in °C. Yes/No readings and readings with no value are left out.
+**Readings from** takes the same choices as Group, and defaults to **Every reading in a unit** in °C, which takes °F when HWiNFO reports that. Yes/No readings and readings with no value are left out.
 
-When HWiNFO stops updating the lines dim and the strip says **stale**. It takes history from up to 384 KiB of the Group share (48 readings of 5 or 15 minutes). **Show on the graph**, scale ends and alert bands do not apply. A turn changes the window; a push or touch does nothing.
+When HWiNFO stops updating the lines dim and the strip says **stale**, or **Age unknown** on the Gadget source. It takes history from up to 384 KiB of the Group share (48 readings of 5 or 15 minutes). **Show on the graph**, scale ends and alert bands do not apply. A turn changes the window; a push or touch does nothing.
 
 ## Meters and Events
 
@@ -205,7 +207,7 @@ On a Trend, Area or Heat graph of one reading, with no **Scale from** or **Scale
 
 On a **Group** graph a turn picks the reading (past the first, back to the group's highest) and a pressed turn does what a turn does above. A touch on Rows or Now highlights the reading under your finger, and on the first dial slot goes back to the group's highest. A long touch goes back to the group's highest, and to live. On **Tiles** a touch on any dial inspects, a long touch clears the highlight, and a turn past the first reading leaves nothing highlighted.
 
-On a meter, on an Events legend or on large values, a touch inspects the newest moment. Inspecting freezes only the view: the plugin keeps recording, and the strip shows **PAUSED**.
+On a meter, on an Events legend or on large values, a touch inspects the newest moment. On **Meters** and **Ambient** a pressed turn does nothing. Inspecting freezes only the view: the plugin keeps recording, and the strip shows **PAUSED**.
 
 The dial's own gestures, auto cycle, alerts and Link ID wait while it is in a strip. [HWiNFO Control](controls.md) keys reach a strip with the **Strip** commands, by its **Strip Link ID**, which starts as the Link ID of the dial that made the strip.
 
@@ -225,13 +227,30 @@ A row of circles under the layout choice shows the deck's dials while you make a
 
 A missing dial (taken off the deck, hidden by a dial stack, or on another page) leaves a gap, and the slice next to it says **Dial 3 missing**. The strip draws in full when the dial comes back. A strip comes back by itself when its deck reconnects; a dial removed while the deck was away stays missing. A strip set up for a + XL does not draw on a +, and the other way round: **Use this deck's dials** sets it up for the deck it is on.
 
-Choose **Independent dials** on a dial in a strip and that dial leaves at once; the rest of the strip keeps running and shows the gap. Its panel then offers **Rejoin** and **Every dial leaves** (**Restore the strip** once no other dial is in it). **Rejoin** or **Restore the strip** brings back the newest setup any of its dials holds. A dial off screen when every dial leaves is not changed: the panel says how many, and it comes back in the strip when it shows again.
+Choose **Independent dials** on a dial in a strip and that dial leaves at once; the rest of the strip keeps running and shows the gap. Its panel then says **Dial 3 left the strip** and offers **Rejoin** and **Every dial leaves** (**Restore the strip** once no other dial is in it). Choosing **Whole strip** or **Equal split** there rejoins too. While other dials are still in the strip a dial left, no new strip is made on that dial. **Rejoin** or **Restore the strip** brings back the newest setup any of its dials holds. A dial off screen when every dial leaves is not changed: the panel says how many, and it comes back in the strip when it shows again.
 
 ## Copies and other decks
 
-Each dial carries a full copy of the strip's setup, so a strip travels with an exported or copied profile. A copy on another deck, or a second copy on the same deck, is a separate strip. A dial that receives a different copy asks: **Keep the strip's setup** or **Use this dial's copy**.
+Each dial carries a full copy of the strip's setup, so a strip travels with an exported or copied profile. A copy on another deck is a separate strip. A dial that receives a newer copy of its strip, or a copy of another strip, asks: **Keep the strip's setup** or **Use this dial's copy**.
 
-One case does not work this way yet. A Sensor Dial copied from a second copy of the profile and pasted onto the page that shows the strip can bring that copy's setup to the whole strip without asking. Nothing is saved until you next change the strip's settings: remove the pasted dial before that, and the strip draws its own setup again. If the pasted copy keeps its own **Background** or **Words in the accent color** from before your last **Use it everywhere**, the strip saves the pasted setup as soon as the dial appears, and removing the dial does not undo it.
+Since 1.9 the plugin also asks in the case 1.8 listed as a gap: a Sensor Dial copied from a second copy of the profile, where the strip was changed later, and pasted beside the strip's dials on their page. The strip keeps its setup and shows **Pasted strip setup differs, see dial settings**, and the pasted dial draws its own face until you choose in its settings. **Keep the strip's setup** drops the pasted copy and leaves an independent dial you can add to the strip. **Use this dial's copy** brings the pasted setup to every dial of the strip. About a second after the dial appears I save the pasted copy apart in that dial's own settings, so the question is still there after a restart. The strip's other dials are not written.
+
+The check is best effort, because the Stream Deck app does not say where a dial's settings came from. The plugin asks only when it saw the strip standing on screen before the dial arrived and still sees one of those dials about a second later, or when a change made in a dial's settings inside that second settles the question sooner. Whenever it cannot tell a pasted dial from one of the strip's own, the strip's dials on screen go by revision, as they did in 1.8.0. That includes, among the cases I know:
+
+- a dial pasted while the strip's page is not on screen or has just come up, or while the plugin is not running;
+- a dial pasted over the strip's only dial on screen;
+- a paste followed within about a second, with no change in a dial's settings in between, by a plugin restart, a deck disconnect or a switch to another page or profile.
+
+When a pasted copy is taken that way, removing the pasted dial before your next change to the strip (under **Strip**, or under **Theme** or **Display** on one of its dials) or your next **Use it everywhere** lets the strip draw its own setup again, unless the plugin has already saved the pasted setup. It can do that without an edit when the copy keeps its own **Background** or **Words in the accent color** from before your last **Use it everywhere**.
+
+The check can also ask about a dial that was not pasted, where 1.8.0 never asked:
+
+- a dial of the strip that the plugin sees for the first time since it started, more than a second after the others, holding a newer setup than they do (a dial stack turned to its strip face after a restart, for example). Each such dial asks for itself, and its other layout choices wait until you answer. **Use this dial's copy** brings its setup to the strip. **Keep the strip's setup** drops that dial's copy and leaves the dial out of the strip until you add it again.
+- the dials of a page or profile you switch to, when that page shows a newer copy of the strip, the plugin has not shown it since it started, and the app reports the old page gone more than a second after it shows the new one. I have not seen which order or timing the app uses.
+
+Two smaller things. A pasted copy with a lower revision than the strip's dials on screen joins the strip and takes its setup at the next edit. A pasted dial that had left its strip shows **Rejoin**, and **Rejoin** brings the newest setup any of its dials on screen holds.
+
+The code's own statement of the rule is the header of `src/strip/registry.ts`. I ran these cases on a simulated deck only, and the one second is a chosen figure, not a measurement of a real page.
 
 ## Limits
 

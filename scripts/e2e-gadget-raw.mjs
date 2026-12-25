@@ -30,6 +30,11 @@ let socket;
 let plugin;
 let exit;
 const send = (message) => socket.send(JSON.stringify(message));
+/** The shared settings, with the given Data source. */
+const shared = (source) => ({ source, pollIntervalMs: "250", readingLinks: [
+	{ sharedMemory: reading, gadget: "g:Raw fixture:Temperature", unit: "°C", sensorType: 1 },
+	{ sharedMemory: booleanReading, gadget: "g:Boolean fixture:Thermal Throttling", unit: "Yes/No", sensorType: 8 }
+] });
 const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
 await once(server, "listening");
 const port = server.address().port;
@@ -40,10 +45,7 @@ server.on("connection", (ws) => {
 		const svg = decodeSvg(message.event === "setImage" ? message.payload?.image : message.payload?.canvas);
 		traffic.push({ ...message, svg });
 		fs.appendFileSync(path.join(output, "traffic.jsonl"), JSON.stringify(message) + "\n");
-		if (message.event === "getGlobalSettings") send({ event: "didReceiveGlobalSettings", payload: { settings: { source: "gadget", pollIntervalMs: "250", readingLinks: [
-			{ sharedMemory: reading, gadget: "g:Raw fixture:Temperature", unit: "°C", sensorType: 1 },
-			{ sharedMemory: booleanReading, gadget: "g:Boolean fixture:Thermal Throttling", unit: "Yes/No", sensorType: 8 }
-		] } } });
+		if (message.event === "getGlobalSettings") send({ event: "didReceiveGlobalSettings", id: message.id, payload: { settings: shared("gadget") } });
 		if (message.event === "registerPlugin") {
 			for (const row of actions) send({ event: "willAppear", action: `com.lawrensen.hwinfo.${row.action}`, context: row.context, device: row.device, payload: { settings: row.settings, controller: row.controller, coordinates: { column: row.column, row: 0 }, isInMultiAction: false } });
 		}
@@ -102,6 +104,22 @@ try {
 		fs.writeFileSync(path.join(output, `${context}.svg`), svg);
 	}
 	assert.ok(hasValue("52")(frames(0, "healthy").at(-1)), "healthy neighbor stays available through malformed data, contradictory booleans and recovery");
+	// Data source is obeyed, not only stored. This host has no Shared Memory,
+	// so Auto would go on reading Gadget: with Shared Memory only, a value
+	// written now must not reach the key (which holds its last one), and it
+	// does once the source is Gadget again.
+	const forcedStart = traffic.length;
+	send({ event: "didReceiveGlobalSettings", payload: { settings: shared("shared-memory") } });
+	await sleep(600);
+	write("Value900", "53 W"); write("ValueRaw900", "53");
+	await sleep(1500); // six reads at 250 ms
+	assert.ok(!frames(forcedStart, "healthy").some(hasValue("53")), "Data source set to Shared Memory only never reads Gadget");
+	console.log("PASS Data source set to Shared Memory only never reads Gadget");
+	const backStart = traffic.length;
+	send({ event: "didReceiveGlobalSettings", payload: { settings: shared("gadget") } });
+	await sleep(600);
+	write("Value900", "54 W"); write("ValueRaw900", "54");
+	await expect(backStart, "healthy", hasValue("54"), "Data source set back to Gadget reads it again");
 	console.log("GADGET RAW E2E: ALL CHECKS PASSED");
 } finally {
 	if (plugin && plugin.exitCode === null) plugin.kill();

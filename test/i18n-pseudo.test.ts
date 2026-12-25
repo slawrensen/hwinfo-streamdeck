@@ -4,8 +4,8 @@
  * dial and strip renderers. A line must either draw whole or be cut with an
  * ellipsis by the renderer's own fit (truncation by design); no line may
  * draw past the face. Where a face does not fit text at all, the test
- * records it: under the Segoe UI face font the key status lines have a
- * fixed size, and a dial status face's title and value line are cut by
+ * records it: under the Segoe UI face font the first status line on a key
+ * has a fixed size, and a dial status face's title and value line are cut by
  * character count, so a language longer than English runs off the face
  * there. (Tahoma's dial value line is cut by count too, but every pseudo
  * string fits it.) English fits; closing those gaps is
@@ -108,7 +108,7 @@ describe("pseudo-locale through the renderers", () => {
 			});
 		const runOff = keyFaces().filter(([, face]) => over(face)).map(([name]) => name);
 		// The gap a new language must close first (docs/localization.md):
-		// Segoe UI draws status lines at a fixed 19 and 13 px with no fit.
+		// Segoe UI draws the first status line at a fixed 19 px with no fit.
 		assert.ok(runOff.length > 0, "the Segoe UI status lines now fit: update docs/localization.md and this record");
 		// English fits today, so no shipped face is affected.
 		setTranslator(null);

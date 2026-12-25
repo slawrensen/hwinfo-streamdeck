@@ -8,6 +8,8 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
 
 import type { HistoryStore } from "../src/history/store";
+import { GadgetRegistryProvider } from "../src/hwinfo/gadget-registry";
+import { SharedMemoryProvider } from "../src/hwinfo/provider";
 import { HwinfoError, SensorType, type Reading, type SensorSnapshot } from "../src/hwinfo/types";
 import { BUSY_RETRIES, BUSY_RETRY_MS, poller } from "../src/poller";
 import { renderDialTwoRow } from "../src/ui/dial-renderer";
@@ -17,7 +19,7 @@ import { loadThemes, resolvePalette } from "../src/ui/themes";
 const KEY = "a1:0:7";
 
 type Provider = { source: "shared-memory" | "gadget"; read(): SensorSnapshot | null; close(): void };
-type Subject = Pick<typeof poller, "getStatus" | "setIntervalMs" | "setSourceMode" | "setReadingLinks" | "noteWake" | "subscribeSeries" | "getSeries"> & {
+type Subject = Pick<typeof poller, "getStatus" | "isHolding" | "setIntervalMs" | "setSourceMode" | "setReadingLinks" | "noteWake" | "subscribeSeries" | "getSeries"> & {
 	readonly history: HistoryStore;
 	openProvider(): Provider;
 	tick(polling?: boolean): void;
@@ -409,5 +411,373 @@ describe("poller feeds history after the staleness decision", () => {
 		assert.equal(opened, 2);
 		assert.equal(subject.history.revision, revision);
 		assert.equal(viewOf(subject).cols.n, 1);
+	});
+});
+
+// A Gadget scan runs on the plugin's one thread and grows with the square of
+// the ticked list (PERF.md 2026-09-20: about 5 ms at 39 readings, 40 ms at
+// 200, 150 ms at 554, 380 ms at 1,000). The rule: on Gadget the next read
+// starts no sooner than ten times what the last attempt took, failed ones
+// included, so reading takes about a tenth of the thread at most. Every
+// expected time below is that sentence applied to the timer's own ticks; a
+// read here "takes" time by moving the pinned clock, as a blocked thread does.
+describe("a slow Gadget scan rests before the next one", () => {
+	afterEach(() => mock.restoreAll());
+
+	/** Timer ticks every `everyMs` from 100 s for `forMs`, as setInterval
+	 * delivers them: one that falls due while a read still blocks the
+	 * thread runs as soon as it ends. */
+	function timerTicks(subject: Subject, everyMs: number, forMs: number): number {
+		let ticks = 0;
+		for (let at = 100_000; at <= 100_000 + forMs; at += everyMs) {
+			mono = Math.max(mono, at);
+			subject.tick(true);
+			ticks++;
+		}
+		return ticks;
+	}
+
+	/** A Gadget source that sees a change on every scan; `scanMs` is how
+	 * long the next scan holds the thread. A scan `skipped` names (the
+	 * first is 1) is withheld, as one that met a rewrite is: it holds the
+	 * thread as long and says nothing. */
+	function gadget(scanMs: () => number, skipped: (scan: number) => boolean = () => false): { subject: Subject; starts: number[]; busyMs(): number } {
+		const starts: number[] = [];
+		let busy = 0;
+		let revision = 0;
+		const subject = fixture(() => {
+			const took = scanMs();
+			starts.push(mono);
+			mono += took;
+			busy += took;
+			if (skipped(starts.length)) return null;
+			revision++;
+			return snapshot(1_700_000_000 + revision, [reading(40 + revision)], { freshnessRevision: revision });
+		}, "gadget");
+		subject.setSourceMode("gadget");
+		return { subject, starts, busyMs: () => busy };
+	}
+	const from100s = (starts: readonly number[]): number[] => starts.map((at) => at - 100_000);
+
+	it("554 readings (a 153 ms scan), Read every 1 s: a read every second tick, and under a tenth of the thread", () => {
+		const g = gadget(() => 153);
+		timerTicks(g.subject, 1000, 10_000);
+		assert.deepEqual(from100s(g.starts), [0, 2000, 4000, 6000, 8000, 10_000], "1,530 ms must pass after each start: the 1 s tick waits, the 2 s tick reads");
+		assert.ok((g.busyMs() - 153) / 10_000 <= 0.1, `${g.busyMs() - 153} ms of scans in 10 s`);
+	});
+
+	it("554 readings (a 163 ms scan), Read every 250 ms: a read every seventh tick instead of every tick", () => {
+		const g = gadget(() => 163);
+		timerTicks(g.subject, 250, 10_000);
+		assert.deepEqual(from100s(g.starts), [0, 1750, 3500, 5250, 7000, 8750], "1,630 ms must pass after each start");
+		assert.ok(g.busyMs() / 10_250 <= 0.1, `${g.busyMs()} ms of scans in 10.25 s`);
+	});
+
+	for (const [rows, scanMs, everyMs] of [[39, 8, 1000], [200, 39, 1000], [39, 8, 250]] as const) {
+		it(`counterexample: ${rows} readings (a ${scanMs} ms scan), Read every ${everyMs} ms: every tick still reads`, () => {
+			const g = gadget(() => scanMs);
+			const ticks = timerTicks(g.subject, everyMs, 10_000);
+			assert.equal(g.starts.length, ticks);
+		});
+	}
+
+	it("counterexample: the rest follows the last scan, so a list that gets short again reads on every tick again", () => {
+		let scanMs = 153;
+		const g = gadget(() => scanMs);
+		timerTicks(g.subject, 1000, 4000);
+		assert.deepEqual(from100s(g.starts), [0, 2000, 4000]);
+		scanMs = 8;
+		mono = 106_000;
+		g.subject.tick(true);
+		for (const at of [107_000, 108_000, 109_000]) {
+			mono = at;
+			g.subject.tick(true);
+		}
+		assert.deepEqual(from100s(g.starts).slice(3), [6000, 7000, 8000, 9000]);
+	});
+
+	it("a tick inside the rest still tells every consumer, with the values it has, and cuts no Trend line", () => {
+		const g = gadget(() => 153);
+		const seen: string[] = [];
+		g.subject.on("tick", () => seen.push(g.subject.getStatus().state));
+		const ticks = timerTicks(g.subject, 1000, 10_000);
+		assert.deepEqual(seen, Array.from({ length: ticks }, () => "ok"), "alert waits and faces are stepped on every tick, as before");
+		const view = viewOf(g.subject, 110_500);
+		assert.deepEqual(view.segments.map((s) => [s.open, s.endReason ?? null]), [[true, null]], "one unbroken run");
+		assert.equal(view.cols.n, 6, "one sample per scan, none for a tick that read nothing");
+	});
+
+	it("a scan slow enough to rest past the 5 s tick-gap limit (600 ms) still draws one unbroken Trend line", () => {
+		const g = gadget(() => 600);
+		timerTicks(g.subject, 1000, 30_000);
+		assert.deepEqual(from100s(g.starts), [0, 6000, 12_000, 18_000, 24_000, 30_000]);
+		const view = viewOf(g.subject, 131_000);
+		assert.deepEqual(view.segments.map((s) => [s.open, s.endReason ?? null]), [[true, null]], "a rest is not a sleep: the run stays open across it");
+		assert.equal(view.cols.n, 6);
+	});
+
+	// What a scan took is read off a clock that keeps running while the PC
+	// sleeps or the thread is held up, so a scan caught that way did not cost
+	// what the clock says. The rule: no rest is longer than 10 s. That is
+	// under the 15 s after which Gadget values nobody rewrote are called not
+	// updating, and above what a real list needs: the key holds 1,024
+	// readings at most, and 1,000 scan in 380 ms, a rest of 3.8 s.
+	it("the PC sleeps for 8 h inside one scan: the next tick reads, and values HWiNFO stopped writing are not updating 15 s later", () => {
+		let scanMs = 153;
+		let writing = true;
+		let revision = 0;
+		const starts: number[] = [];
+		const subject = fixture(() => {
+			starts.push(mono);
+			mono += scanMs;
+			if (writing) revision++;
+			return snapshot(1_700_000_000 + revision, [reading(40 + revision)], { freshnessRevision: revision });
+		}, "gadget");
+		subject.setSourceMode("gadget");
+		timerTicks(subject, 1000, 4000);
+		// The lid closes while the scan at 6 s runs. It returns 8 h later
+		// with what HWiNFO wrote before the sleep, and HWiNFO writes
+		// nothing after it.
+		scanMs = 8 * 3_600_000;
+		mono = 106_000;
+		subject.tick(true);
+		assert.equal(subject.getStatus().state, "ok", "precondition: that scan saw a change");
+		writing = false;
+		scanMs = 153;
+		const resumed = mono;
+		const scansBefore = starts.length;
+		const states: string[] = [];
+		for (let second = 1; second <= 17; second++) {
+			mono = resumed + second * 1000;
+			subject.tick(true);
+			states.push(subject.getStatus().state);
+		}
+		assert.equal((starts[scansBefore] ?? Number.NaN) - resumed, 1000, "the first tick after the resume reads: 80 h of rest was never owed");
+		// Scans start 1, 3, 5 ... s after the resume (a 153 ms scan rests
+		// 1.53 s). The one that starts at 15 s is the first to end more than
+		// 15 s after the last change.
+		assert.equal(states.indexOf("stale") + 1, 15, "ok through 14 s, not updating from the scan at 15 s");
+	});
+
+	it("a scan held up for 5 s: the next one starts 10 s after it began, not 50 s", () => {
+		let scanMs = 153;
+		const g = gadget(() => scanMs);
+		mono = 100_000;
+		g.subject.tick(true);
+		scanMs = 5000;
+		mono = 102_000;
+		g.subject.tick(true);
+		scanMs = 153;
+		for (let at = 107_000; at <= 114_000; at += 1000) {
+			mono = at;
+			g.subject.tick(true);
+		}
+		assert.deepEqual(from100s(g.starts), [0, 2000, 12_000, 14_000], "held up from 2 s to 7 s; the rest ends at 12 s");
+	});
+
+	it("counterexample: the slowest list measured (1,000 readings, a 380 ms scan) keeps its whole 3.8 s rest", () => {
+		const g = gadget(() => 380);
+		timerTicks(g.subject, 1000, 12_000);
+		assert.deepEqual(from100s(g.starts), [0, 4000, 8000, 12_000]);
+	});
+
+	// A skipped scan says nothing about any reading. What it cost is judged
+	// by the samples on either side of it: up to the larger of 5 s and 2.5
+	// scheduled reads apart, the Recent samples stay and the Trend line
+	// carries on (a brief gap). A resting list is read on the first tick
+	// after its rest, so its reads are scheduled up to Read every plus the
+	// rest apart, and that is the interval the rule must count: with Read
+	// every alone, a rest of 2 s or more put one skipped scan past 5 s.
+	// HWiNFO's own key skipped 1 scan in 120 (PERF.md 2026-09-20). Each
+	// scan below reads the next value up from 41.
+	describe("a skipped scan on a resting list is judged by how far apart its reads are", () => {
+		/** What both graphs hold after `forMs` of 1 s ticks from 100 s. */
+		function graphs(scanMs: number, skipped: (scan: number) => boolean, forMs = 24_000): { starts: number[]; recent: number[]; trend: (string | boolean)[][] } {
+			mono = 100_000;
+			const g = gadget(() => scanMs, skipped);
+			g.subject.subscribeSeries(KEY);
+			timerTicks(g.subject, 1000, forMs);
+			const view = viewOf(g.subject, 100_500 + forMs);
+			return { starts: from100s(g.starts), recent: [...(g.subject.getSeries(KEY) ?? [])], trend: view.segments.map((s) => [s.endReason ?? "open", s.brief === true]) };
+		}
+		const CARRIES_ON = [["skipped", false], ["open", true]];
+		const STARTS_AGAIN = [["skipped", false], ["open", false]];
+
+		it("650 readings (a 234 ms scan, read every 3 s), one skipped scan: both graphs carry on", () => {
+			const seen = graphs(234, (scan) => scan === 4);
+			assert.deepEqual(seen.starts, [0, 3000, 6000, 9000, 12_000, 15_000, 18_000, 21_000, 24_000], "precondition: 2,340 ms of rest, so every third tick reads; the scan at 9 s is the skipped one");
+			assert.deepEqual(seen.recent, [41, 42, 43, 44, 45, 46, 47, 48], "samples at 6 s and 12 s, inside 2.5 x (1 s + 2.34 s) = 8.35 s: none dropped, none made up");
+			assert.deepEqual(seen.trend, CARRIES_ON);
+		});
+
+		it("1,000 readings (a 380 ms scan, read every 4 s), one skipped scan: both graphs carry on", () => {
+			const seen = graphs(380, (scan) => scan === 4);
+			assert.deepEqual(seen.starts, [0, 4000, 8000, 12_000, 16_000, 20_000, 24_000]);
+			assert.deepEqual(seen.recent, [41, 42, 43, 44, 45, 46], "samples at 8 s and 16 s, inside 2.5 x (1 s + 3.8 s) = 12 s");
+			assert.deepEqual(seen.trend, CARRIES_ON);
+		});
+
+		it("554 readings (a 153 ms scan, read every 2 s), the two scans a tick or untick in HWiNFO costs: both graphs carry on", () => {
+			const seen = graphs(153, (scan) => scan === 4 || scan === 5);
+			assert.deepEqual(seen.recent, [41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51], "samples at 4 s and 10 s, inside 2.5 x (1 s + 1.53 s) = 6.325 s");
+			assert.deepEqual(seen.trend, CARRIES_ON);
+		});
+
+		it("counterexample: the limit still ends a line. 650 readings, two skipped scans: samples 9 s apart start both graphs again", () => {
+			const seen = graphs(234, (scan) => scan === 4 || scan === 5);
+			assert.deepEqual(seen.recent, [44, 45, 46, 47], "samples at 6 s and 15 s, past 8.35 s: the graph starts again at 15 s");
+			assert.deepEqual(seen.trend, STARTS_AGAIN);
+		});
+
+		it("counterexample: a short list (39 readings, an 8 ms scan) keeps the 5 s limit it had", () => {
+			const within = graphs(8, (scan) => scan >= 4 && scan <= 7, 10_000);
+			assert.deepEqual(within.recent, [41, 42, 43, 44, 45, 46, 47], "samples at 2 s and 7 s: 5 s apart");
+			assert.deepEqual(within.trend, CARRIES_ON);
+			const past = graphs(8, (scan) => scan >= 4 && scan <= 8, 10_000);
+			assert.deepEqual(past.recent, [44, 45, 46], "samples at 2 s and 8 s: 6 s apart, as before the rest existed");
+			assert.deepEqual(past.trend, STARTS_AGAIN);
+		});
+
+		it("counterexample: the rest is Gadget's. After Data source moves to Shared Memory its limit is 5 s again", () => {
+			mono = 100_000;
+			const g = gadget(() => 380);
+			g.subject.subscribeSeries(KEY);
+			timerTicks(g.subject, 1000, 4000);
+			assert.deepEqual(from100s(g.starts), [0, 4000], "precondition: a 3.8 s rest is in force");
+			let pollTime = 10;
+			let value = 60;
+			let locked = false;
+			g.subject.openProvider = () => ({ source: "shared-memory", close() {}, read: () => (locked ? null : snapshot(++pollTime, [reading(++value)])) });
+			g.subject.setSourceMode("shared-memory");
+			// Read at 5 s and 6 s, HWiNFO's lock taken from 7 s to 11 s,
+			// read again at 12 s: samples 6 s apart.
+			for (let at = 105_000; at <= 112_000; at += 1000) {
+				locked = at >= 107_000 && at <= 111_000;
+				tickAt(g.subject, at);
+			}
+			assert.deepEqual([...(g.subject.getSeries(KEY) ?? [])], [63], "past 5 s on Shared Memory, whatever Gadget rested before: the graph starts again");
+			assert.deepEqual(viewOf(g.subject, 112_500).segments.map((s) => [s.endReason ?? "open", s.brief === true]), [["source", false], ...STARTS_AGAIN]);
+		});
+	});
+
+	it("a failed scan counts: after one that threw 300 ms in, nothing is opened or read for 3 s", () => {
+		let opens = 0;
+		let reads = 0;
+		let failing = false;
+		let revision = 0;
+		const subject = fixture(() => snapshot(0, []), "gadget");
+		subject.openProvider = () => {
+			opens++;
+			return { source: "gadget", close() {}, read: () => {
+				reads++;
+				if (failing) {
+					mono += 300;
+					throw new HwinfoError("busy", "Gadget readings changed during the scan. Retrying automatically.");
+				}
+				mono += 10;
+				revision++;
+				return snapshot(1_700_000_000 + revision, [reading(40)], { freshnessRevision: revision });
+			} };
+		};
+		subject.setSourceMode("gadget");
+		mono = 100_000;
+		subject.tick(true);
+		assert.deepEqual([opens, reads, subject.getStatus().state], [1, 1, "ok"]);
+		failing = true;
+		mono = 101_000;
+		subject.tick(true);
+		assert.deepEqual([opens, reads], [1, 2], "the scan that fails");
+		assert.equal(subject.isHolding(), true, "its values are held");
+		for (const at of [102_000, 103_000]) {
+			mono = at;
+			subject.tick(true);
+			assert.deepEqual([opens, reads], [1, 2], `${at - 101_000} ms after a 300 ms attempt began`);
+			assert.equal(subject.getStatus().state, "ok");
+		}
+		mono = 104_000;
+		subject.tick(true);
+		assert.deepEqual([opens, reads], [2, 3], "3 s after it began the next attempt runs");
+	});
+
+	it("a failed open counts: after one that scanned for 300 ms and was refused, the next open waits 3 s", () => {
+		let opens = 0;
+		mock.method(GadgetRegistryProvider, "open", () => {
+			opens++;
+			mono += 300;
+			throw new HwinfoError("busy", "Gadget readings changed during the scan. Retrying automatically.");
+		});
+		const subject = new (poller.constructor as unknown as { new (): Subject })();
+		subject.setSourceMode("gadget");
+		const opensAt: number[] = [];
+		for (const at of [100_000, 101_000, 102_000, 103_000, 104_000]) {
+			mono = Math.max(mono, at);
+			subject.tick(true);
+			opensAt.push(opens);
+		}
+		assert.deepEqual(opensAt, [1, 1, 1, 2, 2]);
+		const status = subject.getStatus();
+		assert.equal(status.state === "unavailable" ? status.reason : status.state, "busy", "and the face still says why");
+	});
+
+	it("a page return or a source change reads at once, inside a rest too", () => {
+		const g = gadget(() => 153);
+		mono = 100_000;
+		g.subject.tick(true);
+		mono = 100_500;
+		g.subject.tick();
+		assert.deepEqual(from100s(g.starts), [0, 500], "a direct tick has a caller reading the status right after it");
+	});
+
+	describe("Shared Memory is never rested", () => {
+		it("a Shared Memory read that takes 500 ms is still followed by a read on the next tick", () => {
+			const starts: number[] = [];
+			let pollTime = 10;
+			const subject = fixture(() => {
+				starts.push(mono);
+				mono += 500;
+				return snapshot(++pollTime, [reading(40)]);
+			});
+			const ticks = timerTicks(subject, 1000, 5000);
+			assert.equal(starts.length, ticks);
+		});
+
+		it("Data source moved to Shared Memory inside a Gadget rest: the next tick opens it", () => {
+			const g = gadget(() => 153);
+			mono = 100_000;
+			g.subject.tick(true);
+			let reads = 0;
+			let pollTime = 10;
+			g.subject.openProvider = () => ({ source: "shared-memory", close() {}, read: () => (reads++, snapshot(++pollTime, [reading(40)])) });
+			g.subject.setSourceMode("shared-memory");
+			mono = 101_000;
+			g.subject.tick(true);
+			assert.equal(reads, 1, "1 s after a 153 ms Gadget scan began");
+		});
+
+		it("Auto came back on Shared Memory after a slow Gadget scan failed: its next read is on the next tick", () => {
+			mock.method(SharedMemoryProvider, "open", () => {
+				throw new HwinfoError("not-running", "canned: no upgrade yet");
+			});
+			let reads = 0;
+			let pollTime = 10;
+			let layoutChanged = false;
+			const subject = fixture(() => {
+				mono += 153;
+				if (layoutChanged) throw new HwinfoError("invalid", "canned: the key changed under the scan");
+				return snapshot(1_700_000_001, [reading(40)], { freshnessRevision: 1 });
+			}, "gadget");
+			mono = 100_000;
+			subject.tick(true);
+			// The Gadget scan fails as unreadable and the reopen in the same
+			// tick lands on Shared Memory, which is back.
+			layoutChanged = true;
+			subject.openProvider = () => ({ source: "shared-memory", close() {}, read: () => (reads++, snapshot(++pollTime, [reading(41)])) });
+			mono = 102_000;
+			subject.tick(true);
+			assert.equal(reads, 1, "precondition: the same tick read Shared Memory");
+			mono = 103_000;
+			subject.tick(true);
+			assert.equal(reads, 2, "847 ms after that scan ended, inside what would be its rest");
+		});
 	});
 });

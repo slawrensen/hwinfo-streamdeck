@@ -9,29 +9,33 @@ import type { DialAlertView } from "./alerts/dial";
 import { NORMAL_SHOWN } from "./alerts/engine";
 import { instantAlert } from "./alerts/instant";
 import { immediateLevel, legacyLimitUnit, type KeyAlertPanel } from "./alerts/key-alerts";
-import { alertFlags, DEFAULT_COMMAND_SNOOZE_MS, legacyScopeApplies, parseAlertConfig, readingRuleOf, ruleFor, valueInUnit, type AlertSettings } from "./alerts/rules";
+import { alertFlags, DEFAULT_COMMAND_SNOOZE_MS, legacyApplies, parseAlertConfig, readingRuleOf, ruleFor, unitsCompare, valueInUnit, type AlertSettings } from "./alerts/rules";
 import type { ShownAlert } from "./alerts/types";
 import { detailDensityOf, detailModeOf, detailRoleOf, pressBehaviorOf } from "./detail/detail-settings";
 import { detailProfileFor, type ManagedDetailProfile, type SlotCell } from "./detail/managed-profiles";
 import { previewDetailPage, type DetailPreviewDraft } from "./detail/placement";
 import { deviceCapabilities } from "./devices";
 import { buildSupportReport } from "./diagnostics";
+import { drawnReadingKeys, drawnUses, type DrawnKey } from "./drawn-readings";
 import { handleEditorRequest } from "./editors/editor-runtime";
-import type { Reading } from "./hwinfo/types";
+import { latestGlobalSettings } from "./global-settings";
+import { globalFieldSignature } from "./global-writer";
+import type { HwinfoUnavailableReason, Reading } from "./hwinfo/types";
 import { t } from "./i18n";
+import type { PageView } from "./page-fill";
 import { panelFolds, panelKindOf } from "./panel-folds";
 import type { SensorSnapshot } from "./hwinfo/types";
 import { poller, type PollerStatus } from "./poller";
 import { resolveControls, schemeCanSwitchGroups } from "./controls";
 import { overviewWindow, rotationGroupsOf } from "./rotation";
 import { dialViewOf, overviewRowColors, stepListOf } from "./ui/dial-overview";
-import { alertLevel, convertUnit, parseThreshold, thresholdsApplyTo, type DecimalsSetting } from "./ui/format";
+import { alertLevel, convertUnit, parseThreshold, type DecimalsSetting } from "./ui/format";
 import { drawnKeyLayout } from "./ui/key-layout";
 import { formatMeasurement, formatStat, type MeasureOptions } from "./ui/measure";
 import { fixedUnitsFor, measureFor } from "./ui/reading-format";
 import { ownLooksCount } from "./ui/shared-looks";
 import { formatFallbackOf, type DialStatView, type FormatFallback } from "./ui/reading-format-fit";
-import { statusSentence } from "./ui/state-screens";
+import { statusDialText, statusSentence } from "./ui/state-screens";
 import { appliedTextMode, parseTextSettings, resolveTextColors } from "./ui/text-colors";
 import { effectiveTextFor, effectiveThemeFor, getDataUnits, getDeckTheme, measureOptionsFrom, typeAccentsEnabled } from "./ui/theme-store";
 import { loadThemes, resolvePalette } from "./ui/themes";
@@ -104,6 +108,11 @@ type SensorTreePayload = {
 	source?: string;
 	/** Guidance sentence when data is unavailable; empty when ok via shared memory. */
 	hint: string;
+	/** The saved keys HWiNFO no longer lists that another reading shows in
+	 * place of now (src/hwinfo/stand-ins.ts), kept apart from a row's
+	 * `keys`: the panel resolves `from` through the row of `to`, and never
+	 * takes `from` for a spelling of that reading. Absent when none. */
+	standIns?: { from: string; to: string }[];
 };
 
 type PreviewPayload = {
@@ -112,6 +121,11 @@ type PreviewPayload = {
 	/** Active data source ("shared-memory" | "gadget"); absent when unavailable. */
 	source?: string;
 	hint: string;
+	/** What a face says first while the data is not current ("Start HWiNFO",
+	 * "Not updating"); absent while it is. The panel's state line uses it. */
+	title?: string;
+	/** Why there is no data; the panel offers what helps against it. */
+	reason?: HwinfoUnavailableReason;
 	/** The preview line exactly as the face would show it: value and stats
 	 * formatted with the action's effective settings, colored by its resolved
 	 * theme and Text setting. Absent when nothing valid is selected or the
@@ -126,6 +140,20 @@ type PreviewPayload = {
 	};
 	/** True when a reading is selected but absent from the current snapshot. */
 	missing: boolean;
+	/** Every reading this action draws that the snapshot does not list (at
+	 * most 8), with where it sits (DrawnKey). Absent when none; the flag
+	 * above still speaks for the first reading alone. */
+	missingKeys?: DrawnKey[];
+	/** How many there are, once that is more than missingKeys carries. */
+	missingCount?: number;
+	/** With missingKeys: how many keys and dials on screen draw the first. */
+	uses?: { keys: number; dials: number };
+	/** The readings of this action that another reading shows in place of
+	 * now. Absent when none. */
+	standIn?: { from: string; to: string }[];
+	/** With missingKeys or standIn: the basis an editStandIn press sends
+	 * (the signature of the stored readingStandIns). */
+	standInBasis?: string;
 	/** Present (true) while the poller rides out a transient source failure
 	 * on the last values: the state still reads ok or stale, but nothing new
 	 * is being read, so the panel must not call it live. */
@@ -153,6 +181,11 @@ type PreviewPayload = {
 	 * `status` is "joined" the face is this dial's strip slice and the
 	 * individual reading above is dormant. */
 	strip?: PreviewStrip;
+	/** An empty key only, while data is live: its page, for the card. */
+	page?: PageView;
+	/** A fill on this deck that can still be taken back: how many keys hold
+	 * what it wrote, and how many it left empty. */
+	undo?: { count: number; left: number };
 };
 
 /** A dial's strip role, for the panel's header and status. */
@@ -166,8 +199,9 @@ type PreviewEffective = {
 	/** Type accents on AND not suppressed by the drawn theme. */
 	typeAccents: boolean;
 	dataUnits: string;
-	/** Parsed thresholds in display units; scopeUnit is the dial's stamp in
-	 * the unit the dial shows those readings in (°C is °F with °F on). */
+	/** Parsed thresholds in display units; applies says they judge the
+	 * reading; scopeUnit is the unit of the readings a dial's cover, as the
+	 * dial shows them (°C is °F with °F on). */
 	alert: { level: string; warn: number | null; crit: number | null; below: boolean; unit: string | null; applies: boolean; scopeUnit: string | null };
 	layout?: { chosen: string; drawn: string };
 	press?: { behavior: string; role: string | null; detailMode: string; density: number };
@@ -199,7 +233,8 @@ type PreviewReadingAlert = {
 	/** Whose limits apply: the reading's own, the dial's (Warn at, Critical
 	 * at under the unit scope), or none. */
 	source: "reading" | "legacy" | null;
-	/** Whether the dial's own limits cover this reading's unit. */
+	/** Whether the dial's own limits judge this reading: it is in the unit
+	 * they cover, and they are not off for the unit they were typed in. */
 	legacyApplies: boolean;
 	level: string;
 	snoozed: string | null;
@@ -233,7 +268,7 @@ export type StripEditResultPayload = {
 	/** The group's revision after the request (unchanged when refused). */
 	rev: number;
 	groupId: string | null;
-	/** The group's config in its stored form, or null. */
+	/** The group's config as the panel gets it (panelConfigOf), or null. */
 	config: JsonValue;
 	/** Columns whose dial left the screen before it could be written. */
 	unwritten?: number[];
@@ -293,8 +328,8 @@ export type StripStatePayload = {
 	 * there. "none" is empty or another plugin's action (it cannot tell). */
 	slots: { column: number; state: "joined" | "dormant" | "independent" | "other" | "outside" | "none"; self: boolean; groupId: string | null }[];
 	/** The config a new strip's draft patch applies to (a strip seeded from
-	 * this dial), in its stored form; null off a strip deck and on a running
-	 * strip, whose draft applies to group.config. */
+	 * this dial), as the panel gets it (panelConfigOf); null off a strip deck
+	 * and on a running strip, whose draft applies to group.config. */
 	base: JsonValue;
 	/** The panel draft the plugin remembers for this strip (or a new strip
 	 * on this deck) across member panels; memory only, never a setting. */
@@ -325,6 +360,15 @@ export type PreviewExtras = {
 	alerts?: DialAlertView;
 	/** Dial only, for a dial holding a strip copy (see PreviewPayload.strip). */
 	strip?: PreviewStrip;
+	/** Key only (see PreviewPayload.page and undo). */
+	page?: PageView;
+	undo?: { count: number; left: number };
+	/** Dial only, joined to a strip: the readings the strip names, which
+	 * the dial draws in place of its own (drawnReadingKeys). */
+	stripKeys?: readonly string[];
+	/** The stored readingStandIns value, as the plugin last knows it: what
+	 * the basis of a press is taken from (PreviewPayload.standInBasis). */
+	standIns?: unknown;
 	/** Dial only: the instance's stat mode and session statistics, so the
 	 * format overflow note measures the number the face draws after a tap
 	 * (MIN/MAX/AVG), not only the live value. */
@@ -465,14 +509,49 @@ export function buildSensorTree(status: PollerStatus): SensorTreePayload {
 	const payload: SensorTreePayload = { event: "sensorTree", groups, state: status.state, hint: statusSentence(status) };
 	if (status.state !== "unavailable") {
 		payload.source = status.source;
+		const standIns: { from: string; to: string }[] = [];
+		for (const [from, reading] of status.snapshot.byKey) if (reading.standIn !== undefined) standIns.push({ from, to: reading.standIn[0] as string });
+		if (standIns.length > 0) payload.standIns = standIns;
 	}
 	return payload;
+}
+
+/** Previews name at most this many missing readings. */
+const MAX_GUIDE_KEYS = 8;
+/** The basis of the stored readingStandIns, worked out once per stored value. */
+let standInBasis: { of: unknown; signature: string } | undefined;
+
+/**
+ * What the panel's guide needs about the readings an action draws: the
+ * ones the snapshot does not list, how many keys and dials on screen draw
+ * the first, the ones another reading shows in place of, and the basis of
+ * a press. Nothing is added for an action whose readings are all listed,
+ * and nothing here changes from tick to tick.
+ */
+function guideFacts(payload: PreviewPayload, snapshot: SensorSnapshot, drawn: readonly DrawnKey[], stored: unknown): void {
+	const missing: DrawnKey[] = [];
+	const standIn: { from: string; to: string }[] = [];
+	for (const d of drawn) {
+		const reading = snapshot.byKey.get(d.key);
+		if (reading === undefined) missing.push(d);
+		else if (reading.standIn !== undefined) standIn.push({ from: d.key, to: reading.standIn[0] as string });
+	}
+	if (missing.length === 0 && standIn.length === 0) return;
+	if (missing.length > 0) {
+		payload.missingKeys = missing.slice(0, MAX_GUIDE_KEYS);
+		if (missing.length > MAX_GUIDE_KEYS) payload.missingCount = missing.length;
+		payload.uses = drawnUses((missing[0] as DrawnKey).key);
+	}
+	if (standIn.length > 0) payload.standIn = standIn;
+	if (standInBasis === undefined || standInBasis.of !== stored) standInBasis = { of: stored, signature: globalFieldSignature(stored) };
+	payload.standInBasis = standInBasis.signature;
 }
 
 /** Live preview of the selected reading — pushed to the open PI every tick,
  * formatted and colored with the open action's effective settings so the
  * panel can never contradict the face. `alertsRecolor` mirrors the face:
- * key faces flip their whole palette on warn/crit, dial faces stay themed.
+ * key faces flip their whole palette on warn/crit, dial faces stay themed
+ * but for the reading that alerts (dial-alert.ts).
  * `extras` carries the panel context, the action kind and the device face
  * the caller already rendered (never composed here). */
 export function buildPreview(status: PollerStatus, settings: PreviewSettings | undefined, alertsRecolor: boolean, extras: PreviewExtras = {}): PreviewPayload {
@@ -482,6 +561,9 @@ export function buildPreview(status: PollerStatus, settings: PreviewSettings | u
 		hint: statusSentence(status),
 		missing: false
 	};
+	const face = statusDialText(status);
+	if (face !== null) payload.title = face.title;
+	if (status.state === "unavailable") payload.reason = status.reason;
 	if (extras.context !== undefined) {
 		payload.context = extras.context;
 	}
@@ -494,6 +576,8 @@ export function buildPreview(status: PollerStatus, settings: PreviewSettings | u
 	if (extras.strip !== undefined) {
 		payload.strip = extras.strip;
 	}
+	if (extras.page !== undefined) payload.page = extras.page;
+	if (extras.undo !== undefined) payload.undo = extras.undo;
 	if (status.state !== "unavailable") {
 		payload.source = status.source;
 		if (extras.holding === true) {
@@ -508,9 +592,12 @@ export function buildPreview(status: PollerStatus, settings: PreviewSettings | u
 		payload.staleForMs = Math.round(status.staleForMs / 1000) * 1000;
 	}
 	if (settings !== undefined) {
-		payload.effective = effectiveOf(settings, extras.kind, undefined, extras);
+		payload.effective = effectiveOf(settings, extras.kind, undefined, status.state === "unavailable" ? undefined : status.snapshot, extras);
 	}
 	const readingKey = settings?.readingKey;
+	if (status.state !== "unavailable" && settings !== undefined && extras.kind !== undefined) {
+		guideFacts(payload, status.snapshot, drawnReadingKeys(extras.kind, settings, extras.stripKeys), extras.standIns);
+	}
 	if (status.state === "unavailable" || settings === undefined || readingKey === undefined || readingKey === "") {
 		return payload;
 	}
@@ -537,9 +624,11 @@ export function buildPreview(status: PollerStatus, settings: PreviewSettings | u
 	let background = palette.bg;
 	let valueColor = text.value;
 	let statsColor = text.unit;
-	// Keys and the single dial keep their existing presentation. An overview
-	// preview follows the actual selected row, including its alias spelling:
-	// a curated row or the provider's own entry can outrank the saved key.
+	// Keys keep their existing presentation, and so does a one-reading dial
+	// but for its alert, which colors its number or fills its face. An
+	// overview preview follows the actual selected row, including its alias
+	// spelling: a curated row or the provider's own entry can outrank the
+	// saved key.
 	const view = alertsRecolor ? "single" : dialViewOf(settings);
 	// The text the face shows for the reading: its own format when it has
 	// one (an overview's selected row resolves through its own keys), the
@@ -556,6 +645,11 @@ export function buildPreview(status: PollerStatus, settings: PreviewSettings | u
 		background = colors.background;
 		valueColor = colors.value;
 		statsColor = colors.text.unit;
+	} else if (!alertsRecolor) {
+		const colors = overviewRowColors({ settings, reading, level: shownIn(extras.alerts, reading)?.level, shownValue: reading.value, selected: false, rowCount: 1, palette, config, themeId, typeAccents: false, textSettings });
+		background = colors.background;
+		valueColor = colors.value;
+		statsColor = colors.text.unit;
 	}
 	const shownOpts = measureFor(opts, settings.readingFormats, shownReading);
 	const m = formatMeasurement(reading.value, reading.unit, shownOpts);
@@ -569,7 +663,7 @@ export function buildPreview(status: PollerStatus, settings: PreviewSettings | u
 	};
 	const displayUnit = convertUnit(reading.value, reading.unit, opts.fahrenheit).unit;
 	payload.reading = { label: reading.label, source: status.snapshot.sensors[reading.sensorIndex]?.name ?? "", unit: displayUnit };
-	payload.effective = effectiveOf(settings, extras.kind, { unit: reading.unit, displayUnit, value: convertUnit(reading.value, reading.unit, opts.fahrenheit).value, nativeValue: reading.value }, extras);
+	payload.effective = effectiveOf(settings, extras.kind, { unit: reading.unit, displayUnit, value: convertUnit(reading.value, reading.unit, opts.fahrenheit).value, nativeValue: reading.value }, status.snapshot, extras);
 	if (extras.kind === "dial") {
 		payload.effective.readingAlert = dialReadingAlertOf(settings, reading, opts.fahrenheit, shownIn(extras.alerts, reading));
 	}
@@ -597,7 +691,7 @@ function dialReadingAlertOf(settings: PreviewSettings, reading: Reading, fahrenh
 		ruleKey: readingRuleOf(config, reading)?.key ?? null,
 		displayUnit: convertUnit(reading.value, reading.unit, fahrenheit).unit,
 		source: rule === null ? null : rule.source,
-		legacyApplies: legacyScopeApplies(raw.alertUnit, reading.unit),
+		legacyApplies: legacyApplies(config.legacy, "dial", reading, fahrenheit),
 		level: alert.level,
 		snoozed: alert.snoozed,
 		flags: alertFlags(config, "dial", reading, 0, fahrenheit).map((flag) => ({ code: flag.code, message: flag.message })),
@@ -611,10 +705,10 @@ function dialReadingAlertOf(settings: PreviewSettings, reading: Reading, fahrenh
  * The effective presentation of one action, resolved by the same authorities
  * the faces use: effectiveThemeFor + the palette table (an unknown stored id
  * draws the spec default), parseTextSettings/effectiveTextFor/appliedTextMode
- * for the Text precedence, parseThreshold/alertLevel/thresholdsApplyTo for
+ * for the Text precedence, parseThreshold/alertLevel/legacyApplies for
  * alerts, drawnKeyLayout, the detail parsers, and resolveControls.
  */
-function effectiveOf(settings: PreviewSettings, kind: "key" | "dial" | undefined, live: { unit: string; displayUnit: string; value: number; nativeValue: number } | undefined, extras: PreviewExtras = {}): PreviewEffective {
+function effectiveOf(settings: PreviewSettings, kind: "key" | "dial" | undefined, live: { unit: string; displayUnit: string; value: number; nativeValue: number } | undefined, snapshot: SensorSnapshot | undefined, extras: PreviewExtras = {}): PreviewEffective {
 	const config = loadThemes();
 	const id = effectiveThemeFor(settings);
 	// Own themes only: a stored "constructor" draws the spec default.
@@ -625,21 +719,30 @@ function effectiveOf(settings: PreviewSettings, kind: "key" | "dial" | undefined
 	const warn = parseThreshold(settings.warnValue) ?? null;
 	const crit = parseThreshold(settings.critValue) ?? null;
 	const below = settings.alertBelow === true;
-	// The dial compares the stored anchor as it is (thresholdsApplyTo): any
-	// value other than absent or the reading's own unit, junk included,
-	// keeps its thresholds off. The Alerts line names that scope in the unit
-	// the dial shows those readings in: °C is °F with °F on.
-	const anchor = (settings as Record<string, unknown>).alertUnit;
-	const scopeUnit = kind === "dial" && typeof anchor === "string" ? convertUnit(0, anchor, settings.fahrenheit === true).unit : null;
-	const applies = live === undefined ? false : kind === "dial" ? thresholdsApplyTo(anchor as string | undefined, live.unit) : true;
+	const fahrenheit = settings.fahrenheit === true;
+	const legacy = parseAlertConfig(settings).legacy;
+	const applies = live !== undefined && legacyApplies(legacy, kind === "dial" ? "dial" : "key", { unit: live.unit, value: live.nativeValue }, fahrenheit);
+	// The Alerts line names a dial's scope in the unit the dial shows those
+	// readings in: °C is °F with °F on, or once HWiNFO itself reports °F.
+	// alertUnit names it, unless an edit of the bar's ends moved that to a
+	// unit the limits were not typed in (rules.ts legacyCovers).
+	const typedIn = legacy.displayUnit;
+	const scope = typeof legacy.scope === "string" && (typedIn === undefined || unitsCompare(typedIn, legacy.scope)) ? legacy.scope : typedIn;
+	// Off those readings, another one they judge says it, so the word stays
+	// the same as the dial moves; while they judge none, it is the unit they
+	// were saved for.
+	let scopeUnit: string | null = null;
+	if (kind === "dial" && scope !== undefined) {
+		const judged = live !== undefined && applies ? live.unit : snapshot?.readings.find((r) => legacyApplies(legacy, "dial", r, fahrenheit))?.unit;
+		scopeUnit = snapshot !== undefined && judged === undefined ? scope : convertUnit(0, judged ?? scope, fahrenheit).unit;
+	}
 	// Warn at and Critical at (a key's and a dial's alike) are in the unit
 	// they were typed in once the panel stamped it (alertDisplayUnit,
 	// converted across °C and °F), else in the displayed unit exactly as
 	// 1.7.1: the summary prints that unit, and the one-shot comparison below
-	// uses it. Off a dial's scope, the scope unit stands in for the
-	// displayed unit.
-	const shown = live === undefined ? undefined : scopeUnit !== null && !applies ? scopeUnit : live.displayUnit;
-	const unit = shown === undefined ? null : legacyLimitUnit(parseAlertConfig(settings).legacy, shown);
+	// uses it. Off a dial's scope, the scope unit as the dial shows it
+	// stands in for the displayed unit.
+	const unit = live === undefined ? null : legacyLimitUnit(legacy, scopeUnit === null ? live.displayUnit : convertUnit(0, scopeUnit, fahrenheit).unit);
 	const compared = live === undefined || unit === null ? undefined : unit === live.displayUnit ? live.value : valueInUnit(live.nativeValue, live.unit, unit);
 	// A key's live alert path (dwell, recovery band, snooze, every drawn
 	// reading) outranks the one-shot comparison of the legacy pair.
@@ -728,7 +831,7 @@ export function forgetPanelFace(): void {
  *  (the manifestId check keeps each action class feeding only its own PI).
  *  `faceOf` reads the frame the action last sent to the device; nothing is
  *  rendered for the panel, so a closed panel costs no work at all. */
-export function pushPreviewToPi(status: PollerStatus, manifestId: string | undefined, instances: { get(id: string): { settings: PreviewSettings; alertShown?: DialAlertView } | undefined }, alertsRecolor: boolean, faceOf?: (id: string) => string | undefined, extrasOf?: (id: string) => Pick<PreviewExtras, "keyAlerts" | "strip" | "dialStats">): void {
+export function pushPreviewToPi(status: PollerStatus, manifestId: string | undefined, instances: { get(id: string): { settings: PreviewSettings; alertShown?: DialAlertView } | undefined }, alertsRecolor: boolean, faceOf?: (id: string) => string | undefined, extrasOf?: (id: string) => Pick<PreviewExtras, "keyAlerts" | "page" | "undo" | "strip" | "stripKeys" | "dialStats">): void {
 	const piAction = streamDeck.ui.action;
 	if (piAction === undefined || piAction.manifestId !== manifestId) {
 		return;
@@ -741,7 +844,7 @@ export function pushPreviewToPi(status: PollerStatus, manifestId: string | undef
 	}
 	const kind = alertsRecolor ? "key" : "dial";
 	const more = state === undefined ? {} : (extrasOf?.(piAction.id) ?? {});
-	const preview = buildPreview(status, state?.settings, alertsRecolor, { context: piAction.id, kind, face: changed ? current : undefined, holding: poller.isHolding(), alerts: alertsRecolor ? undefined : state?.alertShown, ...more });
+	const preview = buildPreview(status, state?.settings, alertsRecolor, { context: piAction.id, kind, face: changed ? current : undefined, holding: poller.isHolding(), alerts: alertsRecolor ? undefined : state?.alertShown, standIns: latestGlobalSettings()?.readingStandIns, ...more });
 	const body = JSON.stringify(preview);
 	if (body === lastPanelFace.preview) {
 		return; // nothing new for the panel this tick

@@ -10,7 +10,7 @@
  * authorities (theme-store) are only read, so everything above this line
  * is driven end-to-end by the mock-app e2e harness.
  */
-import type { PollerStatus } from "../poller";
+import type { PollerStatus, SourceMode } from "../poller";
 import type { SensorSnapshot } from "../hwinfo/types";
 import type { ShownAlert } from "../alerts/types";
 import { withArtSky } from "../ui/deck-art";
@@ -40,6 +40,7 @@ type SlotRegistration = {
 
 type ControllerDeps = {
 	getStatus: () => PollerStatus;
+	getSourceMode?: () => SourceMode;
 	log?: { warn(msg: string): void };
 	/** What the opener key (by action context) shows for one reading, or
 	 * undefined while that key is not being stepped (the Back tile then
@@ -93,14 +94,13 @@ export class DetailController {
 	 * A detail slot appeared. Baked settings parse strictly here — an
 	 * unknown or malformed binding registers as null and renders the safe
 	 * idle face instead of throwing. Replayed willAppear events (reconnect,
-	 * wake) update in place without double-counting the surface.
+	 * wake) update in place; the navigator counts a slot once per session.
 	 */
 	registerSlot(contextId: string, deviceId: string, rawSettings: unknown, cell: { column: number; row: number } | null, handle: SlotHandle): void {
 		const binding = parseSlotBinding(rawSettings);
 		const existing = this.slots.get(contextId);
 		if (existing === undefined) {
 			this.slots.set(contextId, { contextId, deviceId, binding, cell, handle, lastSvg: "" });
-			this.navigator.surfaceSeen(deviceId);
 		} else {
 			existing.binding = binding;
 			existing.cell = cell;
@@ -110,15 +110,48 @@ export class DetailController {
 			// even when the face bytes have not changed.
 			existing.lastSvg = "";
 		}
+		// Every appear, not only a first registration: when a deck comes back
+		// on another page its slots may never be told they left, and they must
+		// still count in the session the next entry opens.
+		this.navigator.surfaceSeen(deviceId, contextId);
 		this.refreshMirror(deviceId);
 		this.requestRender(deviceId);
+	}
+
+	/** The deck is back, with or without replayed appears: a page that was
+	 * open draws whole again, because the app's image cache can be cold. With
+	 * no session (every deck's first connect after a start) nothing is due. */
+	deviceConnected(deviceId: string): void {
+		this.navigator.deviceConnected(deviceId);
+		if (this.navigator.stateFor(deviceId) === undefined) {
+			return;
+		}
+		for (const slot of this.slots.values()) {
+			if (slot.deviceId === deviceId) slot.lastSvg = "";
+		}
+		this.requestRender(deviceId);
+	}
+
+	/** One of the plugin's other keys appeared. That says something only after
+	 * a reconnect no slot has confirmed: a cell holds one action, so a key on
+	 * a slot's cell means the deck came back on another page and the slots
+	 * left without a word. They leave here, as if each had said so; kept, the
+	 * session would make that page's keys pass for keys on the detail page. */
+	keyAppeared(deviceId: string, cell: { readonly column: number; readonly row: number }): void {
+		if (this.navigator.stateFor(deviceId)?.awaiting === undefined) {
+			return;
+		}
+		const slots = [...this.slots.values()].filter((slot) => slot.deviceId === deviceId);
+		if (slots.some((slot) => slot.cell?.column === cell.column && slot.cell.row === cell.row)) {
+			for (const slot of slots) this.unregisterSlot(slot.contextId);
+		}
 	}
 
 	unregisterSlot(contextId: string): void {
 		const slot = this.slots.get(contextId);
 		if (slot !== undefined) {
 			this.slots.delete(contextId);
-			this.navigator.surfaceGone(slot.deviceId);
+			this.navigator.surfaceGone(slot.deviceId, contextId);
 			this.refreshMirror(slot.deviceId);
 		}
 	}
@@ -243,6 +276,10 @@ export class DetailController {
 
 	renderDevice(deviceId: string, status: PollerStatus = this.deps.getStatus()): void {
 		const state = this.navigator.stateFor(deviceId);
+		if (state?.awaiting === "deck") {
+			// Nobody sees an absent deck; deviceConnected draws it whole.
+			return;
+		}
 		const page = state === undefined ? null : this.navigator.pageFor(state);
 		let ctx: DetailFaceContext | null = null;
 		if (state !== undefined) {
@@ -283,6 +320,7 @@ export class DetailController {
 			config: loadThemes(),
 			deckThemeId: getDeckTheme(),
 			typeAccents: typeAccentsEnabled(),
+			sourceMode: this.deps.getSourceMode?.(),
 			measure: measureOptionsFrom(state.presentation),
 			text: effectiveTextFor(state.presentation),
 			...(opener !== undefined && lookup !== undefined ? { openerAlert: (identity: string) => lookup(opener, identity) } : {})

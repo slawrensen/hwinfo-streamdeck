@@ -20,16 +20,31 @@
 // edit), an action that appears later reset on appear, a choice made after
 // the reset kept, and a new strip on the shared Background. It
 // records per-context and aggregate setFeedback rates and slice payload
-// sizes. Run with `npm run e2e:strip` (after `npm run build`).
+// sizes. Then, in plugin processes of their own, a dial pasted from a
+// second copy of a strip's profile onto the page that shows the strip: the
+// strip keeps its setup on screen and in every document through the paste,
+// the looks reset on appear, the next edit and a plugin restart, the
+// pasted copy is kept apart in one write, and both answers work; with the
+// counterexamples that must stay as they were (a page's dials at different
+// revisions settle on the newest; a page that arrives before the old one
+// left is not a paste, whether its dials hold one revision or several,
+// one of them the setup on screen). Run with `npm run e2e:strip` (after
+// `npm run build`). HWINFO_E2E_PLUGIN_DIR points the run at another
+// build's .sdPlugin (an extracted release pack), E2E_STRIP_ONLY=paste runs
+// only the pasted-copy legs, and E2E_STRIP_RESTART_DIR runs the plugin
+// process after the restart from another build's .sdPlugin (the documents
+// this build wrote, read by a release).
 import { spawn } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
 import { WebSocketServer } from "ws";
-import { buildInfo, decodeSvg, makeCheck, pluginArgv, sleep, waitUntil } from "./lib/e2e-common.mjs";
+import { buildInfo, decodeSvg, makeCheck, pluginArgv, resolvePluginDir, sleep, waitUntil } from "./lib/e2e-common.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const pluginDir = path.join(repoRoot, "com.lawrensen.hwinfo.sdPlugin");
+const pluginDir = resolvePluginDir(repoRoot);
+const ONLY = process.env.E2E_STRIP_ONLY ?? "";
+const restartDir = process.env.E2E_STRIP_RESTART_DIR ? path.resolve(process.env.E2E_STRIP_RESTART_DIR) : pluginDir;
 const MAPPING_NAME = `Local\\HwinfoE2E_SM2_${process.pid}`;
 const MUTEX_NAME = `${MAPPING_NAME}_MUTEX`;
 const DIAL = "com.lawrensen.hwinfo.dial";
@@ -44,7 +59,7 @@ const check = makeCheck((name) => results.errors.push(name));
 const feedback = []; // { context, at, uri, svg }
 const writes = []; // { context, settings }
 const hints = []; // { context, descriptions }
-const panel = []; // { context, payload }
+const panel = []; // { context, payload, frames: how many came before it }
 const images = []; // { context, image }
 const alerts = []; // context
 /** What the app holds for each context: the last document written. */
@@ -55,6 +70,12 @@ let globalsDoc = {};
 let fake = null;
 let plugin = null;
 let finished = false;
+/** The leg the next plugin process runs once it registers. */
+let onRegister = null;
+/** True while the harness itself is ending the running plugin process. */
+let stopping = false;
+/** The fake's temperature and a reading in another unit, once a leg learned them. */
+let learned = null;
 const wss = new WebSocketServer({ host: "127.0.0.1", port: 0 });
 await new Promise((resolve) => wss.once("listening", resolve));
 const PORT = wss.address().port;
@@ -64,13 +85,12 @@ wss.on("connection", (ws) => {
 	ws.on("message", async (data) => {
 		const msg = JSON.parse(data.toString());
 		switch (msg.event) {
-			case "registerPlugin":
-				await scenario(send).catch((err) => {
-					console.error("scenario crashed:", err);
-					results.errors.push(String(err));
-					void finish();
-				});
+			case "registerPlugin": {
+				const leg = onRegister;
+				onRegister = null;
+				await leg?.(send);
 				break;
+			}
 			case "getGlobalSettings":
 				send({ event: "didReceiveGlobalSettings", payload: { settings: globalsDoc } });
 				break;
@@ -87,7 +107,7 @@ wss.on("connection", (ws) => {
 				hints.push({ context: msg.context, descriptions: msg.payload });
 				break;
 			case "sendToPropertyInspector":
-				panel.push({ context: msg.context, payload: msg.payload });
+				panel.push({ context: msg.context, payload: msg.payload, frames: feedback.length });
 				break;
 			case "setImage":
 				images.push({ context: msg.context, image: msg.payload?.image });
@@ -294,7 +314,8 @@ async function scenario(send) {
 	const temp = readings.find((r) => /Temp/.test(r.label));
 	const volt = readings.find((r) => r !== temp && r.unit !== temp?.unit);
 	check("the fake offers a temperature and a reading in another unit", temp !== undefined && volt !== undefined, JSON.stringify(readings));
-	if (temp === undefined || volt === undefined) return finish();
+	if (temp === undefined || volt === undefined) return;
+	learned = { temp, volt };
 
 	// A. Independent dials on both decks: their own faces, no write.
 	const own = (context) => ({ readingKey: columnOfCtx(context) % 2 === 0 ? temp.key : volt.key, label: `Dial ${context}`, dialBackground: context.startsWith("x") ? "theme" : "glass", warnValue: "80", ...(context === "x0" ? { linkId: "xl" } : {}), ...(context === "p0" ? { linkId: "plus" } : {}) });
@@ -404,12 +425,18 @@ async function scenario(send) {
 	check("+ XL: the returning member resyncs every slice", !/missing/.test(frameText(xl)) && framesOf("x2") > x2Frames);
 
 	// G. A page swap right after an input: no late paint on departed contexts.
+	// The plugin takes its messages in order, so its answer to a request sent
+	// after the four disappears says it has handled them. A frame that comes
+	// before that answer was on its way when the page left.
 	encoder(send, "dialDown", "p1");
 	encoder(send, "dialUp", "p1");
 	for (const c of plus) disappearDial(send, c);
-	const gone = new Map(plus.map((c) => [c, framesOf(c)]));
+	await ask(send, "x0", { event: "stripGet", requestId: "plus-left", frame: false });
+	const handled = panel.find((p) => p.payload?.requestId === "plus-left")?.frames;
 	await sleep(1800);
-	check("+: no frame reaches a dial after its page left", plus.every((c) => framesOf(c) === gone.get(c)), JSON.stringify(plus.map((c) => framesOf(c) - gone.get(c))));
+	const late = plus.map((c) => feedback.slice(handled).filter((f) => f.context === c).length);
+	check("+: no frame reaches a dial after its page left", handled !== undefined && late.every((n) => n === 0), JSON.stringify(late));
+	const gone = new Map(plus.map((c) => [c, framesOf(c)]));
 	for (const c of plus) appearDial(send, c, stored.get(c));
 	await waitUntil(() => plus.every((c) => framesOf(c) > gone.get(c)), 1500);
 	check("+: the page coming back gets its frames again", plus.every((c) => framesOf(c) > gone.get(c)));
@@ -717,7 +744,6 @@ async function scenario(send) {
 	for (const c of [...xl, ...plus]) disappearDial(send, c);
 	await sleep(300);
 	await looksLegs(send, temp, volt);
-	await finish();
 }
 
 // --- L: one shared Background, "Use it everywhere" --------------------------------
@@ -891,6 +917,285 @@ async function askLooks(send, context) {
 	return panel.slice(from).find((p) => p.payload?.event === "ownLooks")?.payload;
 }
 
+// --- P: a dial pasted from a second copy of a strip's profile ----------------------
+const PASTE1 = "devPaste1";
+const PASTE2 = "devPaste2";
+const PASTE3 = "devPaste3";
+/** What the pasted-copy legs carry from the first plugin process to the one
+ * after the restart (the app's own store, `stored`, carries the documents). */
+const paste = {};
+/** A document's canonical text: keys sorted at every level. */
+const canon = (value) => JSON.stringify(value, (_key, v) => (v !== null && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, v[k]])) : v));
+const same = (a, b) => canon(a) === canon(b);
+const without = (doc, ...keys) => Object.fromEntries(Object.entries(doc ?? {}).filter(([k]) => !keys.includes(k)));
+/** One setSettings as the trace prints it: whose, and what it says about the strip. */
+const writeLine = (w) => {
+	const own = w.settings?.stripGroup;
+	const apart = w.settings?.stripGroupPasted;
+	return `${w.context} stripGroup=${own === undefined ? "none" : `rev ${own.rev} ${own.joined ? "joined" : "left"} ${own.config?.window}/${own.config?.panes?.[0]?.style}`} stripGroupPasted=${apart === undefined ? "none" : `rev ${apart.rev} ${apart.config?.window}/${apart.config?.panes?.[0]?.style}`}`;
+};
+const trace = (label, from) => console.log(`  ${label}: ${writes.length - from} setSettings${writes.length > from ? `\n${writes.slice(from).map((w) => `    ${writeLine(w)}`).join("\n")}` : ""}`);
+const stripSays = (state) => [state?.group?.rev, state?.group?.config?.window, state?.group?.config?.panes?.[0]?.style, state?.group?.conflict?.kind ?? null, state?.group?.conflict?.columns ?? null];
+
+function deliverGlobals(send, doc) {
+	globalsDoc = doc;
+	send({ event: "didReceiveGlobalSettings", payload: { settings: doc } });
+}
+
+/** A whole strip of four dials on `device` (contexts `${prefix}0` to 3),
+ * made from dial 1's panel; resolves with its group id. */
+async function stripOn(send, device, prefix, temp) {
+	const ctxs = [0, 1, 2, 3].map((c) => `${prefix}${c}`);
+	ctxs.forEach((ctx, c) => appearOn(send, DIAL, ctx, device, { column: c, row: 0 }, { readingKey: temp.key, label: `Dial ${ctx}` }));
+	await waitUntil(() => ctxs.every((c) => (lastSvg(c) ?? "").includes(`Dial ${c}`)), 3000);
+	const made = await ask(send, ctxs[0], { event: "stripCreate", opId: `${prefix}-create`, layout: "whole", patch: [{ op: "set", path: "panes.0.series", value: [{ key: temp.key }] }] });
+	await waitUntil(() => ctxs.every((c) => stored.get(c)?.stripGroup?.rev === 1), 1500);
+	return { ctxs, id: made?.groupId, ok: made?.ok === true && made.rev === 1 };
+}
+
+/** The same page under other contexts (a second copy of the profile comes
+ * into view, or the first one comes back): the old page's dials go first. */
+async function showPage(send, device, from, to, docs) {
+	for (const c of from) disappearOn(send, c);
+	to.forEach((ctx, c) => appearOn(send, DIAL, ctx, device, { column: c, row: 0 }, structuredClone(docs[c])));
+	await waitUntil(() => to.every((c) => feedback.some((f) => f.context === c && f.at >= Date.now() - 1500)), 2000);
+}
+
+/** The first plugin process: the paste with nothing saved until the next
+ * edit, then the paste whose copy keeps a look from before "Use it
+ * everywhere". */
+async function pasteLegs(send) {
+	if (learned === null) {
+		appearOn(send, DIAL, "p-learn", PASTE3, { column: 3, row: 1 }, {});
+		await sleep(1500);
+		panelAppears(send, "p-learn");
+		const from = panel.length;
+		send({ event: "sendToPlugin", action: DIAL, context: "p-learn", payload: { event: "getSensorTree" } });
+		await waitUntil(() => panel.slice(from).some((p) => p.payload?.event === "sensorTree"), 1500);
+		const readings = (panel.slice(from).find((p) => p.payload?.event === "sensorTree")?.payload?.groups ?? []).flatMap((g) => g.readings);
+		learned = { temp: readings.find((r) => /Temp/.test(r.label)), volt: undefined };
+		disappearOn(send, "p-learn");
+	}
+	const temp = learned.temp;
+	check("pasted copy: the fake offers a temperature", temp !== undefined);
+	if (temp === undefined) return;
+
+	// P1. A strip, a second copy of its profile edited there (15 min, Area,
+	// revision 3), and the first page back on screen.
+	const a = await stripOn(send, PASTE1, "pa", temp);
+	check("pasted copy: a whole strip at revision 1", a.ok, JSON.stringify(a));
+	const made = a.ctxs.map((c) => structuredClone(stored.get(c)));
+	const b = [0, 1, 2, 3].map((c) => `pb${c}`);
+	await showPage(send, PASTE1, a.ctxs, b, made);
+	const e1 = await ask(send, "pb0", { event: "stripEdit", opId: "pb-window", groupId: a.id, baseRev: 1, patch: [{ op: "set", path: "window", value: "15m" }] });
+	const e2 = await ask(send, "pb0", { event: "stripEdit", opId: "pb-style", groupId: a.id, baseRev: 2, patch: [{ op: "set", path: "panes.0.style", value: "area" }] });
+	await waitUntil(() => b.every((c) => stored.get(c)?.stripGroup?.rev === 3), 1500);
+	check("pasted copy: the second copy of the profile is edited to revision 3 (15 min, Area)", e1?.ok === true && e2?.ok === true && e2.rev === 3 && b.every((c) => stored.get(c)?.stripGroup?.rev === 3), JSON.stringify([e1?.rev, e2?.rev]));
+	check("pasted copy: the copy's edits reach only the copy's dials", a.ctxs.every((ctx, i) => same(stored.get(ctx), made[i])));
+	const swipeFrom = writes.length;
+	await showPage(send, PASTE1, b, a.ctxs, made);
+	await sleep(2500);
+	const back = await ask(send, "pa0", { event: "stripGet", requestId: "pa-back" });
+	check("pasted copy: the first page comes back with its own setup, and the swipe writes nothing", same(stripSays(back), [1, "5m", "trend", null, null]) && writes.length === swipeFrom, JSON.stringify(stripSays(back)));
+
+	// The paste: dial 3 of the strip goes, and the copy's dial 3 (a new
+	// context, with fields a later version may add) is pasted there.
+	const rest = ["pa0", "pa1", "pa3"];
+	const copyDoc = structuredClone(stored.get("pb2"));
+	const pasted = { ...copyDoc, label: "From the copy", laterField: { kept: [1, 2] }, stripGroup: { ...copyDoc.stripGroup, laterGroupField: "kept", config: { ...copyDoc.stripGroup.config, laterConfigField: 7 } } };
+	const pasteFrom = writes.length;
+	disappearOn(send, "pa2");
+	appearOn(send, DIAL, "pz2", PASTE1, { column: 2, row: 0 }, structuredClone(pasted));
+	await sleep(600);
+	check("pasted copy: nothing is written when the pasted dial appears", writes.length === pasteFrom, `${writes.length - pasteFrom} writes`);
+	const held = await ask(send, "pa0", { event: "stripGet", requestId: "pa-held" });
+	check("pasted copy: the strip keeps its own setup (revision 1, 5 min, Trend) and says dial 3 holds another copy", same(stripSays(held), [1, "5m", "trend", "foreign", [2]]), JSON.stringify(stripSays(held)));
+	check("pasted copy: on screen the strip's dials draw their own setup, the gap and the line that says so", /Pasted strip setup differs, see dial settings/.test(frameText(rest)) && /Dial 3 missing/.test(frameText(rest)) && !/15 min/.test(frameText(rest)), frameText(rest).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").slice(0, 200));
+	const asks = await ask(send, "pz2", { event: "stripGet", requestId: "pz-held" });
+	check("pasted copy: the pasted dial is not in the strip, and its panel asks (it holds revision 3 of the strip's group)", asks?.self?.joined === false && asks.self.foreign?.groupId === a.id && asks.self.foreign.rev === 3, JSON.stringify(asks?.self));
+	check("pasted copy: the pasted dial draws its own face", (lastSvg("pz2") ?? "").includes("From the copy"), (lastSvg("pz2") ?? "").slice(0, 120));
+	await waitUntil(() => writes.length > pasteFrom, 2500);
+	await sleep(500);
+	trace("writes after the paste", pasteFrom);
+	const apart = writes[pasteFrom]?.settings ?? {};
+	check("pasted copy: one second on, exactly one write, to the pasted dial", writes.length === pasteFrom + 1 && writes[pasteFrom].context === "pz2", `${writes.length - pasteFrom} writes`);
+	check("pasted copy: it keeps the copy apart as pasted, later fields included, with no strip copy of its own and every other field as pasted", !("stripGroup" in apart) && same(apart.stripGroupPasted, pasted.stripGroup) && same(without(apart, "stripGroupPasted"), without(pasted, "stripGroup")), canon(apart).slice(0, 200));
+	check("pasted copy: the strip's documents are as the strip was made", rest.every((ctx) => same(stored.get(ctx), made[Number(ctx.slice(2))])));
+
+	// The next edit of the strip.
+	const editFrom = writes.length;
+	const edit = await ask(send, "pa0", { event: "stripEdit", opId: "pa-edit", groupId: a.id, baseRev: 1, patch: [{ op: "set", path: "decimals", value: "2" }] });
+	check("pasted copy: the next edit applies to the strip's own setup, at revision 2", edit?.ok === true && edit.rev === 2 && edit.config?.window === "5m" && edit.config?.panes?.[0]?.style === "trend", JSON.stringify([edit?.ok, edit?.reason, edit?.rev, edit?.config?.window]));
+	if (edit?.ok !== true && edit?.reason === "stale") {
+		// The before-case: the panel would send the revision the strip now
+		// shows. What that edit saves is printed, not judged.
+		const again = await ask(send, "pa0", { event: "stripEdit", opId: "pa-edit-again", groupId: a.id, baseRev: edit.rev, patch: [{ op: "set", path: "decimals", value: "2" }] });
+		console.log(`  the same edit at the revision the strip shows (${edit.rev}): ${again?.ok === true ? `saved revision ${again.rev}, ${again.config?.window}/${again.config?.panes?.[0]?.style}` : "refused"}`);
+	}
+	await waitUntil(() => writes.length >= editFrom + 3, 1500);
+	await sleep(400);
+	trace("writes of the next edit", editFrom);
+	const edited = writes.slice(editFrom);
+	check("pasted copy: the edit writes the strip's three dials once each (5 min, Trend, revision 2), never the pasted dial", edited.length === 3 && same(edited.map((w) => w.context).sort(), rest) && edited.every((w) => w.settings.stripGroup?.rev === 2 && w.settings.stripGroup.config?.window === "5m" && w.settings.stripGroup.config?.panes?.[0]?.style === "trend" && w.settings.stripGroup.config?.decimals === "2"), `${edited.length} writes`);
+	check("pasted copy: the pasted copy is still kept apart", same(stored.get("pz2")?.stripGroupPasted, pasted.stripGroup));
+	Object.assign(paste, { id: a.id, pasted, made });
+
+	// P2. The copy keeps its own Clear from before "Use it everywhere": the
+	// reset on appear must save nothing to the strip.
+	const c = await stripOn(send, PASTE2, "pc", temp);
+	check("stale looks: a whole strip at revision 1", c.ok);
+	const made2 = c.ctxs.map((ctx) => structuredClone(stored.get(ctx)));
+	const d = [0, 1, 2, 3].map((n) => `pd${n}`);
+	await showPage(send, PASTE2, c.ctxs, d, made2);
+	const look = await ask(send, "pd0", { event: "stripEdit", opId: "pd-look", groupId: c.id, baseRev: 1, patch: [{ op: "set", path: "window", value: "15m" }, { op: "set", path: "background", value: "clear" }] });
+	await waitUntil(() => d.every((ctx) => stored.get(ctx)?.stripGroup?.rev === 2), 1500);
+	check("stale looks: the second copy keeps its own Clear at revision 2, chosen before any reset", look?.ok === true && look.rev === 2 && look.config?.background === "clear" && look.config?.looksGen === undefined, JSON.stringify([look?.rev, look?.config?.background, look?.config?.looksGen]));
+	await showPage(send, PASTE2, d, c.ctxs, made2);
+	await sleep(1500);
+	const resetFrom = writes.length;
+	deliverGlobals(send, { ...globalsDoc, looksResetGen: 1 });
+	await sleep(1200);
+	check("stale looks: Use it everywhere with the first page on screen writes nothing (nothing on screen keeps its own look)", writes.length === resetFrom, `${writes.length - resetFrom} writes`);
+	const rest2 = ["pc0", "pc1", "pc3"];
+	const pasted2 = { ...structuredClone(stored.get("pd2")), label: "Copy with Clear" };
+	const paste2From = writes.length;
+	disappearOn(send, "pc2");
+	appearOn(send, DIAL, "py2", PASTE2, { column: 2, row: 0 }, structuredClone(pasted2));
+	await sleep(600);
+	trace("stale looks: writes when the pasted dial appears", paste2From);
+	check("stale looks: nothing is saved when the pasted dial appears", writes.length === paste2From, `${writes.length - paste2From} writes`);
+	await waitUntil(() => writes.length > paste2From, 2500);
+	await sleep(500);
+	trace("stale looks: writes one second on", paste2From);
+	const apart2 = writes[paste2From]?.settings ?? {};
+	check("stale looks: one second on, one write, to the pasted dial: its copy kept apart with its Clear untouched", writes.length === paste2From + 1 && writes[paste2From].context === "py2" && !("stripGroup" in apart2) && same(apart2.stripGroupPasted, pasted2.stripGroup) && apart2.stripGroupPasted?.config?.background === "clear", `${writes.length - paste2From} writes`);
+	check("stale looks: the strip's documents are as the strip was made", rest2.every((ctx) => same(stored.get(ctx), made2[Number(ctx.slice(2))])));
+	const held2 = await ask(send, "pc0", { event: "stripGet", requestId: "pc-held" });
+	check("stale looks: the strip keeps its own setup and says dial 3 holds another copy", same(stripSays(held2), [1, "5m", "trend", "foreign", [2]]) && held2?.group?.config?.background === undefined, JSON.stringify(stripSays(held2)));
+	// Keep the strip's setup: the pasted copy goes, the strip is untouched.
+	const keepFrom = writes.length;
+	const keep = await ask(send, "py2", { event: "stripResolve", opId: "py-keep", use: "group" });
+	await waitUntil(() => writes.length > keepFrom, 1500);
+	await sleep(300);
+	const kept = stored.get("py2") ?? {};
+	check("Keep the strip's setup: one write to the pasted dial, which keeps neither copy and every other field", keep?.ok === true && writes.length === keepFrom + 1 && writes[keepFrom].context === "py2" && !("stripGroup" in kept) && !("stripGroupPasted" in kept) && same(kept, without(pasted2, "stripGroup")), JSON.stringify([keep?.ok, keep?.detail, writes.length - keepFrom]));
+	const after2 = await ask(send, "pc0", { event: "stripGet", requestId: "pc-kept" });
+	check("Keep the strip's setup: the question is over and the strip was never written", same(stripSays(after2), [1, "5m", "trend", null, null]) && rest2.every((ctx) => same(stored.get(ctx), made2[Number(ctx.slice(2))])), JSON.stringify(stripSays(after2)));
+}
+
+/** The plugin process after a restart: the app shows the stored documents
+ * again. The pasted copy is still a question; Use this dial's copy brings
+ * it to every dial. Then the cases that must stay as they were. */
+async function pasteRestartLegs(send) {
+	if (paste.id === undefined) return;
+	const rest = ["pa0", "pa1", "pa3"];
+	// The pasted dial arrives in the middle of its page's dials.
+	const from = writes.length;
+	for (const ctx of ["pa0", "pz2", "pa1", "pa3"]) appearOn(send, DIAL, ctx, PASTE1, where.get(ctx).coordinates, stored.get(ctx));
+	await waitUntil(() => rest.every((ctx) => feedback.some((f) => f.context === ctx && f.at >= Date.now() - 2000)), 3000);
+	await sleep(2500);
+	const state = await ask(send, "pa0", { event: "stripGet", requestId: "pa-restart" });
+	const asks = await ask(send, "pz2", { event: "stripGet", requestId: "pz-restart" });
+	check("after a restart: the strip's setup is the authority (revision 2, 5 min, Trend) and the pasted copy is still a question", same(stripSays(state), [2, "5m", "trend", "foreign", [2]]) && asks?.self?.joined === false && asks.self.foreign?.rev === 3, JSON.stringify([stripSays(state), asks?.self]));
+	check("after a restart: nothing is written", writes.length === from, `${writes.length - from} writes`);
+	const use = await ask(send, "pz2", { event: "stripResolve", opId: "pz-use", use: "thisDial" });
+	await waitUntil(() => writes.length >= from + 4, 1500);
+	await sleep(400);
+	trace("writes of Use this dial's copy", from);
+	const all = [...rest, "pz2"];
+	check("Use this dial's copy: the copy's setup (15 min, Area) goes to every dial at revision 4, above both, one write each", use?.ok === true && use.rev === 4 && writes.length === from + 4 && all.every((ctx) => stored.get(ctx)?.stripGroup?.rev === 4 && stored.get(ctx).stripGroup.joined === true && stored.get(ctx).stripGroup.config?.window === "15m" && stored.get(ctx).stripGroup.config?.panes?.[0]?.style === "area"), JSON.stringify([use?.ok, use?.rev, writes.length - from]));
+	check("Use this dial's copy: the question is over, and the dial's own later field is kept", !("stripGroupPasted" in (stored.get("pz2") ?? {})) && same(stored.get("pz2")?.laterField, { kept: [1, 2] }));
+	await waitUntil(() => /15 min/.test(frameText(["pa0", "pa1", "pz2", "pa3"])), 2500);
+	check("Use this dial's copy: the strip draws the chosen setup across all four dials", /15 min/.test(frameText(["pa0", "pa1", "pz2", "pa3"])) && !/missing/.test(frameText(["pa0", "pa1", "pz2", "pa3"])));
+
+	// P3. What must stay as it was, on documents of its own (the strip as
+	// it was made, and that strip one edit on: revision 2, two decimals). A
+	// page whose dials hold different revisions (dial 3 was hidden through
+	// the edit) settles on the newest, the older one arriving first: no
+	// question, no write.
+	const coldFrom = writes.length;
+	const edited = { ...structuredClone(paste.made[0].stripGroup), rev: 2, config: { ...structuredClone(paste.made[0].stripGroup.config), decimals: "2" } };
+	const mixed = paste.made.map((doc, n) => (n === 2 ? structuredClone(doc) : { ...structuredClone(doc), stripGroup: structuredClone(edited) }));
+	const r = [0, 1, 2, 3].map((n) => `pr${n}`);
+	for (const n of [2, 0, 1, 3]) appearOn(send, DIAL, r[n], PASTE3, { column: n, row: 0 }, structuredClone(mixed[n]));
+	await sleep(2500);
+	const cold = await ask(send, "pr0", { event: "stripGet", requestId: "pr-cold" });
+	check("cold start: dials at revisions 2, 2, 1, 2 settle on revision 2 with no question and no write, the older one first", same(stripSays(cold), [2, "5m", "trend", null, null]) && cold?.group?.config?.decimals === "2" && same((cold?.slots ?? []).map((s) => s.state), ["joined", "joined", "joined", "joined"]) && writes.length === coldFrom, JSON.stringify([stripSays(cold), writes.length - coldFrom]));
+	// A second copy's page whose appears reach the plugin before the first
+	// page's disappears is not a paste: nothing is written, its strip forms.
+	const s = [0, 1, 2, 3].map((n) => `ps${n}`);
+	const other = mixed.map((doc) => ({ ...structuredClone(doc), stripGroup: { ...structuredClone(edited), rev: 5, config: { ...structuredClone(edited.config), window: "1m" } } }));
+	s.forEach((ctx, n) => appearOn(send, DIAL, ctx, PASTE3, { column: n, row: 0 }, structuredClone(other[n])));
+	for (const ctx of r) disappearOn(send, ctx);
+	await sleep(2600);
+	const formed = await ask(send, "ps0", { event: "stripGet", requestId: "ps-formed" });
+	check("a page that arrives before the old page left: its strip forms (revision 5, 1 min), nothing is written and its documents are untouched", same(stripSays(formed), [5, "1m", "trend", null, null]) && same((formed?.slots ?? []).map((x) => x.state), ["joined", "joined", "joined", "joined"]) && writes.length === coldFrom && s.every((ctx, n) => same(stored.get(ctx), other[n])), JSON.stringify([stripSays(formed), (formed?.slots ?? []).map((x) => x.state), writes.length - coldFrom]));
+	// The same order of events, onto a page whose dials hold different
+	// revisions: dial 2 still holds the setup on screen (revision 5, 1 min:
+	// its dial stack was hidden through an edit) and joins the strip as it
+	// stands, dials 1, 3 and 4 hold revision 7 (15 min). The page settles on
+	// the newest, as it does when the old page's dials leave first: none of
+	// its dials is taken for a paste, nothing is written, nothing asks.
+	const m = [0, 1, 2, 3].map((n) => `pm${n}`);
+	const newest = other.map((doc, n) => (n === 1 ? structuredClone(doc) : { ...structuredClone(doc), stripGroup: { ...structuredClone(doc.stripGroup), rev: 7, config: { ...structuredClone(doc.stripGroup.config), window: "15m" } } }));
+	m.forEach((ctx, n) => appearOn(send, DIAL, ctx, PASTE3, { column: n, row: 0 }, structuredClone(newest[n])));
+	for (const ctx of s) disappearOn(send, ctx);
+	await sleep(2600);
+	const settled = await ask(send, "pm1", { event: "stripGet", requestId: "pm-settled" });
+	const asking = [];
+	for (const ctx of m) asking.push((await ask(send, ctx, { event: "stripGet", requestId: `${ctx}-asks` }))?.self?.foreign ?? null);
+	trace("writes of the page with different revisions that arrived before the old page left", coldFrom);
+	check("a page with different revisions that arrives before the old page left: it settles on its newest (revision 7, 15 min) with every dial in the strip", same(stripSays(settled), [7, "15m", "trend", null, null]) && same((settled?.slots ?? []).map((x) => x.state), ["joined", "joined", "joined", "joined"]), JSON.stringify([stripSays(settled), (settled?.slots ?? []).map((x) => x.state)]));
+	check("a page with different revisions that arrives before the old page left: nothing is written, its documents are untouched and no dial's panel asks", writes.length === coldFrom && m.every((ctx, n) => same(stored.get(ctx), newest[n])) && asking.every((f) => f === null), JSON.stringify([writes.length - coldFrom, m.map((ctx) => "stripGroupPasted" in (stored.get(ctx) ?? {})), asking]));
+	await waitUntil(() => /15 min/.test(frameText(m)), 2500);
+	check("a page with different revisions that arrives before the old page left: the strip draws the newest setup across all four dials, with no line about a pasted setup and no gap", /15 min/.test(frameText(m)) && !/Pasted strip setup differs|missing/.test(frameText(m)), frameText(m).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").slice(0, 200));
+}
+
+/** One plugin process from start to exit: runs `leg` once it registers,
+ * then closes its socket as the app does and waits for it to go. */
+async function runPlugin(label, leg, dir = pluginDir) {
+	Object.assign(pi, { context: null, count: 0 });
+	const ran = new Promise((resolve) => {
+		onRegister = async (send) => {
+			try {
+				await leg(send);
+			} catch (err) {
+				console.error(`${label} crashed:`, err);
+				results.errors.push(String(err));
+			}
+			resolve();
+		};
+	});
+	stopping = false;
+	const child = spawn(process.execPath, pluginArgv(PORT, "e2e-strip", info), {
+		cwd: dir,
+		stdio: ["ignore", "inherit", "inherit"],
+		env: { ...process.env, HWINFO_LOG_LEVEL: "info", HWINFO_SM2_NAME: MAPPING_NAME, HWINFO_SM2_MUTEX_NAME: MUTEX_NAME }
+	});
+	plugin = child;
+	const exited = new Promise((resolve) => {
+		child.once("exit", (code) => {
+			if (!stopping) {
+				console.error(`plugin exited early with code ${code}`);
+				if (fake !== null) fake.kill();
+				process.exit(1);
+			}
+			resolve(code);
+		});
+	});
+	await ran;
+	stopping = true;
+	let killed = false;
+	const timer = setTimeout(() => {
+		killed = true;
+		child.kill();
+	}, 5000);
+	for (const client of wss.clients) client.close();
+	const code = await exited;
+	clearTimeout(timer);
+	check(`plugin exits when the app socket closes${label === "" ? "" : ` (${label})`}`, !killed, killed ? "killed after 5 s" : `exit ${code}`);
+}
+
 async function finish() {
 	if (finished) return;
 	finished = true;
@@ -909,23 +1214,7 @@ async function finish() {
 	if (results.gapNote !== undefined) console.log(`gap note "Dial 6 left the strip" drawn: ${results.gapNote}`);
 	if (results.wipe !== undefined) console.log(`screen wipe: ${results.wipe.map((w) => `${w.context}@${w.afterMs}ms`).join(" ")}; cycle after the panel closed ${results.cycleAfterMs} ms, after the hold ${results.cycleResumeMs} ms`);
 	for (const label of ["+ XL wholeSeam", "+ splitSeam", "+ XL readout leftSeam"]) if (results[label] !== undefined) console.log(`seam ${label.replace("Seam", "")}: ${JSON.stringify(results[label])}`);
-	const shutdown = await new Promise((resolve) => {
-		if (plugin === null || plugin.exitCode !== null) {
-			resolve({ clean: true, detail: "already exited" });
-			return;
-		}
-		const timer = setTimeout(() => {
-			plugin.kill();
-			resolve({ clean: false, detail: "killed after 5 s" });
-		}, 5000);
-		plugin.once("exit", (code) => {
-			clearTimeout(timer);
-			resolve({ clean: true, detail: `exit ${code}` });
-		});
-		for (const client of wss.clients) client.close();
-		wss.close();
-	});
-	check("plugin exits when the app socket closes", shutdown.clean, shutdown.detail);
+	wss.close();
 	if (fake !== null && fake.exitCode === null) {
 		fake.stdin.write("exit\n");
 		await Promise.race([new Promise((r) => fake.once("exit", r)), sleep(3000).then(() => fake.kill())]);
@@ -940,7 +1229,10 @@ const info = buildInfo({
 		{ id: XL, name: "Harness + XL", size: { columns: 9, rows: 4 }, type: 13 },
 		{ id: PLUS, name: "Harness Plus", size: { columns: 4, rows: 2 }, type: 7 },
 		{ id: XL2, name: "Owner + XL", size: { columns: 9, rows: 4 }, type: 13 },
-		{ id: PLUS2, name: "Owner Plus", size: { columns: 4, rows: 2 }, type: 7 }
+		{ id: PLUS2, name: "Owner Plus", size: { columns: 4, rows: 2 }, type: 7 },
+		{ id: PASTE1, name: "Paste Plus 1", size: { columns: 4, rows: 2 }, type: 7 },
+		{ id: PASTE2, name: "Paste Plus 2", size: { columns: 4, rows: 2 }, type: 7 },
+		{ id: PASTE3, name: "Paste Plus 3", size: { columns: 4, rows: 2 }, type: 7 }
 	]
 });
 
@@ -958,24 +1250,19 @@ await new Promise((resolve, reject) => {
 	fake.once("exit", () => reject(new Error("fake-hwinfo died before READY")));
 });
 
-plugin = spawn(process.execPath, pluginArgv(PORT, "e2e-strip", info), {
-	cwd: pluginDir,
-	stdio: ["ignore", "inherit", "inherit"],
-	env: { ...process.env, HWINFO_LOG_LEVEL: "info", HWINFO_SM2_NAME: MAPPING_NAME, HWINFO_SM2_MUTEX_NAME: MUTEX_NAME }
-});
-plugin.on("exit", (code) => {
-	if (!finished) {
-		console.error(`plugin exited early with code ${code}`);
-		if (fake !== null) fake.kill();
-		process.exit(1);
-	}
-});
-
 setTimeout(() => {
 	if (!finished) {
 		console.error("E2E STRIP: timeout, scenario never completed");
-		plugin.kill();
+		if (plugin !== null) plugin.kill();
 		if (fake !== null) fake.kill();
 		process.exit(1);
 	}
-}, 240000).unref();
+}, 330000).unref();
+
+if (ONLY !== "paste") await runPlugin("", scenario);
+// The pasted-copy legs start from the app's shared settings before any
+// "Use it everywhere", in plugin processes of their own.
+globalsDoc = { theme: "midnight" };
+await runPlugin("the pasted-copy legs", pasteLegs);
+await runPlugin("after the restart", pasteRestartLegs, restartDir);
+await finish();

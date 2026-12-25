@@ -19,8 +19,11 @@ import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { makeView } from "../scripts/lib/strip-fixtures";
-import { SensorType } from "../src/hwinfo/types";
+import { applyReadingLinks, type ReadingLink } from "../src/hwinfo/reading-links";
+import { SensorType, type SensorSnapshot } from "../src/hwinfo/types";
+import type { PollerStatus } from "../src/poller";
 import { applyStripEdit, type EditBase } from "../src/strip/edits";
+import { frameInput, freshView } from "../src/strip/frame";
 import { endText, scaleTicks, scaleView, toView } from "../src/strip/scale";
 import { buildStripScene, historyWidthFor, renderLogical, stripAlertColors, stripBandsFor, WINDOW_MS, type StripSceneInput, type StripSeriesInput } from "../src/strip/scene";
 import { newStripConfig, stripConfigOf, stripConfigToJson, stripPaneOf, stripReadingKeysOf, stripSeedOf } from "../src/strip/settings";
@@ -205,7 +208,8 @@ describe("every number of a reading with a format follows it", () => {
 		const left = scene({ style: "trend", readout: "left", series: PAIR, bands: [band] }, { formats: FORMATS }).texts;
 		assert.ok(left.includes("14.88") && left.includes("0.45") && !byteUnits(left).includes("MB"), left.join(" | "));
 		const compare = scene({ style: "compare", series: PAIR, bands: [band] }, { formats: FORMATS }).texts;
-		assert.ok(compare.includes("4090 free 14.88 GB") && compare.includes("3060 free 0.45 GB"), compare.join(" | "));
+		// 453 MB is under its 1,000 MB critical limit, so its value stands apart in the alert color.
+		assert.ok(compare.includes("4090 free 14.88 GB") && compare.includes("3060 free") && compare.includes("0.45 GB"), compare.join(" | "));
 		const lanes = scene({ style: "lanes", series: PAIR, overlays: { minmax: true, axes: true }, bands: [band] }, { formats: FORMATS }).texts;
 		assert.ok(lanes.includes("14.88 GB") && lanes.includes("0.45 GB") && lanes.includes("0.45GB to 12.10GB") && lanes.includes("3060 free (crit 1.00GB)"), lanes.join(" | "));
 		assert.ok(!byteUnits(lanes).includes("MB"), lanes.join(" | "));
@@ -245,6 +249,40 @@ describe("every number of a reading with a format follows it", () => {
 		const fixed = scene(trend, { formats: { [A]: GIB2, [B]: GIB2 }, dataUnits: "binary" }).texts;
 		const auto = scene(trend, { decimals: "2", dataUnits: "binary" }).texts;
 		assert.ok(fixed.includes("4090 free 14.53 GiB") && auto.includes("4090 free 14.53 GiB"), `${fixed.join(" | ")} // ${auto.join(" | ")}`);
+	});
+});
+
+describe("a rule Group keeps a reading's format while the other source of its confirmed pair is live", () => {
+	// One measurement, 453 MB, that Shared Memory calls A and Gadget calls G.
+	// Its format was saved while Shared Memory was live, so it is filed under A.
+	const G = "g:GPU [#1] RTX 3060:GPU Memory Available";
+	const LINKS: ReadingLink[] = [{ sharedMemory: A, gadget: G, unit: "MB", sensorType: SensorType.Other }];
+	const frame = (source: "shared-memory" | "gadget", view: string, links: readonly ReadingLink[], formats: unknown = { [A]: GB2 }): string[] => {
+		const key = source === "gadget" ? G : A;
+		const reading = { key, type: SensorType.Other, sensorIndex: 0, id: 5, label: "GPU Memory Available", unit: "MB", value: 453, valueMin: 453, valueMax: 453, valueAvg: 453 };
+		const raw = { pollTime: 1, version: 1, revision: 1, sensors: [{ index: 0, id: 0xa1, instance: 0, name: "GPU [#1]: RTX 3060" }], readings: [reading], byKey: new Map([[key, reading]]) } as SensorSnapshot;
+		const status: PollerStatus = { state: "ok", snapshot: applyReadingLinks(raw, links, 1), source };
+		const config = stripConfigOf({ layout: "whole", encoders: ENC, readingFormats: formats, panes: [{ style: "group", series: [], group: { from: "unit", unit: "MB", keys: [], view, limits: { warn: 2000, crit: 500, below: true, unit: "MB" } } }] });
+		const input = frameInput({ config, encoders: ENC, view: freshView(), sources: { status, history: { view: () => undefined, refused: () => false }, now: 60_000 } });
+		return buildStripScene(input).prims.flatMap((p) => (p.k === "text" ? [p.text] : p.k === "words" ? p.words.map((w) => w.text) : []));
+	};
+	for (const source of ["shared-memory", "gadget"] as const) {
+		it(`${source} live: the values, the readout, the scale and the limits read in GB with 2 decimals`, () => {
+			for (const view of ["auto", "rows", "now", "tiles"]) {
+				const texts = frame(source, view, LINKS);
+				assert.ok(texts.includes("0.45"), `${view}: ${texts.join(" | ")}`);
+				assert.ok(!byteUnits(texts).includes("MB"), `${view}: ${texts.join(" | ")}`);
+			}
+			const now = frame(source, "now", LINKS);
+			assert.ok(now.includes("crit 0.50GB") && now.includes("warn 2.00GB"), `a 500 MB limit: ${now.join(" | ")}`);
+		});
+	}
+
+	it("a reading with no confirmed pair, or an entry of its own, takes nothing from another key", () => {
+		const alone = frame("gadget", "auto", []);
+		assert.ok(alone.includes("453") && alone.includes("MB"), alone.join(" | "));
+		const own = frame("gadget", "auto", LINKS, { [A]: GB2, [G]: { unit: "MB", decimals: "1" } });
+		assert.ok(own.includes("453.0") && own.includes("MB"), `the live key's own entry first: ${own.join(" | ")}`);
 	});
 });
 

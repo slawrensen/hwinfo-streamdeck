@@ -15,13 +15,16 @@
 	// Build stamp: the panel names the code it actually runs, because the
 	// webview outlives on-disk refreshes and caches sub-resources. Read
 	// window.__hwPiVersion (or the console line) before trusting a repro.
-	const PI_BUILD = "1.8.0.0-54";
+	const PI_BUILD = "1.9.0.0-8";
 	window.__hwPiVersion = PI_BUILD;
 	console.log(`hwinfo PI build ${PI_BUILD}`);
 
 	const { streamDeckClient, useSettings, useGlobalSettings } = SDPIComponents;
 	const hw = hwShell;
 	const model = hw.model;
+	/** A panel string (ui/pi-strings.js), or the English written here when
+	 * that script is not loaded (the unit suites). */
+	const T = (key, english, params = {}) => (typeof hwT === "function" ? hwT(key, english, params) : english.replace(/\{(\w+)\}/g, (whole, name) => (Object.hasOwn(params, name) ? String(params[name]) : whole)));
 
 	const galleryEl = document.getElementById("theme-gallery");
 	const rotationSetEl = document.getElementById("rotation-set"); // dial PI only
@@ -48,6 +51,10 @@
 	// the row's `keys`. A row's own key always wins over another row's
 	// alias. Rebuilt with the tree, so every lookup below is one map read.
 	let treeIndex = new Map();
+	// A saved key HWiNFO no longer lists, mapped to the key of the reading
+	// that shows in its place now (the tree's standIns). Such a key resolves
+	// through that reading's row, but it is not a spelling of that reading.
+	let treeStandIns = new Map();
 	let treeFetchedOk = false; // last sensorTree arrived while HWiNFO was up
 	let treeHasSnapshot = false; // ok or stale, unlike an unavailable empty tree
 	let detailsSupported = null; // the plugin's one-shot detail-view answer for this deck
@@ -59,9 +66,10 @@
 		streamDeckClient.send("sendToPlugin", { event: "getSensorTree" });
 	}
 
-	function setTree(groups) {
+	function setTree(groups, standIns) {
 		tree = groups;
 		treeIndex = new Map();
+		treeStandIns = new Map();
 		if (tree === null) return;
 		for (const group of tree) {
 			for (const reading of group.readings) treeIndex.set(reading.key, { group, reading });
@@ -73,6 +81,12 @@
 				}
 			}
 		}
+		for (const pair of Array.isArray(standIns) ? standIns : []) {
+			const shown = treeIndex.get(pair?.to);
+			if (shown === undefined || typeof pair.from !== "string" || treeIndex.has(pair.from)) continue;
+			treeIndex.set(pair.from, shown);
+			treeStandIns.set(pair.from, pair.to);
+		}
 	}
 
 	// All value formatting comes from the plugin (its measurement authority):
@@ -81,9 +95,10 @@
 
 	/** The tree row a saved key resolves to ({ group, reading }), or null:
 	 * the row keyed by it, else the row whose alias list carries it. What
-	 * the runtime resolves through a confirmed link, this panel names,
-	 * ticks and colors through the same row. The saved key itself is never
-	 * rewritten and no name matching happens: a key no row lists is absent. */
+	 * the runtime resolves through a confirmed link, or to the reading
+	 * shown in place of a missing one, this panel names, ticks and colors
+	 * through the same row. The saved key itself is never rewritten and no
+	 * name matching happens: a key no row lists is absent. */
 	function treeEntryOf(key) {
 		return typeof key === "string" ? (treeIndex.get(key) ?? null) : null;
 	}
@@ -110,6 +125,15 @@
 	function readingLabelOf(key) {
 		return treeEntryOf(key)?.reading.label ?? null;
 	}
+
+	/** What a list calls a saved key: HWiNFO's label, or for a reading it does
+	 * not list its last known name or its kind, never the key. */
+	const listNameOf = (key) => readingLabelOf(key) ?? model.lostName(hw.state.settings, key);
+
+	// The label a reading is picked under is saved with the pick, in one
+	// write: staged here, sent by the save of the setting that holds the key.
+	const [, stageSavedAs] = useSettings("savedAs", undefined, null, false);
+	const keepLabelOf = (key, settings) => stageSavedAs(model.savedAsWith(settings, key, treeEntryOf(key)?.reading ?? null));
 
 	/** A saved key the last snapshot does not list, including a held stale
 	 * snapshot, just like the live preview's missing-reading check. The
@@ -155,12 +179,14 @@
 	 * resolves: the reading is not in the current HWiNFO layout, or the tree
 	 * has not arrived yet. An unnamed hex key in the document is itself the
 	 * signal that the reading is missing; a Gadget key names its reading
-	 * already and stays bare. */
+	 * already and stays bare. A key another reading shows in place of is
+	 * marked as replaced: that reading's name is not this key's name. */
 	function namedKey(value) {
 		const key = bareKey(value);
 		if (typeof key !== "string" || key === "" || key.startsWith("g:")) return key;
 		const label = readingLabelOf(key);
-		return label === null ? key : `${key}  ${label}`;
+		if (label === null) return key;
+		return `${key}  ${treeStandIns.has(key) ? (typeof hwT === "function" ? hwT("pi.links.replacedBy", "replaced by {name}", { name: label }) : `replaced by ${label}`) : label}`;
 	}
 
 	/** Runs `fn` over every reading key in a settings document, leaving every
@@ -302,11 +328,15 @@
 
 	/** A key and its aliases are one member: the dial steps a measurement
 	 * once however many of its keys the set holds, so a live row whose
-	 * saved twin is in the set ticks as in. */
-	function memberOfRotation(key) {
+	 * saved twin is in the set ticks as in, and so does the row of a reading
+	 * that shows in place of a member HWiNFO no longer lists. */
+	function memberTest(key) {
 		const keys = readingKeysOf(key);
-		const holds = (list) => list.some((k) => keys.includes(k));
-		return rotationGroups !== null ? rotationGroups.some((g) => holds(g.keys)) : holds(rotationKeys);
+		return (member) => keys.includes(member) || treeStandIns.get(member) === key;
+	}
+	function memberOfRotation(key) {
+		const isMember = memberTest(key);
+		return rotationGroups !== null ? rotationGroups.some((g) => g.keys.some(isMember)) : rotationKeys.some(isMember);
 	}
 
 	/** A reading's per-member name: saved under the key it shows as, else
@@ -352,11 +382,11 @@
 		// Already in through the key or an alias of it: nothing to write; a
 		// second endpoint would only be a duplicate the runtime collapses.
 		if (present === memberOfRotation(key)) return;
-		// Leaving takes the key and every alias of its reading out, so one
-		// untick never leaves the same measurement in under another key.
-		const keys = readingKeysOf(key);
+		// Leaving takes out every member the row ticks for, so one untick
+		// never leaves the same measurement in under another key.
+		const isMember = memberTest(key);
 		if (rotationGroups === null) {
-			rotationKeys = present ? [...rotationKeys, key] : rotationKeys.filter((k) => !keys.includes(k));
+			rotationKeys = present ? [...rotationKeys, key] : rotationKeys.filter((k) => !isMember(k));
 		} else if (present) {
 			// New ticks land in the marked collector group.
 			const target = rotationGroups[collectorIndex];
@@ -364,9 +394,10 @@
 		} else {
 			// Unticking removes the reading from every group holding it.
 			for (const group of rotationGroups) {
-				group.keys = group.keys.filter((k) => !keys.includes(k));
+				group.keys = group.keys.filter((k) => !isMember(k));
 			}
 		}
+		if (present) keepLabelOf(key, hw.state.settings);
 		writeRotation(rotationGroups !== null);
 	}
 
@@ -402,7 +433,7 @@
 	}
 
 	function rotationNameOf(key) {
-		return readingNameOf(key) ?? readingLabelOf(key) ?? key;
+		return readingNameOf(key) ?? listNameOf(key);
 	}
 
 	/** The sensor a saved key's reading comes from, or null. */
@@ -423,12 +454,16 @@
 	 * ("#1" from "Drive [#1]: ...", "CPU" against "GPU", "980" against
 	 * "990"), shortened; when the sensor names give nothing apart, the
 	 * reading's place among its twins in HWiNFO's list. Every twin gets a
-	 * different tag. Null when the name is unique (round 3, R07; re-review
-	 * VY02, BY04, PY07). */
+	 * different tag; two HWiNFO no longer lists have no sensor name to tell
+	 * them apart, so they are numbered as this list holds them. Null when the
+	 * name is unique (round 3, R07; re-review VY02, BY04, PY07). */
 	function twinTagOf(key, scope, nameOf) {
 		const shown = nameOf(key);
 		const source = sourceNameOf(key);
-		if (source === null) return null;
+		if (source === null) {
+			const lost = scope.filter((k) => keyIsMissing(k) && nameOf(k) === shown);
+			return lost.length < 2 ? null : `no. ${lost.indexOf(key) + 1}`;
+		}
 		const twins = scope.filter((k) => !sameReading(k, key) && nameOf(k) === shown && sourceNameOf(k) !== null);
 		if (twins.length === 0) return null;
 		const words = (name) => name.split(/[\s:,()]+/).filter(Boolean).map((w) => w.replace(/^\[(#\d+)\]$/, "$1"));
@@ -449,10 +484,14 @@
 		return `no. ${order.indexOf(key) + 1}`;
 	}
 
+	/** What the tag says, spoken: the whole sensor name, or the number. */
+	const twinSpoken = (key, tag) => (sourceNameOf(key) === null ? `, ${tag}` : ` from ${sourceNameOf(key)}`);
+
 	/** A member's name as spoken and in tooltips: the shown name, plus its
 	 * sensor when another member shows the same name. */
 	function twinSpokenName(key, scope, nameOf) {
-		return twinTagOf(key, scope, nameOf) === null ? nameOf(key) : `${nameOf(key)} from ${sourceNameOf(key)}`;
+		const tag = twinTagOf(key, scope, nameOf);
+		return tag === null ? nameOf(key) : `${nameOf(key)}${twinSpoken(key, tag)}`;
 	}
 
 	/** Every member of the rotation, across groups: the scope in which two
@@ -469,8 +508,8 @@
 		const pill = document.createElement("span");
 		pill.className = "hw-chip-badge hw-chip-source";
 		pill.textContent = tag;
-		pill.title = source;
-		pill.setAttribute("aria-hidden", "true"); // spoken as "from <sensor>"
+		if (source !== null) pill.title = source;
+		pill.setAttribute("aria-hidden", "true"); // spoken by twinSpoken
 		return pill;
 	}
 
@@ -523,10 +562,10 @@
 		option.setAttribute("aria-setsize", String(count));
 		const tag = twinTagOf(key, rotationScope(), rotationNameOf);
 		const from = tag === null ? "" : ` (${sourceNameOf(key)})`;
-		option.title = missing ? MISSING_TITLE : custom !== undefined && label !== null ? `${label}${from}, shown on the dial as ${custom}` : `${label ?? key}${from}`;
+		option.title = missing ? MISSING_TITLE : custom !== undefined && label !== null ? `${label}${from}, shown on the dial as ${custom}` : `${listNameOf(key)}${from}`;
 		const name = document.createElement("span");
 		name.className = "hw-set-name" + (custom !== undefined ? " renamed" : "");
-		name.textContent = custom ?? label ?? key;
+		name.textContent = rotationNameOf(key);
 		option.append(name);
 		if (tag !== null) {
 			option.append(twinPill(tag, sourceNameOf(key)));
@@ -534,7 +573,7 @@
 			// "#1"; the sensor's full name follows it for screen readers.
 			const spoken = document.createElement("span");
 			spoken.className = "hw-sr-only";
-			spoken.textContent = ` from ${sourceNameOf(key)}`;
+			spoken.textContent = twinSpoken(key, tag);
 			option.append(spoken);
 		}
 		if (missing) option.append(missingPill());
@@ -1213,7 +1252,7 @@
 		row.id = "rot-rename-row";
 		const label = document.createElement("label");
 		label.htmlFor = "rot-rename";
-		label.textContent = `Name on the dial for ${twinSpokenName(key, rotationScope(), (k) => readingLabelOf(k) ?? k)}`;
+		label.textContent = `Name on the dial for ${twinSpokenName(key, rotationScope(), listNameOf)}`;
 		const input = document.createElement("input");
 		input.type = "text";
 		input.id = "rot-rename";
@@ -2581,7 +2620,6 @@
 	}
 
 	function detailChip(key, index, tile, tileIdx, cellIdx, fullQuad) {
-		const label = readingLabelOf(key);
 		const chip = document.createElement("span");
 		chip.className = "hw-set-chip" + (keyIsMissing(key) ? " missing" : "");
 		chip.dataset.key = key;
@@ -2624,7 +2662,7 @@
 		});
 		const name = document.createElement("span");
 		name.className = "hw-set-name";
-		name.textContent = label ?? key;
+		name.textContent = listNameOf(key);
 		if (keyIsMissing(key)) {
 			name.title = MISSING_TITLE;
 		}
@@ -2655,8 +2693,7 @@
 		}
 		// Buttons dressed as glyphs need names: without these every remove
 		// on the page announces as the same bare "×" to assistive tech.
-		const detailName = (k) => readingLabelOf(k) ?? k;
-		const spokenName = twinSpokenName(key, listedDetailKeys(), detailName);
+		const spokenName = twinSpokenName(key, listedDetailKeys(), listNameOf);
 		const up = document.createElement("button");
 		up.type = "button";
 		up.className = "hw-detail-move";
@@ -2686,7 +2723,7 @@
 		remove.setAttribute("aria-label", `Remove ${spokenName} from the detail list`);
 		remove.textContent = "×";
 		chip.append(name);
-		const tag = twinTagOf(key, listedDetailKeys(), detailName);
+		const tag = twinTagOf(key, listedDetailKeys(), listNameOf);
 		if (tag !== null && override === "") chip.append(twinPill(tag, sourceNameOf(key)));
 		if (keyIsMissing(key)) chip.append(missingPill());
 		if (fullQuad) {
@@ -2719,7 +2756,6 @@
 	 * shrinks; see removeDetailKey); rename stays refused and reorder,
 	 * overrides and colors do not apply (it has no visible cell). */
 	function parkedPrimaryChip(key) {
-		const label = readingLabelOf(key);
 		const holder = document.createElement("span");
 		const chip = document.createElement("span");
 		chip.className = "hw-set-chip" + (keyIsMissing(key) ? " missing" : "");
@@ -2729,7 +2765,7 @@
 		// so the delegated click refuses it, and the text cursor and hover
 		// underline every other name wears were an invitation to nothing.
 		name.className = "hw-set-name parked";
-		name.textContent = `${label ?? key} (Back tile)`;
+		name.textContent = `${listNameOf(key)} (Back tile)`;
 		name.title = "This key's own sensor: it shows on the Back tile and is not listed in the view";
 		const remove = document.createElement("button");
 		remove.type = "button";
@@ -2738,7 +2774,7 @@
 		remove.title = "Remove from the detail list";
 		// Named for the same reason every other glyph button is: a bare "×"
 		// announces as nothing at all.
-		remove.setAttribute("aria-label", `Remove ${label ?? key} from the detail list`);
+		remove.setAttribute("aria-label", `Remove ${listNameOf(key)} from the detail list`);
 		remove.textContent = "×";
 		chip.append(name, remove);
 		holder.appendChild(chip);
@@ -3066,7 +3102,9 @@
 	// is a search box over a native checklist: every row is a real checkbox
 	// with its label, so nothing interactive hides inside a listbox option.
 	// Every matching reading renders: no row budget, so a deep selection is
-	// always reachable and visible when the list opens.
+	// always reachable and visible when the list opens. While a search is
+	// typed, the CPU, RAM, GPU and cooling readings it finds come first, under
+	// Suggested (pi-model.js rolesOf); each stays under its own source too.
 	const pickers = [];
 	let optionSeq = 0;
 
@@ -3123,7 +3161,9 @@
 		// the box is programmatically rewritten, so a stale display text can
 		// never filter the list.
 		let searchTyped = false;
-		let activeKey = ""; // the highlighted option (combobox only)
+		// The highlighted option (combobox only), by its row: a Suggested
+		// reading has two, told apart by data-at.
+		let activeKey = "";
 		// One id per reading key, numbered as keys appear: an encoded key
 		// could throw (a lone surrogate) or collide ("Core 0" and "Core_200")
 		// (external review AX75, AX76).
@@ -3187,7 +3227,7 @@
 				// The box is 198 px wide at the shipped panel width, so the cue is
 				// short enough to read whole and the title carries the rest.
 				searchEl.value = "";
-				searchEl.placeholder = "Saved reading not found. Search to pick another";
+				searchEl.placeholder = T("pi.guide.pickAnother", "{state}. Search to pick another", { state: model.missingWord(selectedKey, treeSource, hw.state.globals.source) });
 				searchEl.title = "The reading saved here is not in HWiNFO's current list. Search to pick another.";
 				searchEl.classList.add("missing");
 			} else if (selectedKey !== "" && tree !== null) {
@@ -3241,92 +3281,93 @@
 		// keystroke toggles `hidden` on the rows whose match changed and
 		// repaints nothing else, so typing stays fast with thousands of
 		// readings and never loses the list's scroll position.
-		let built = null; // { tree, rows: [{ key, el, box, hay, tick, badge }], byKey, boxes: [{ box, rows }], none }
+		let built = null; // { tree, byKey (by data-at), boxes: [{ box, rows: [{ key, el, source, reading, search, tick, badge }], repeats }], none, searchable }
 		const ROW_PX = 28; // a rendered .hw-row: 24 px content plus its padding
 		const GROUP_HEAD_PX = 27; // .hw-group line plus padding
 
-		function build() {
-			const frag = document.createDocumentFragment();
-			const rows = [];
-			const byKey = new Map();
-			const boxes = [];
-			for (let gi = 0; gi < tree.length; gi++) {
-				const group = tree[gi];
-				const box = document.createElement("div");
-				box.className = "hw-optgroup";
-				const header = document.createElement("div");
-				header.className = "hw-group";
-				header.id = `${pickerId}-g${gi}`;
-				const title = document.createElement("span");
-				title.textContent = group.name;
-				header.appendChild(title);
-				// Each source is a named group in both kinds of list, so a
-				// screen reader tells Drive #0's "Drive Temperature" from
-				// Drive #1's on entering the group.
-				box.setAttribute("role", "group");
-				box.setAttribute("aria-labelledby", header.id);
-				header.setAttribute("role", "presentation");
-				if (config.onGroupAdd !== undefined) {
-					// "Add this whole source" in one press. Bound by position in
-					// the rendered tree, not by name: source names are not unique
-					// (identical hardware, user renames, the orphan fallback).
-					const addAll = document.createElement("button");
-					addAll.type = "button";
-					addAll.className = "hw-group-add";
-					addAll.dataset.groupIndex = String(gi);
-					addAll.textContent = "+ all";
-					addAll.setAttribute("aria-label", `Add every reading of ${group.name}`);
-					if (!combobox) addAll.tabIndex = -1; // the checklist is one Tab stop; arrows move inside it
-					header.appendChild(addAll);
-				}
-				box.appendChild(header);
-				const groupLower = group.name.toLowerCase();
-				const members = [];
-				for (const reading of group.readings) {
-					const typeName = SENSOR_TYPE_NAMES[reading.type] || "";
-					let row;
-					let tick = null;
-					if (combobox) {
-						row = document.createElement("div");
-						row.setAttribute("role", "option");
-						row.id = optionId(reading.key);
-						row.setAttribute("aria-selected", "false");
-						row.className = "hw-row";
-					} else {
-						// A native checklist row: the label IS the hit area, the box
-						// its state, the name everything a screen reader needs.
-						row = document.createElement("label");
-						row.className = "hw-row";
-						tick = document.createElement("input");
-						tick.type = "checkbox";
-						tick.className = "hw-tick";
-						// One Tab stop for the whole checklist: the search box. Down
-						// Arrow enters the list, arrows move, Tab leaves it.
-						tick.tabIndex = -1;
-						row.appendChild(tick);
-					}
-					row.dataset.key = reading.key;
-					const label = document.createElement("span");
-					label.className = "hw-label";
-					label.textContent = reading.label;
-					const val = document.createElement("span");
-					val.className = "hw-val";
-					val.textContent = `${reading.display ?? ""}${typeName ? " · " + typeName : ""}`;
-					row.append(label, val);
-					if (tick !== null) tick.setAttribute("aria-label", [reading.label, group.name, reading.display ?? "", typeName].filter((part) => part !== "").join(", "));
-					box.appendChild(row);
-					const entry = { key: reading.key, el: row, hay: `${groupLower} ${reading.label.toLowerCase()}`, tick, badge: null, selected: false, marker: "" };
-					rows.push(entry);
-					members.push(entry);
-					byKey.set(reading.key, entry);
-				}
-				// Off-screen groups skip rendering (content-visibility in
-				// pi.css); their placeholder height is estimated from the real
-				// row geometry so a scroll to a deep row lands on it.
-				box.style.containIntrinsicSize = `auto ${GROUP_HEAD_PX + members.length * ROW_PX}px`;
-				boxes.push({ box, rows: members });
-				frag.appendChild(box);
+		/** One group of rows: the source at `gi` in the list, or, with `gpus`,
+		 * the readings a search suggests. */
+		function boxOf(gi, name, entries, gpus) {
+			const repeats = gpus !== undefined;
+			const box = document.createElement("div");
+			box.className = "hw-optgroup";
+			const header = document.createElement("div");
+			header.className = "hw-group";
+			header.id = `${pickerId}-g${gi}`;
+			const title = document.createElement("span");
+			title.textContent = name;
+			header.appendChild(title);
+			// Each source is a named group in both kinds of list, so a
+			// screen reader tells Drive #0's "Drive Temperature" from
+			// Drive #1's on entering the group.
+			box.setAttribute("role", "group");
+			box.setAttribute("aria-labelledby", header.id);
+			header.setAttribute("role", "presentation");
+			if (config.onGroupAdd !== undefined && !repeats) {
+				// "Add this whole source" in one press. Bound by position in
+				// the rendered tree, not by name: source names are not unique
+				// (identical hardware, user renames, the orphan fallback).
+				const addAll = document.createElement("button");
+				addAll.type = "button";
+				addAll.className = "hw-group-add";
+				addAll.dataset.groupIndex = String(gi);
+				addAll.textContent = "+ all";
+				addAll.setAttribute("aria-label", `Add every reading of ${name}`);
+				if (!combobox) addAll.tabIndex = -1; // the checklist is one Tab stop; arrows move inside it
+				header.appendChild(addAll);
 			}
+			box.appendChild(header);
+			const members = [];
+			for (const { group: source, reading } of entries) {
+				const at = repeats ? `suggested ${reading.key}` : reading.key;
+				const typeName = SENSOR_TYPE_NAMES[reading.type] || "";
+				let row;
+				let tick = null;
+				if (combobox) {
+					row = document.createElement("div");
+					row.setAttribute("role", "option");
+					row.id = optionId(at);
+					row.setAttribute("aria-selected", "false");
+					row.className = "hw-row";
+				} else {
+					// A native checklist row: the label IS the hit area, the box
+					// its state, the name everything a screen reader needs.
+					row = document.createElement("label");
+					row.className = "hw-row";
+					tick = document.createElement("input");
+					tick.type = "checkbox";
+					tick.className = "hw-tick";
+					// One Tab stop for the whole checklist: the search box. Down
+					// Arrow enters the list, arrows move, Tab leaves it.
+					tick.tabIndex = -1;
+					row.appendChild(tick);
+				}
+				row.dataset.key = reading.key;
+				row.dataset.at = at;
+				const label = document.createElement("span");
+				label.className = "hw-label";
+				// Two cards' "GPU Temperature" are told apart by the card.
+				const twin = repeats && entries.some((other) => other.reading !== reading && other.reading.label === reading.label);
+				label.textContent = twin ? `${reading.label} · ${gpus.find((gpu) => gpu.name === source.name)?.short ?? model.gpuName(source.name)}` : reading.label;
+				if (repeats) row.title = `${reading.label} · ${source.name}`;
+				const val = document.createElement("span");
+				val.className = "hw-val";
+				val.textContent = `${reading.display ?? ""}${typeName ? " · " + typeName : ""}`;
+				row.append(label, val);
+				if (tick !== null) tick.setAttribute("aria-label", [reading.label, source.name, reading.display ?? "", typeName].filter((part) => part !== "").join(", "));
+				box.appendChild(row);
+				const entry = { key: reading.key, el: row, source, reading, search: null, tick, badge: null, selected: false, marker: "" };
+				members.push(entry);
+				built.byKey.set(at, entry);
+			}
+			// Off-screen groups skip rendering (content-visibility in
+			// pi.css); their placeholder height is estimated from the real
+			// row geometry so a scroll to a deep row lands on it.
+			box.style.containIntrinsicSize = `auto ${GROUP_HEAD_PX + members.length * ROW_PX}px`;
+			return { box, rows: members, repeats };
+		}
+
+		function build() {
 			const none = document.createElement("div");
 			none.className = "hw-more";
 			none.hidden = true;
@@ -3335,9 +3376,21 @@
 				none.setAttribute("role", "option");
 				none.setAttribute("aria-disabled", "true");
 			}
-			frag.appendChild(none);
-			listEl.replaceChildren(frag);
-			built = { tree, rows, byKey, boxes, none };
+			built = { tree, byKey: new Map(), boxes: [], none, searchable: false };
+			built.boxes = tree.map((group, gi) => boxOf(gi, group.name, group.readings.map((reading) => ({ group, reading }))));
+			listEl.replaceChildren(...built.boxes.map(({ box }) => box), none);
+		}
+
+		/** What only a typed search needs, made at its first letter: the words
+		 * each row is found by, and the group of suggested readings ahead of
+		 * the sources. */
+		function makeSearchable() {
+			const { find, gpus } = model.rolesOf(tree);
+			const suggested = boxOf(-1, T("pi.guide.suggested", "Suggested"), [...find.keys()].map(treeEntryOf), gpus);
+			built.boxes.unshift(suggested);
+			listEl.prepend(suggested.box);
+			for (const { rows } of built.boxes) for (const row of rows) row.search = model.searchOf(row.source, row.reading, find);
+			built.searchable = true;
 		}
 
 		function renderList() {
@@ -3358,18 +3411,20 @@
 			// Only a filter the user actually typed filters the list.
 			const raw = searchEl.value;
 			const tokens = searchTyped && raw !== "" ? tokensOf(raw) : [];
+			if (tokens.length > 0 && !built.searchable) makeSearchable();
 			let shown = 0;
 			// Alias-aware: a saved key the tree lists under a linked key
 			// highlights the live row it names.
 			const selectedRowKey = findSelected()?.reading.key ?? selectedKey;
-			for (const { box, rows } of built.boxes) {
+			for (const { box, rows, repeats } of built.boxes) {
 				let inBox = 0;
 				for (const row of rows) {
-					const visible = tokens.length === 0 || tokens.every((t) => row.hay.includes(t));
+					const visible = tokens.length === 0 ? !repeats : model.foundBy(row.search, tokens);
 					if (row.el.hidden === visible) row.el.hidden = !visible;
 					if (visible) inBox++;
 					if (combobox) {
-						const selected = row.key === selectedRowKey;
+						// The reading's own row alone wears the saved choice.
+						const selected = !repeats && row.key === selectedRowKey;
 						if (row.selected !== selected) {
 							row.selected = selected;
 							row.el.classList.toggle("selected", selected);
@@ -3479,6 +3534,7 @@
 		function commit(key) {
 			if (!combobox || !key) return;
 			config.onCommit?.(key); // a pick made here, never an echo
+			if (key !== selectedKey) keepLabelOf(key, { ...hw.state.settings, [config.setting]: key });
 			selectedKey = key;
 			setKey(selectedKey);
 			closeList();
@@ -3567,10 +3623,10 @@
 				openList(ev.key === "ArrowDown");
 				const rows = options();
 				if (rows.length === 0) return;
-				const at = rows.findIndex((r) => r.dataset.key === activeKey);
+				const at = rows.findIndex((r) => r.dataset.at === activeKey);
 				const step = ev.key === "ArrowDown" ? 1 : ev.key === "ArrowUp" ? -1 : ev.key === "PageDown" ? 10 : -10;
 				const next = at < 0 ? (step > 0 ? 0 : rows.length - 1) : Math.max(0, Math.min(rows.length - 1, at + step));
-				setActive(rows[next].dataset.key);
+				setActive(rows[next].dataset.at);
 			} else if (ev.key === "Enter" && listOpen) {
 				ev.preventDefault();
 				// Enter commits the highlighted option. With no highlight, it
@@ -3578,7 +3634,7 @@
 				// otherwise the list is the whole unfiltered tree, whose top row
 				// is unrelated, and picking it would silently swap the saved
 				// reading. Just close instead.
-				if (activeKey !== "") commit(activeKey);
+				if (activeKey !== "") commit(built?.byKey.get(activeKey)?.key ?? activeKey);
 				else if (searchTyped && searchEl.value !== "") commit(options()[0]?.dataset.key);
 				else closeList();
 			} else if (ev.key === "Tab" && listOpen) {
@@ -3632,7 +3688,9 @@
 				const tick = ev.target;
 				if (!(tick instanceof HTMLInputElement) || !tick.classList.contains("hw-tick") || tick.disabled) return;
 				const row = tick.closest(".hw-row");
-				if (row?.dataset.key) config.onTick(row.dataset.key, tick.checked);
+				if (!row?.dataset.key) return;
+				config.onTick(row.dataset.key, tick.checked);
+				renderList(); // a Suggested reading's other row follows
 			});
 			listEl.addEventListener("keydown", (ev) => {
 				if (ev.key === "Escape") {
@@ -4533,6 +4591,7 @@
 		const rulesBinding = useSettings("alertRules", () => renderAlertRows(), null);
 		const displayUnitStage = useSettings("alertDisplayUnit", undefined, null, false);
 		const displayUnitProofStage = useSettings("alertDisplayUnitFor", undefined, null, false);
+		const displayUnitProofSave = useSettings("alertDisplayUnitFor", undefined, null);
 		const notes0El = document.getElementById("alert-notes-0");
 		const snoozeItemEl = document.getElementById("snooze-item");
 		const keyAlertsNow = () => hw.state.preview?.effective?.keyAlerts ?? null;
@@ -4742,16 +4801,20 @@
 		// save (staged here, written with the number), with the exact text of
 		// Warn at, Critical at and Clear by it covers (alertDisplayUnitFor),
 		// so a version that retypes them without knowing the stamp cannot
-		// make it misread them. Without an answer about reading 1 (not
-		// reporting, or a stale preview) no unit is staged and a stamp that
-		// still counts stays, recorded for the new text.
+		// make it misread them. The field saves nothing when its text is the
+		// stored one, so the same number typed again, which turns on limits
+		// that are off for their unit, saves its stamp here. Without an
+		// answer about reading 1 (not reporting, or a stale preview) no unit
+		// is staged and a stamp that still counts stays, recorded for the
+		// new text.
 		for (const id of ["f-warn", "f-crit", "f-hyst"]) {
 			const input = document.getElementById(id);
 			if (input === null) continue;
 			const stampLegacyUnit = () => {
 				const unit = slotInfo(0) === null ? undefined : keyAlertsNow()?.legacyUnit;
 				if (typeof unit === "string" && hw.state.settings.alertDisplayUnit !== unit) displayUnitStage[1](unit);
-				if (typeof unit === "string" || model.provenDisplayUnit(hw.state.settings) !== undefined) displayUnitProofStage[1](model.alertStampProof(hw.state.settings, input.dataset.setting, input.value));
+				const stamp = typeof unit === "string" && hw.state.settings[input.dataset.setting] === input.value ? displayUnitProofSave : displayUnitProofStage;
+				if (typeof unit === "string" || model.provenDisplayUnit(hw.state.settings) !== undefined) stamp[1](model.alertStampProof(hw.state.settings, input.dataset.setting, input.value));
 			};
 			input.addEventListener("input", stampLegacyUnit);
 			input.addEventListener("compositionend", stampLegacyUnit);
@@ -4770,24 +4833,32 @@
 	// The dial's Warn at and Critical at (dial PI only): an edit of them, or
 	// of Clear by, stamps alertDisplayUnit with the unit the
 	// plugin compares them in (readingAlert.legacyUnit), staged to ride the
-	// field's own save, exactly as reading 1 on a key does. A later °C/°F
-	// switch then converts them instead of reinterpreting them. Without a
-	// current answer about the reading on the dial (not reporting, or a
-	// preview built for the reading before it) nothing is staged and any
-	// stamp already saved stays. Opening, a tick or a preview writes nothing.
+	// field's own save, or saved here when the text is the stored one,
+	// exactly as reading 1 on a key does. A later °C/°F switch then converts
+	// them instead of reinterpreting them. A Warn at or Critical at edit is
+	// meant for the reading on the dial; Clear by alone moves no limit, so
+	// it takes the unit they are in, whatever is on the dial, and none for
+	// limits saved with no unit (scopeUnit null): those judge every reading,
+	// and a unit would take them off the others. Without a current answer
+	// about the reading on the dial (not reporting, or a preview built for
+	// the reading before it) nothing is staged and any stamp already saved
+	// stays. Opening, a tick or a preview writes nothing.
 	if (hw.kind === "dial" && document.getElementById("f-warn") !== null) {
 		const dialUnitStage = useSettings("alertDisplayUnit", undefined, null, false);
 		const dialUnitProofStage = useSettings("alertDisplayUnitFor", undefined, null, false);
+		const dialUnitProofSave = useSettings("alertDisplayUnitFor", undefined, null);
 		for (const id of ["f-warn", "f-crit", "f-hyst"]) {
 			const input = document.getElementById(id);
 			if (input === null) continue;
 			const stampDialLegacyUnit = () => {
-				const ra = hw.state.preview?.effective?.readingAlert;
+				const effective = hw.state.preview?.effective;
+				const ra = effective?.readingAlert;
 				const key = hw.state.settings.readingKey;
 				const current = ra !== undefined && ra !== null && typeof key === "string" && ra.key === key;
-				const unit = current ? ra.legacyUnit : undefined;
+				const unit = !current ? undefined : id !== "f-hyst" ? ra.legacyUnit : effective.alert.scopeUnit === null ? undefined : effective.alert.unit;
 				if (typeof unit === "string" && hw.state.settings.alertDisplayUnit !== unit) dialUnitStage[1](unit);
-				if (typeof unit === "string" || model.provenDisplayUnit(hw.state.settings) !== undefined) dialUnitProofStage[1](model.alertStampProof(hw.state.settings, input.dataset.setting, input.value));
+				const stamp = typeof unit === "string" && hw.state.settings[input.dataset.setting] === input.value ? dialUnitProofSave : dialUnitProofStage;
+				if (typeof unit === "string" || model.provenDisplayUnit(hw.state.settings) !== undefined) stamp[1](model.alertStampProof(hw.state.settings, input.dataset.setting, input.value));
 			};
 			input.addEventListener("input", stampDialLegacyUnit);
 			input.addEventListener("compositionend", stampDialLegacyUnit);
@@ -4845,8 +4916,6 @@
 		const trendWindowEl = document.getElementById("trend-window-item");
 		const sensorValueColorsEl = document.getElementById("sensor-value-colors");
 		const barRangeEl = document.getElementById("bar-range");
-		const warnEl = document.getElementById("f-warn");
-		const critEl = document.getElementById("f-crit");
 		const applyView = (value) => {
 			overviewRowsEl.hidden = value !== "overview" && value !== "tworow";
 			if (sensorValueColorsEl !== null) sensorValueColorsEl.hidden = overviewRowsEl.hidden;
@@ -4854,12 +4923,6 @@
 			// Only the two-row view draws row trends.
 			if (trendWindowEl !== null) trendWindowEl.hidden = value !== "tworow";
 			if (barRangeEl !== null) barRangeEl.hidden = value === "tworow" || value === "overview";
-			// The multi-row views draw no bar: alerts tint the row VALUE
-			// there (the dial renderer's alert indicator), so the threshold
-			// placeholders must promise the mechanism the view really has.
-			const single = value !== "tworow" && value !== "overview";
-			setPlaceholder(warnEl, single ? "Off (bar turns amber)" : "Off (row value turns amber)");
-			setPlaceholder(critEl, single ? "Off (bar turns red)" : "Off (row value turns red)");
 		};
 		followSetting("dialView", applyView);
 	}
@@ -4964,8 +5027,6 @@
 		const accentSetting = keyPanel ? "keyAccentWords" : "dialAccentWords";
 		const starsSetting = keyPanel ? "keyStars" : "dialStars";
 		const toneSetting = keyPanel ? "keySkyColor" : "dialSkyColor";
-		// The panel catalog (ui/pi-strings.js), English where it is absent.
-		const T = (key, english) => (typeof hwT === "function" ? hwT(key, english) : english);
 		const LOOK_NAMES = { theme: "Theme", glass: "Glass", tint: "Tint", outline: "Outline", clear: "Clear", stars: "Stars", dusk: "Dusk", nebula: "Nebula" };
 		const toneText = (name) => T(`pi.keyBackground.${model.TONE_TEXT[name][0]}`, model.TONE_TEXT[name][1]);
 		let own = { look: undefined, words: undefined, stars: undefined, tone: undefined };
@@ -5221,7 +5282,7 @@
 			ownLooksUse.textContent = USE_WORDS();
 		};
 		ownLooksUse?.addEventListener("blur", disarmUse);
-		ownLooksUse?.addEventListener("click", (ev) => {
+		ownLooksUse?.addEventListener("click", async (ev) => {
 			if (ownLooksUse.dataset.armed !== "true") {
 				ownLooksUse.dataset.armed = "true";
 				ownLooksUse.textContent = ARMED_WORDS();
@@ -5231,6 +5292,12 @@
 			}
 			if ((ev?.detail ?? 0) > 1 || performance.now() - useArmedAt < 450) return;
 			disarmUse();
+			// The link goes with the line; focus stays in the section.
+			sharedLookEl.focus();
+			// The count goes up from the stored one, so the press waits for the
+			// shared settings: before they arrive the panel holds none, and a
+			// count back at 1 would let older looks outlive the next presses.
+			await hw.globalsReady;
 			// Both pairs take what is shown (only a field that differs is
 			// staged), and the generation goes up, in one write.
 			const globals = hw.state.globals ?? {};
@@ -5247,8 +5314,6 @@
 				if (now.tone !== shared.tone) stage[`${kind}SkyColor`](shared.tone);
 			}
 			saveGen(model.looksGenOf(globals.looksResetGen) + 1);
-			// The link goes with the line; focus stays in the section.
-			sharedLookEl.focus();
 			setTimeout(askCount, 150);
 		});
 		renderShared();
@@ -5464,11 +5529,10 @@
 	function renderReadingColors() {
 		if (readingColorList === null) return;
 		const colorKeys = readingColorKeys();
-		const colorName = (k) => readingNameOf(k) ?? readingLabelOf(k) ?? k;
 		const rows = colorKeys.map((key) => {
 			const found = readingColorOf(key);
-			const tag = twinTagOf(key, colorKeys, colorName);
-			return { key, name: twinSpokenName(key, colorKeys, colorName), shown: tag === null ? colorName(key) : `${colorName(key)} ${tag}`, color: found === null ? null : found.color, from: found === null ? key : found.key };
+			const tag = twinTagOf(key, colorKeys, rotationNameOf);
+			return { key, name: twinSpokenName(key, colorKeys, rotationNameOf), shown: tag === null ? rotationNameOf(key) : `${rotationNameOf(key)} ${tag}`, color: found === null ? null : found.color, from: found === null ? key : found.key };
 		});
 		// An automatic well shows the color the dial draws for that row (the
 		// resolved theme's value color), not a fixed white; display only.
@@ -5605,8 +5669,6 @@
 		const scopeWordOf = () => (inStrip() ? "strip" : hw.kind === "key" ? "key" : "dial");
 		const KEPT = "\u0000kept";
 		const BYTE_ONLY = "Fixed units are for byte readings (MB, GB and similar).";
-		// The panel catalog (ui/pi-strings.js), English where it is absent.
-		const T = (key, english, params) => (typeof hwT === "function" ? hwT(key, english, params) : english.replace(/\{(\w+)\}/g, (m, name) => (Object.hasOwn(params, name) ? String(params[name]) : m)));
 		/** A row's note while the face draws its reading past its own text:
 		 * what it shows on this key or dial (the row's name line names the
 		 * reading, and the note stays one line), then the unit or the
@@ -5647,7 +5709,7 @@
 			if (inStrip()) {
 				// A strip lists every reading: no Show all.
 				const keys = formatsCap.rows(stripReadings, false, null, () => false);
-				const nameOf = (k) => readingLabelOf(k) ?? k;
+				const nameOf = listNameOf;
 				return keys.map((key) => {
 					const tag = twinTagOf(key, keys, nameOf);
 					return { id: `k:${key}`, key, kind: "edit", title: nameOf(key), shown: tag === null ? nameOf(key) : `${nameOf(key)} ${tag}`, spoken: twinSpokenName(key, keys, nameOf) };
@@ -5656,7 +5718,7 @@
 			if (hw.kind === "key") {
 				const plan = model.formatRowPlan(hw.state.settings, sameReading);
 				const scope = plan.map((p) => p.key);
-				const nameOf = (k) => readingLabelOf(k) ?? k;
+				const nameOf = listNameOf;
 				return plan.map((p) => {
 					const label = readingLabelOf(p.key);
 					const spoken = label === null ? `Reading ${p.slot + 1}, not in the sensor list right now` : `Reading ${p.slot + 1}: ${twinSpokenName(p.key, scope, nameOf)}`;
@@ -5677,7 +5739,7 @@
 			const lead = sensorListLead(listed);
 			const ordered = lead === null ? listed : [lead, ...listed.filter((k) => k !== lead)];
 			const keys = formatsCap.rows(ordered, wholeSensorListed(), lead, (k) => model.readingFormatOf(formatsNow(), readingKeysOf(k)) !== null);
-			const nameOf = (k) => readingNameOf(k) ?? readingLabelOf(k) ?? k;
+			const nameOf = rotationNameOf;
 			return keys.map((key) => {
 				const tag = twinTagOf(key, ordered, nameOf);
 				return { id: `k:${key}`, key, kind: "edit", title: nameOf(key), shown: tag === null ? nameOf(key) : `${nameOf(key)} ${tag}`, spoken: twinSpokenName(key, ordered, nameOf) };
@@ -6659,7 +6721,7 @@
 			return;
 		}
 		if (p.event === "sensorTree") {
-			setTree(Array.isArray(p.groups) ? p.groups : []);
+			setTree(Array.isArray(p.groups) ? p.groups : [], p.standIns);
 			treeSource = p.source;
 			treeFetchedOk = p.state === "ok";
 			treeHasSnapshot = p.state === "ok" || p.state === "stale";
@@ -6827,7 +6889,7 @@
 				input.dataset.cell = String(cellIdx);
 				input.dataset.key = chipKey;
 				input.value = spec !== undefined ? (spec.labels[cellIdx] ?? "") : "";
-				input.placeholder = readingLabelOf(chipKey) ?? chipKey;
+				input.placeholder = listNameOf(chipKey);
 				input.spellcheck = false;
 				nameEl.replaceWith(input);
 				input.focus();
@@ -7091,7 +7153,7 @@
 				rotationNamesRaw = model.patchNames(rotationNamesRaw, key, name);
 			}
 			namesBinding[1](rotationNamesRaw);
-			if (speak) hw.announce("rotation-order", name !== "" ? `Named ${name} on the dial` : `${readingLabelOf(key) ?? key} uses HWiNFO's name again`, { repeat: true });
+			if (speak) hw.announce("rotation-order", name !== "" ? `Named ${name} on the dial` : `${listNameOf(key)} uses HWiNFO's name again`, { repeat: true });
 		}
 		// Names typed but not yet committed are saved by the leave flush,
 		// without rebuilding under the caret.
@@ -7322,6 +7384,7 @@
 			// the old five-second window, so a screen reader user missed it.
 			let armedAt = 0;
 			let armedValue = ""; // the document the arm was for
+			let writing = false; // a confirmed Replace is still to be written
 			// Leaving the button or editing the well disarms, and the note
 			// then says nothing happened, so no stale "press again" stays
 			// behind (round 3, R09).
@@ -7337,6 +7400,7 @@
 			button?.addEventListener("blur", () => disarm());
 			el.addEventListener("input", () => disarm());
 			return async (ev) => {
+				if (writing) return;
 				const detail = ev.detail;
 				const pressedAt = performance.now();
 				if (!dirty.has(el)) await fillWell(el);
@@ -7373,9 +7437,16 @@
 				// Names come off here, whether this build wrote them or a person
 				// typed them: what lands in settings is keys alone. A document
 				// that never carried a name passes through unchanged.
-				write(mapReadingKeys(doc, bareKey));
-				say(`Replaced the ${what} settings; reloading the panel.`);
-				setTimeout(() => window.location.reload(), 350);
+				// The write waits for the shared settings when they have not arrived
+				// (below), so Replaced and the reload wait for the write: a reload
+				// before it would drop it.
+				writing = true;
+				say(`Replacing the ${what} settings.`);
+				write(mapReadingKeys(doc, bareKey)).then(() => {
+					writing = false;
+					say(`Replaced the ${what} settings; reloading the panel.`);
+					setTimeout(() => window.location.reload(), 350);
+				});
 			};
 		};
 		document.getElementById("config-key-copy")?.addEventListener("click", copy(configKeyEl));
@@ -7413,7 +7484,7 @@
 	// and tree changes; a tick that changes nothing rewrites nothing.
 	const labelFor = (key) => readingLabelOf(key);
 	if (hw.kind === "key" || hw.kind === "dial") {
-		hw.summary("reading", (st) => model.readingSummary(hw.kind, st.settings, st.preview, labelFor));
+		hw.summary("reading", (st) => model.readingSummary(hw.kind, st.settings, st.preview, labelFor, st.globals.source));
 		hw.summary("display", (st) => {
 			if (!hw.redirected("textMode")) return model.displaySummary(hw.kind, st.settings, st.globals, st.preview);
 			// On a strip: the strip's text, decimals, °F and look, no dial view.

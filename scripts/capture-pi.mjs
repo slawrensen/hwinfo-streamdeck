@@ -575,8 +575,9 @@ try {
 	if (ticked.result?.value !== 2) throw new Error(`dial picker: expected to tick 2 rows, ticked ${JSON.stringify(ticked.result?.value ?? ticked.exceptionDetails?.text)}; refusing to capture`);
 	await sleep(500);
 	await capture("pi-dial-picker.png");
-	await evaluate(`(() => { for (const tick of document.querySelectorAll('#pickerr-list input.hw-tick:checked')) tick.click(); return "ok"; })()`);
-	await sleep(400);
+	// One at a time: a reading under Suggested has a second row under its
+	// sensor, and a click on both would tick it again.
+	for (let i = 0; i < 4 && (await evaluate(`(() => { const tick = document.querySelector('#pickerr-list input.hw-tick:checked'); tick?.click(); return tick !== null; })()`)).result?.value === true; i++) await sleep(400);
 
 	// ---- dial PI: rotation set (cross-sensor ticks, shown as chips) ----
 	// Tick one reading from three different sensors, the way a user would:

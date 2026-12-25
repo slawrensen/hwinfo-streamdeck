@@ -17,6 +17,7 @@ import { renderDial, renderDialOverview, renderDialTwoRow } from "../src/ui/dial
 import { drawnZones } from "../src/ui/gauge.ts";
 import { renderDualKey, renderQuadKey, renderReadingKey, renderTripleKey } from "../src/ui/key-renderer.ts";
 import { loadThemes, resolvePalette } from "../src/ui/themes.ts";
+import { dialAlertText } from "./lib/dial-alert-text.ts";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const img = (name) => path.join(repoRoot, "docs", "assets", "img", name);
@@ -93,10 +94,10 @@ function history(seed, from, to, n = 36) {
 	});
 }
 
-const spark = (palette, label, valueText, unitText, seed, from, to) => renderReadingKey({ label, valueText, unitText, statBadge: "", history: history(seed, from, to), palette });
+const spark = (palette, label, valueText, unitText, seed, from, to) => renderReadingKey({ label, hwinfoName: true, valueText, unitText, statBadge: "", history: history(seed, from, to), palette });
 const gauge = (palette, label, valueText, unitText, kind, fraction) => renderReadingKey({ label, valueText, unitText, statBadge: "", gauge: { kind, fraction, zones: drawnZones(ZONES, config.alerts, palette.bg) }, palette });
-const single = (palette, title, value, unit, min, max, fraction, barColor = palette.accent) =>
-	renderDial({ title, valueText: value, unitText: unit, statsText: `▼ ${min}   ▲ ${max}   session`, fraction, palette, barColor });
+const single = (palette, title, value, unit, min, max, fraction, level) =>
+	renderDial({ title, valueText: value, unitText: unit, statsText: `▼ ${min}   ▲ ${max}   session`, fraction, palette, barColor: level ? config.alerts[level].bg : palette.accent, ...(level ? { text: dialAlertText(config, level, palette) } : {}) });
 const threeRows = (palette, rows, selected, stats, colors = []) =>
 	renderDialOverview({
 		rows: rows.map(([label, valueText, unitText], i) => ({ label, valueText, unitText, selected: i === selected, valueColor: colors[i] ?? palette.value })),
@@ -179,8 +180,8 @@ async function hero() {
 
 // Row one is the default look (type accents on, one sensor type per column);
 // row two the same themes with type accents off, on the other displays;
-// row three the alert palettes, which never tint per theme: keys flip the
-// whole face, dials flip the bar or the alerting row's value. Dials sit at
+// row three the alert palettes, which never tint per theme: keys fill the
+// whole face, dials color the number and the bar. Dials sit at
 // the Stream Deck +'s own proportion, a segment about 1.7 keys wide.
 async function themes() {
 	const K = 288;
@@ -208,8 +209,8 @@ async function themes() {
 	const blockW = 7 * K + 6 * GAP;
 	const DW = Math.floor((blockW - 2 * (K + GAP) - 2 * GAP) / 3 / 2) * 2;
 	const alertDials = [
-		single(pal("ultraviolet"), "VRM MOS", "88.4", "°C", "51.2", "88.4", 0.9, config.alerts.warn.bg),
-		single(pal("forest"), "GPU Hot Spot", "104", "°C · MAX", "61.0", "104", 0.97, config.alerts.crit.bg),
+		single(pal("ultraviolet"), "VRM MOS", "88.4", "°C", "51.2", "88.4", 0.9, "warn"),
+		single(pal("forest"), "GPU Hot Spot", "104", "°C · MAX", "61.0", "104", 0.97, "crit"),
 		threeRows(pal("midnight"), [["CPU Die", "86.1", "°C"], ["GPU Temp", "45.8", "°C"], ["DIMM 2", "39.3", "°C"]], 0, "▼42.6 ▲86.1", [config.alerts.warn.bg])
 	];
 
@@ -223,7 +224,7 @@ async function themes() {
 	for (let c = 0; c < 7; c++) layers.push({ input: text(K, HEAD, K / 2, 34, "middle", 28, strong(titleCase(THEMES[c]))), left: PAD + c * (K + GAP), top: PAD });
 	caption(row1 - CAP, `${strong("Type accents on")} (default): each graph takes its sensor type's color; Paper keeps its ink`);
 	caption(row2 - CAP, `${strong("Type accents off")}: each theme's own signal color`);
-	caption(row3 - CAP, `${strong("Alerts")} look the same on every theme: keys flip the whole face, dials the bar or the row`);
+	caption(row3 - CAP, `${strong("Alerts")}: a key fills with amber or red; a dial colors its number and bar, and fills on Ember`);
 	for (let c = 0; c < 7; c++) {
 		layers.push({ input: await keyPng(accentsOn[c], K), left: PAD + c * (K + GAP), top: row1 });
 		layers.push({ input: await keyPng(accentsOff[c], K), left: PAD + c * (K + GAP), top: row2 });
@@ -238,7 +239,7 @@ async function themes() {
 // ---------- dials: every theme on the touchscreen ----------
 
 // Void keeps the default type accents; the others run with type accents off,
-// so each shows its own signal color. Alerts recolor only the bar.
+// so each shows its own signal color. Alerts recolor the number and the bar.
 const CAPTION = 56;
 async function captionedDial(svg, theme, view) {
 	return sharp({ create: { width: 400, height: 200 + CAPTION, channels: 4, background: PANEL } })
@@ -259,8 +260,8 @@ async function dials() {
 		["Ember", "one reading", single(pal("ember"), "PSU Power In", "258", "W", "187", "340", 0.47)],
 		["Graphite", "two rows", twoRows(pal("graphite"), [["Physical Memory", "20.4", "GB", history(23, 19.6, 20.4, 15)], ["Total CPU Usage", "10.0", "%", history(24, 14, 10, 15)]], "▼ 20.0  ▲ 32.4  session")],
 		["Paper", "one reading", single(pal("paper"), "Core 0 Clock", "5625", "MHz", "3012", "5750", 0.95)],
-		["Graphite", "warn", single(pal("graphite"), "VRM MOS", "88.4", "°C", "51.2", "88.4", 0.9, config.alerts.warn.bg)],
-		["Void", "critical", single(pal("void", "temperature"), "GPU Hot Spot", "104", "°C · MAX", "61.0", "104", 0.97, config.alerts.crit.bg)]
+		["Graphite", "warn", single(pal("graphite"), "VRM MOS", "88.4", "°C", "51.2", "88.4", 0.9, "warn")],
+		["Void", "critical", single(pal("void", "temperature"), "GPU Hot Spot", "104", "°C · MAX", "61.0", "104", 0.97, "crit")]
 	];
 	const faces = [];
 	for (const [theme, view, svg] of tiles) faces.push(await captionedDial(svg, theme, view));

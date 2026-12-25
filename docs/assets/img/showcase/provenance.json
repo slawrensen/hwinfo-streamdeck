@@ -144,7 +144,7 @@
     },
     {
       "source": ".github/readme/dials.png",
-      "sourceSha256": "dcc0ecc6db971ebf23488d2f39767f704ebe60c29b2d2b544999a81b42c69d36",
+      "sourceSha256": "b0961720aa4cd3c1b7182924e94c7ebd6f39e6f0e062594d3e7e428b08a18753",
       "sourceSize": [
         1312,
         880
@@ -155,17 +155,18 @@
           "file": "dials.webp",
           "width": 1312,
           "height": 880,
-          "bytes": 112768,
-          "sha256": "e0f49fdcef95d75e69e2edec97fd9fda9150478b7d466835abcb32e9e40d67bb"
+          "bytes": 113506,
+          "sha256": "b479fb88b2951a375b51388bcccbdb330779126bcf6c797ce34d80c6d80a6e3f"
         },
         {
           "file": "dials.png",
           "width": 1312,
           "height": 880,
-          "bytes": 163867,
-          "sha256": "dcc0ecc6db971ebf23488d2f39767f704ebe60c29b2d2b544999a81b42c69d36"
+          "bytes": 163593,
+          "sha256": "b0961720aa4cd3c1b7182924e94c7ebd6f39e6f0e062594d3e7e428b08a18753"
         }
-      ]
+      ],
+      "release": "v1.9.0"
     },
     {
       "source": ".github/readme/dials.png",
@@ -247,7 +248,7 @@
     },
     {
       "source": ".github/readme/themes.png",
-      "sourceSha256": "12f1352f7d79c200b153f1ecfe1231756a7d326f666fe0eb5aea2ebb45ffd600",
+      "sourceSha256": "44292d12aec9eacc90cea137b3176a65e73c3e2a9feeabecb1932983034d0e97",
       "sourceSize": [
         2224,
         1172
@@ -263,21 +264,22 @@
           "file": "themes.webp",
           "width": 2224,
           "height": 804,
-          "bytes": 129518,
-          "sha256": "6a23f8e9005e591b876f6cbd5cbcd978b40253af87ba0a26d72289e87301d344"
+          "bytes": 129748,
+          "sha256": "e864ae515027ed441cd0257de9702a79cc88ca06ba1300112f9f48156cef2bf6"
         },
         {
           "file": "themes.png",
           "width": 2224,
           "height": 804,
-          "bytes": 271795,
-          "sha256": "cb0400c07cc063f6b387204b513ca46ef3da9e4ce4ec5ab947f9993d21eec437"
+          "bytes": 213724,
+          "sha256": "33e2638dc627743c9dc41275e4b6cd23bcfb4393e6dc46af5c04067ff09fb7ce"
         }
-      ]
+      ],
+      "release": "v1.9.0"
     },
     {
       "source": "docs/assets/img/themes-contact-sheet.png",
-      "sourceSha256": "68925c97f75f1429f0bf1d297e25e049ac2347702d5a7066c51fbb27c4e28091",
+      "sourceSha256": "c433117f08c8f208eb1b8dc19927bcf1d2a74fa77e8a6e8c8fe243650cccba53",
       "sourceSize": [
         1072,
         799
@@ -293,17 +295,18 @@
           "file": "themes-key-strip.webp",
           "width": 1072,
           "height": 168,
-          "bytes": 26090,
-          "sha256": "3629f69bfd57b7c7ac7ca15123a7eff0676e7570b629718603c72386b3c68643"
+          "bytes": 26136,
+          "sha256": "550e8b8a952bfd94e69c510747a73123361dbb5d0bcf9de6a5be41f2768c9ffe"
         },
         {
           "file": "themes-key-strip.png",
           "width": 1072,
           "height": 168,
-          "bytes": 49797,
-          "sha256": "913c19f2cfea05e1b8a6ac83c774441caf6661328af51bb673458461e01782dd"
+          "bytes": 43278,
+          "sha256": "215f80b99524f18765fc9d985990ab914c9f50e4d78d2862a5a76c3563007793"
         }
-      ]
+      ],
+      "release": "v1.9.0"
     }
   ]
 }

@@ -46,6 +46,8 @@ self.hwShell = (() => {
 		settings: {},
 		globals: {},
 		preview: null,
+		/** What the panel says about its data (pi-model.js statusOf). */
+		status: null,
 		face: "",
 		/** The plugin's theme palettes (the "themes" message), by id. */
 		themes: null,
@@ -90,9 +92,24 @@ self.hwShell = (() => {
 		else next.stripGroup = strip.latest;
 		return next;
 	}
+	// A pasted copy waits for a choice in stripGroupPasted, the plugin's alone
+	// as well. The plugin's answer to the choice comes here directly, its
+	// document through the app, so a save made in between still carries the
+	// copy just chosen about, and stored again it would be asked about again.
+	// From the answer until the app sends a document without that copy, saves
+	// leave it out. A copy pasted since is never lost by that: the plugin puts
+	// back one that still waits.
+	let chosenAbout = null; // that copy's text
+	const noteAnswer = () => (chosenAbout = stripText(state.settings.stripGroupPasted) || chosenAbout);
+	function withoutChosenCopy(doc) {
+		if (chosenAbout === null || !isDoc(doc) || stripText(doc.stripGroupPasted) !== chosenAbout) return doc;
+		const next = { ...doc };
+		delete next.stripGroupPasted;
+		return next;
+	}
 	const setSettings = client.setSettings.bind(client);
 	client.setSettings = (raw) => {
-		const doc = withLatestStripGroup(raw);
+		const doc = withoutChosenCopy(withLatestStripGroup(raw));
 		state.writes += 1;
 		if (isDoc(doc)) state.settings = doc;
 		emit("settings", { origin: "local" });
@@ -114,6 +131,10 @@ self.hwShell = (() => {
 			// it is (pi-model.js createGlobalsGuard().explicit).
 			const chosen = globalsGuard.explicit(doc);
 			if (isDoc(chosen)) state.globals = chosen;
+			// An edit of a list still waiting for its answer was made before this
+			// choice: whenever the answer comes, it must not put that edit back.
+			for (const finish of [...applies.values()]) finish(null);
+			lateApplies.clear();
 			emit("globals", { origin: "local" });
 			state.globalWrites += 1;
 			return setGlobals(chosen);
@@ -135,6 +156,7 @@ self.hwShell = (() => {
 		const doc = ev?.payload?.settings;
 		if (!isDoc(doc)) return;
 		if (kind === "dial") noteStripGroup(doc.stripGroup);
+		if (stripText(doc.stripGroupPasted) !== chosenAbout) chosenAbout = null;
 		state.settings = doc;
 		emit("settings", { origin: "echo" });
 	});
@@ -191,7 +213,7 @@ self.hwShell = (() => {
 		}
 	};
 	/**
-	 * Sends one explicit global edit (applyLink, applyCalculated) to the
+	 * Sends one explicit global edit (applyLink, editStandIn, applyCalculated) to the
 	 * plugin, which re-reads the latest globals and commits only its row
 	 * (src/global-writer.ts). Pending text is saved first; the panel's own
 	 * whole-document global saves wait for the answer (3 s at most). The
@@ -243,6 +265,7 @@ self.hwShell = (() => {
 		} else if ((p.event === "stripState" || p.event === "stripEditResult") && kind === "dial") {
 			if (typeof p.context === "string" && state.context !== "" && p.context !== state.context) return;
 			if ("stored" in p) noteStripGroup(p.stored);
+			if (p.op === "resolve" && p.ok === true) noteAnswer();
 			emit(p.event, p);
 		}
 		scheduleRender();
@@ -462,10 +485,13 @@ self.hwShell = (() => {
 	// restart shows the defaults again, one press on Open all from
 	// everything open. The panels' HTML starts with data-folds-pending, so
 	// the sections are hidden from the very first paint until the plugin
-	// answers; a remembered fold never flashes the defaults first. The wait
-	// is capped at 600 ms after the panel connects (the round trip measured
-	// about 320 ms in the Stream Deck app on the owner's deck, 2026-09-26),
-	// and at 1.5 s overall for a plugin that never connects.
+	// answers; a remembered fold never flashes the defaults first. Two
+	// waits, each capped from the event it is about: 1.5 s for the socket
+	// to open, then 600 ms for the plugin to answer (the round trip measured
+	// about 320 ms in the Stream Deck app on the owner's deck, 2026-09-26).
+	// The app's connect call only starts the socket opening: counted from
+	// there, a slow start used up the answer's time and the defaults showed
+	// first.
 	// The groups inside Advanced (details.hw-sub) fold and are remembered
 	// the same way; "How this works" help is not a section and is neither.
 	const sections = Array.from(document.querySelectorAll("details.hw-sec[id], details.hw-sub[id]"));
@@ -493,10 +519,13 @@ self.hwShell = (() => {
 	};
 	if (sections.length === 0) foldsReady("none");
 	else {
-		setTimeout(() => foldsReady("timeout"), 1500);
-		client.getConnectionInfo().then(() => {
+		const opening = setTimeout(() => foldsReady("timeout"), 1500);
+		client.getConnectionInfo().then(async () => {
 			performance.mark("hw-connected");
-			client.send("sendToPlugin", { event: "getPanelFolds", kind });
+			// Settles once the open socket has taken the question.
+			await client.send("sendToPlugin", { event: "getPanelFolds", kind });
+			performance.mark("hw-folds-asked");
+			clearTimeout(opening);
 			setTimeout(() => foldsReady("timeout"), 600);
 		});
 	}
@@ -871,69 +900,13 @@ self.hwShell = (() => {
 		return null;
 	}
 
-	/** What the face draws while the source is stale (src/ui/state-screens.ts),
-	 * the same on a key and a dial: Gadget cannot measure freshness, so it
-	 * never claims the data stopped. */
-	const staleFace = (p) => (p.source === "gadget" ? "Age unknown" : "Not updating");
-
-	/** A stale Shared Memory age in words, from the plugin's evidence clock
-	 * (whole seconds). Coarser as it grows, so a long outage repaints the
-	 * header once a minute instead of every second. */
-	function ageText(ms) {
-		const s = Math.floor(ms / 1000);
-		if (s < 60) return `${s} s`;
-		const m = Math.floor(s / 60);
-		return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
-	}
-
-	/** The longest age ageText writes under 100 h ("99 h 59 min"): the
-	 * state line keeps its room while it counts, so a longer age does not
-	 * wrap it onto one more line. Its digits are tabular (pi.css
-	 * .hw-state), so every shorter age fits; from 100 h 10 min the age is
-	 * a digit longer. Four days and more of frozen data is past what the
-	 * room is for. */
-	const AGE_ROOM_MS = (99 * 60 + 59) * 60_000;
-
-	/** The data state in one word and a tone; never "Live" unless it is. */
-	function dataState() {
-		const p = state.preview;
-		const s = state.settings;
-		const configured = typeof s.readingKey === "string" && s.readingKey !== "";
-		if (p === null) {
-			const waited = state.connectedAt > 0 && performance.now() - state.connectedAt > 3000;
-			return waited && !state.heardFromPlugin ? { text: "The plugin is not responding", tone: "danger" } : { text: "Connecting to the plugin", tone: "muted" };
-		}
-		if (p.state === "unavailable") return { text: "No HWiNFO data", tone: "danger" };
-		// The heading already says no reading is picked; the state line says
-		// whether there is HWiNFO data to pick from.
-		if (!configured) {
-			if (p.holding === true) return { text: "Reopening HWiNFO's source", tone: "warn" };
-			if (p.state === "stale") return { text: p.source === "gadget" ? "HWiNFO data age unknown" : "HWiNFO data not updating", tone: "warn" };
-			return { text: `HWiNFO ready · ${p.source === "gadget" ? "Gadget registry" : "Shared Memory"}`, tone: "muted" };
-		}
-		// A dial in a strip draws its slice, not its own saved reading.
-		if (p.missing === true && !stripJoined(p)) return { text: "Saved reading not found", tone: "warn" };
-		// The poller is riding out a source reopen on the last values: the
-		// state still reads as before, but nothing new is being read.
-		if (p.holding === true) return { text: `Reopening source · ${kind === "dial" ? "dial" : "key"} unchanged`, tone: "warn" };
-		if (p.state === "stale") return typeof p.staleForMs === "number" ? { text: `${staleFace(p)} for ${ageText(p.staleForMs)}`, tone: "warn", room: [`${staleFace(p)} for ${ageText(AGE_ROOM_MS)}`] } : { text: staleFace(p), tone: "warn" };
-		return { text: p.source === "gadget" ? "Live · Gadget registry" : "Live · Shared Memory", tone: "ok" };
-	}
-
-	/** The plugin says this dial draws its part of a strip. */
-	const stripJoined = (p) => kind === "dial" && isDoc(p?.strip) && p.strip.status === "joined";
+	const stripJoined = (p) => hwModel.stripJoined(kind, p);
 
 	/** The header's words for a dial in a strip: its layout and its place. */
 	function stripRole(p) {
 		const s = p.strip;
 		const where = s.layout === "split" ? "Equal split" : "Whole strip";
 		return { title: where, source: `Strip display · dial ${Number.isInteger(s.column) ? s.column + 1 : "?"}${s.mode === "paused" ? " · paused" : ""}` };
-	}
-
-	/** A data source forced to one provider, in the Connection select's words. */
-	function forcedSource() {
-		const src = state.globals.source;
-		return src === "gadget" ? "Gadget registry only" : src === "shared-memory" ? "Shared Memory only" : null;
 	}
 
 	/** The words a face SVG draws, in document order. Parsed as inert XML
@@ -1308,8 +1281,10 @@ self.hwShell = (() => {
 			setText(document.getElementById("head-source"), role.source);
 		} else {
 			const lines = reading !== null ? headLines(custom, reading) : null;
-			setText(document.getElementById("head-reading"), !configured ? "No reading selected" : lines !== null ? lines[0] : (custom ?? "Saved reading"));
-			setText(document.getElementById("head-source"), lines !== null ? lines[1] : configured && custom !== null ? "Saved reading" : "");
+			// Not listed: the name it was picked under, as the face says it.
+			const kept = custom ?? hwModel.savedUnder(s.savedAs, s.readingKey).label;
+			setText(document.getElementById("head-reading"), !configured ? "No reading selected" : lines !== null ? lines[0] : kept || "Saved reading");
+			setText(document.getElementById("head-source"), lines !== null ? lines[1] : configured && kept ? "Saved reading" : "");
 		}
 		// No room while the saved reading is missing: no step can happen
 		// until it is back (sensor-dial.ts advance and autoCycle hold).
@@ -1321,7 +1296,7 @@ self.hwShell = (() => {
 			// reading that is gone), the name and source line as shown.
 			syncWhole(reading !== null && !stripJoined(p) ? `${reading.label} · ${reading.source}` : ["head-reading", "head-source"].map((id) => document.getElementById(id).textContent).filter((line) => line !== "").join(" · "));
 		}
-		const ds = dataState();
+		const ds = state.status.head;
 		const stateEl = document.getElementById("head-state");
 		if (stateEl !== null) {
 			setText(stateEl, ds.text);
@@ -1353,98 +1328,13 @@ self.hwShell = (() => {
 		}
 	}
 
-	/** The recovery a missing saved key gets when it belongs to the other
-	 * provider: open Reading links with it in focus. Null otherwise. */
-	function pairAction(key, source) {
-		if (typeof key !== "string" || document.getElementById("sec-links") === null) return null;
-		const sharedMemoryKey = /^[a-f0-9]+:[a-f0-9]+:[a-f0-9]+$/i.test(key);
-		const gadgetKey = /^g2?:/.test(key);
-		if (sharedMemoryKey && source === "gadget") return ["pair", "Link it to a Gadget reading"];
-		if (gadgetKey && source === "shared-memory") return ["pair", "Link it to a Shared Memory reading"];
-		return null;
-	}
-
-	/** The Reading section's status block: a reason and the local repair. */
+	/** The status box under the header: what is wrong and the local repair
+	 * (pi-model.js statusOf decides; this draws). */
 	function renderStatus() {
 		const box = document.getElementById("reading-status");
 		if (box === null) return;
-		const p = state.preview;
-		const s = state.settings;
-		const configured = typeof s.readingKey === "string" && s.readingKey !== "";
-		const tree = state.tree;
-		let tone = "";
-		let lines = [];
-		let actions = [];
-		if (p === null && state.connectedAt > 0 && performance.now() - state.connectedAt > 3000 && !state.heardFromPlugin) {
-			tone = "danger";
-			lines = ["The HWiNFO Sensors plugin is not answering this panel. Settings you change here are still saved; restarting the Stream Deck app restarts the plugin."];
-		} else if (p !== null && p.state === "unavailable") {
-			tone = "danger";
-			lines = [p.hint || "HWiNFO data is unavailable."];
-			// A source forced to one provider never tries the other, which
-			// the generic hint cannot know: say so and point at the setting.
-			const forced = forcedSource();
-			if (forced !== null) {
-				lines.push(
-					state.globals.source === "gadget"
-						? "Data source is set to Gadget registry only, so Shared Memory is never read, even when enabled. Auto tries Shared Memory first, then Gadget."
-						: "Data source is set to Shared Memory only, so the Gadget registry is never read. Auto falls back to Gadget."
-				);
-			}
-			lines.push(configured ? "Your reading and every setting stay saved. Display settings can still be changed; they apply when data returns." : "Readings appear under Reading once HWiNFO publishes data.");
-			actions = [["retry", "Check again"], ["setup", "HWiNFO setup steps"]];
-			if (forced !== null) actions.push(["source", "Data source setting"]);
-		} else if (p !== null && configured && p.missing !== true && p.holding === true) {
-			tone = "warn";
-			lines = [`The plugin is reopening HWiNFO's data source (a sensor layout change, an HWiNFO restart or a busy source). The ${kind === "dial" ? "dial" : "key"} stays as it was for up to 15 s after the last new data, then shows live values or the problem. Your reading and settings are unchanged.`];
-		} else if (p !== null && ((configured && p.missing === true && !stripJoined(p)) || p.state === "stale")) {
-			// A missing reading and a stale source are separate facts, and a
-			// stale snapshot can carry both: each gets its own lines.
-			tone = "warn";
-			const missing = configured && p.missing === true && !stripJoined(p);
-			if (missing && s.readingKey.startsWith("calc:")) {
-				// A calculated reading lives in the plugin's own settings, not in
-				// HWiNFO's list: no sensor wake or restart brings it back.
-				lines.push("The saved calculated reading is no longer defined: it was deleted, or it came from another computer's settings. It stays saved with its label and colors until you pick another reading.");
-				actions.push(["pick", "Pick another reading"]);
-				if (document.getElementById("sec-calc") !== null) actions.push(["calc", "Calculated readings"]);
-			} else if (missing) {
-				lines.push(
-					`The saved reading is not in HWiNFO's current sensor list${tree !== null && Array.isArray(tree.groups) && tree.groups.length === 0 ? " (HWiNFO publishes no readings right now)" : ""}. It stays saved with its label and colors, and shows again if HWiNFO publishes it (for example after a sensor wakes or HWiNFO restarts).`
-				);
-				actions.push(["retry", "Reload sensor list"], ["pick", "Pick another reading"]);
-				// The saved key belongs to the provider that is not in use:
-				// a Reading link can carry it over (Advanced > Reading links).
-				const pair = pairAction(s.readingKey, p.source);
-				if (pair !== null) actions.push(pair);
-			}
-			if (p.state === "stale") {
-				// The words follow the plugin's evidence-based status. Gadget's
-				// hint is fixed text (its freshness cannot be measured), so it is
-				// shown as sent; the Shared Memory hint counts seconds, and a
-				// live region that changed every tick would be read out every
-				// tick, so that line stays fixed here.
-				lines.push(
-					p.source === "gadget"
-						? p.hint || "Gadget freshness is unknown. Check HWiNFO and Gadget reporting, or use Shared Memory Support."
-						: "No new Shared Memory measurements are arriving. Check HWiNFO and Shared Memory Support; a busy connection can also prevent reads."
-				);
-				if (!missing) lines.push(`The ${kind === "dial" ? "dial" : "key"} shows "${staleFace(p)}" until new data arrives. Your reading and settings are unchanged.`);
-				if (!missing) actions.push(["retry", "Check again"]);
-			}
-		} else if (tree !== null && tree.state === "ok" && Array.isArray(tree.groups) && tree.groups.length === 0) {
-			tone = "warn";
-			lines = ["HWiNFO is running but publishes no readings."];
-			actions = [["setup", "HWiNFO setup steps"]];
-		} else if (p !== null && p.state === "ok" && p.source === "gadget" && p.hint) {
-			// One line on every healthy Gadget panel; the plugin's whole
-			// account sits under Advanced > Connection (#source-now). A
-			// withheld-reading note asks the person to act, so when the
-			// plugin sends one the whole hint stays here (round 3, R11).
-			tone = "info";
-			lines = [/withheld/.test(p.hint) ? p.hint : "Gadget registry: current values only, no min, max or average."];
-		}
-		renderSourceNow(p);
+		const { tone, lines, actions } = state.status;
+		renderSourceNow(state.preview);
 		const signature = JSON.stringify([tone, lines, actions]);
 		if (box.dataset.signature === signature) {
 			answerCheck(box, tone);
@@ -1458,17 +1348,18 @@ self.hwShell = (() => {
 		const focusedAction = box.contains(document.activeElement) ? document.activeElement.dataset.statusAction : undefined;
 		const frag = document.createDocumentFragment();
 		for (const line of lines) {
-			const para = document.createElement("p");
-			para.textContent = line;
-			frag.appendChild(para);
+			const block = document.createElement(Array.isArray(line) ? "ol" : "p");
+			for (const step of Array.isArray(line) ? line : []) block.appendChild(document.createElement("li")).textContent = step;
+			if (!Array.isArray(line)) block.textContent = line;
+			frag.appendChild(block);
 		}
 		if (actions.length > 0) {
 			const row = document.createElement("div");
 			row.className = "hw-actions";
-			for (const [action, label] of actions) {
+			for (const [action, label, look = "btn"] of actions) {
 				const button = document.createElement("button");
 				button.type = "button";
-				button.className = "hw-btn";
+				button.className = `hw-${look}`;
 				button.dataset.statusAction = action;
 				button.textContent = label;
 				row.appendChild(button);
@@ -1483,6 +1374,9 @@ self.hwShell = (() => {
 		const hadFocus = box.contains(document.activeElement);
 		box.replaceChildren(frag);
 		if (focusedAction !== undefined) box.querySelector(`[data-status-action="${focusedAction}"]`)?.focus({ preventScroll: true });
+		// Its action went with the problem: the box's next button, else the
+		// first control under the box.
+		if (hadFocus && !box.contains(document.activeElement)) (box.querySelector("button") ?? document.querySelector("#sec-reading > summary, details.hw-sec > summary"))?.focus({ preventScroll: true });
 		// The press that fixed the problem is answered too: the region
 		// empties, so the panel says so once and keeps focus on a control
 		// that stays (round 3, re-review AY06).
@@ -1490,7 +1384,6 @@ self.hwShell = (() => {
 			checkAskedAt = 0;
 			const picked = typeof state.settings?.readingKey === "string" && state.settings.readingKey !== "";
 			announce("check", picked ? "HWiNFO answered: the reading is live again." : "HWiNFO is answering again.", { repeat: true });
-			if (hadFocus && !box.contains(document.activeElement)) document.querySelector("#sec-reading > summary, details.hw-sec > summary")?.focus({ preventScroll: true });
 		}
 		answerCheck(box, tone);
 	}
@@ -1538,11 +1431,19 @@ self.hwShell = (() => {
 		} else if (button.dataset.statusAction === "source") {
 			reveal("shared-source");
 		} else if (button.dataset.statusAction === "pick") {
-			reveal("picker-search");
+			// A strip brings up the screen that draws the missing reading; one
+			// whose graph takes its readings by a rule has no list.
+			emit("pick", state.status.lost);
+			const list = document.getElementById(state.status.pickAt ?? "picker-search");
+			reveal(list?.closest("[hidden]") === null ? list : "sec-strip");
+		} else if (button.dataset.statusAction === "support") {
+			// The button that copies it says how that went, so it comes into view.
+			reveal("support-report");
+			document.getElementById("support-report").click();
 		} else if (button.dataset.statusAction === "calc") {
 			reveal("sec-calc");
 		} else if (button.dataset.statusAction === "pair") {
-			emit("pair", state.settings.readingKey);
+			emit("pair", state.status.lost ?? state.settings.readingKey);
 			reveal("sec-links");
 		}
 	});
@@ -1582,6 +1483,8 @@ self.hwShell = (() => {
 	}
 
 	function render() {
+		const silent = state.connectedAt > 0 && performance.now() - state.connectedAt > 3000 && !state.heardFromPlugin;
+		state.status = hwModel.statusOf({ kind, settings: state.settings, preview: state.preview, tree: state.tree, source: state.globals.source, silent });
 		renderHeader();
 		renderStatus();
 		renderSummaries();

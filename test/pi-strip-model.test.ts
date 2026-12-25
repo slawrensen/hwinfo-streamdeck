@@ -19,7 +19,7 @@ import { GROUP_HISTORY_BUDGET_BYTES } from "../src/history/store";
 import { ENTRY_BYTES, TIERS } from "../src/history/window";
 import { buildSensorTree } from "../src/pi-protocol";
 import { applyStripEdit, MAX_EDIT_OPS } from "../src/strip/edits";
-import { resolveGroup } from "../src/strip/group";
+import { groupRuleOf, resolveGroup } from "../src/strip/group";
 import { autoScreenName } from "../src/strip/screens";
 import { tileShapeOf } from "../src/strip/tiles";
 import * as stripSettings from "../src/strip/settings";
@@ -497,6 +497,7 @@ describe("the Strip section's Group controls", () => {
 		GROUP_KEYS_MAX: number;
 		NEW_GROUP(): Record<string, unknown>;
 		groupRuleOf(raw: unknown): Record<string, unknown> | null;
+		ruleOf(pane: unknown): Record<string, unknown>;
 		groupFilterOf(raw: unknown): string | undefined;
 		groupCheck(rule: unknown, count: unknown, fahrenheit: boolean): { note: string | null; tone: string };
 	};
@@ -508,6 +509,17 @@ describe("the Strip section's Group controls", () => {
 		assert.deepEqual(g.GROUP_VIEWS, [...settings.GROUP_VIEWS]);
 		assert.equal(g.GROUP_DRAW_MAX, settings.GROUP_DRAW_MAX);
 		assert.equal(g.GROUP_KEYS_MAX, settings.GROUP_KEYS_MAX);
+	});
+
+	it("a pane with no rule of its own has the plugin's default rule, whatever its readings", () => {
+		for (const style of ["group", "ambient"]) {
+			for (const series of [[], [{ key: "f7006600:0:1000001" }]]) {
+				const raw = { style, series };
+				assert.deepEqual(g.ruleOf(m.paneOf(raw)), groupRuleOf(stripPaneOf(raw)), JSON.stringify(raw));
+			}
+		}
+		const own = { from: "unit", unit: "RPM", keys: [], view: "auto" };
+		assert.deepEqual(g.ruleOf(m.paneOf({ style: "ambient", series: [], group: own })), own);
 	});
 
 	it("the View select offers every view the plugin draws, in its order, on both panes", () => {
@@ -636,7 +648,7 @@ type Screens = Omit<StripModel, "workingOf" | "diffOps"> & {
 	screensOf(st: unknown): { list: Screen[]; currentId: string | null; current: number; cycle: number; held: boolean } | null;
 	screenListOf(config: unknown, reported?: Screen[]): Screen[];
 	screenIndexOf(list: Screen[], id: string): number;
-	autoName(pane: unknown, ctx?: { readingOf?: (key: string) => { label: string; source: string; found: boolean }; fahrenheit?: boolean }): string;
+	autoName(pane: unknown, ctx?: { readingOf?: (key: string) => { label: string; source: string; found: boolean }; fahrenheit?: boolean; groups?: unknown }): string;
 	screenLabel(text: unknown): string;
 	screenNameOf(screen: Screen, pane: unknown, ctx?: { readingOf?: (key: string) => { label: string; source: string; found: boolean } }): string;
 	addScreenOp(current: number, count: number): Op | null;
@@ -651,13 +663,7 @@ type Screens = Omit<StripModel, "workingOf" | "diffOps"> & {
 };
 const s = m as unknown as Screens;
 
-// The plugin side of Screens lands in its own lane: where it already
-// exports its bounds or accepts the structural operations, the panel is
-// held to it; until then those checks are skipped and say why.
-const pluginSettings = stripSettings as unknown as Record<string, unknown>;
 const screensBase = (): ReturnType<typeof newStripConfig> => newStripConfig("whole", 4, stripSeedOf({ readingKey: GPU_TEMP }));
-const pluginTakesScreens = applyStripEdit({ id: "p", rev: 1, config: screensBase() }, 1, [{ op: "addScreen", at: 1, from: "group" }], { deviceEncoders: 4 }).ok;
-const NO_PLUGIN_SCREENS = pluginTakesScreens ? false : "the plugin side takes no screen operations yet (the runtime lane)";
 
 /** A stored config with three screens: CPU temps (Trend), a filter Group
  * and a folder Group, each with its own id and only the first named. */
@@ -728,13 +734,13 @@ describe("Meters' Look in the panel", () => {
 });
 
 describe("Screens: the list, the screen on the strip and the cycle", () => {
-	it("keeps the design's bounds, and the plugin's own where it exports them", () => {
+	it("keeps the design's bounds, which are the plugin's own", () => {
 		assert.equal(s.MAX_SCREENS, 8);
 		assert.deepEqual(s.SCREEN_CYCLES, [10, 30, 60, 300]);
 		assert.equal(s.SCREEN_NAME_MAX, MAX_NAME_LENGTH, "a name is capped like a series name");
 		assert.equal(s.SCREEN_LABEL_MAX, 24);
-		if (typeof pluginSettings.MAX_SCREENS === "number") assert.equal(s.MAX_SCREENS, pluginSettings.MAX_SCREENS);
-		if (Array.isArray(pluginSettings.SCREEN_CYCLES)) assert.deepEqual(s.SCREEN_CYCLES, [...(pluginSettings.SCREEN_CYCLES as number[])]);
+		assert.equal(s.MAX_SCREENS, stripSettings.MAX_SCREENS);
+		assert.deepEqual(s.SCREEN_CYCLES, [...stripSettings.SCREEN_CYCLES]);
 		for (const [raw, cycle] of [[10, 10], [30, 30], [60, 60], [300, 300], [0, 0], [15, 0], ["30", 0], [null, 0], [undefined, 0], [-30, 0]] as const) assert.equal(s.screenCycleOf(raw), cycle, String(raw));
 	});
 
@@ -902,7 +908,7 @@ describe("Screens: Add, Remove, Earlier and Later, Rename", () => {
 		assert.deepEqual(s.renameScreenOp(1, null), { op: "set", path: "screens.0.name", value: "" });
 	});
 
-	it("the operations are the ones the plugin accepts, and land where the panel aimed them", { skip: NO_PLUGIN_SCREENS }, () => {
+	it("the operations are the ones the plugin accepts, and land where the panel aimed them", () => {
 		let config = screensBase();
 		let rev = 1;
 		const apply = (patch: Op[]): void => {
@@ -1180,11 +1186,12 @@ type DialMap = { marks: Mark[]; status: { lead: string; text: string; tone: stri
 type BuiltScreen = { id: string; name: string; style: string; readout?: string; series: string[]; group: Record<string, unknown> | null; labels: string[]; count: number; unit?: string; shownName?: string; storeName?: string };
 type Build = {
 	dialMap(st: unknown, ctx?: { layout?: string; live?: boolean; making?: boolean; take?: number[]; actionWord?: (action: string) => string; focus?: number | null }): DialMap;
-	stayedColumns(st: unknown, making: boolean): number[];
+	besideColumns(st: unknown): number[];
 	proposeScreens(groups: unknown, options?: { slots?: number }): BuiltScreen[];
 	buildProposal(groups: unknown, options?: { slots?: number; existing?: { name: string; raw: unknown; origin?: string }[]; canon?: (key: string) => string }): { screens: BuiltScreen[]; skipped: string[] };
 	readingsOf(raw: unknown, canon?: (key: string) => string): string | null;
 	ruleRingsOf(raw: unknown, groups: unknown): number;
+	ruleUnitIn(rule: unknown, groups: unknown): string;
 	sensorShortName(name: string): string;
 	firstReadingOf(raw: unknown, groups: unknown): string | null;
 	moreOf(raw: unknown): number;
@@ -1271,32 +1278,15 @@ describe("the dial map: a mark per dial and one status line", () => {
 		const left = { device: { strip: true, encoders: 4, model: "Stream Deck +" }, self: { column: 1, joined: false, groupId: "g", foreign: null }, group: { live: true, config: {} }, slots: ["joined", "dormant", "joined", "joined"].map((state, column) => ({ column, state, self: column === 1, groupId: "g" })) };
 		const map = bm.dialMap(left, {});
 		assert.deepEqual([map.status?.full, map.marks[1]?.look, map.marks[1]?.label], ["Stream Deck + · dial 2 of 4", "hollow", "Dial 2, left the strip, this dial"]);
-		// A new strip made there: the dials still in the strip it left are
-		// taken (the plugin refuses a new strip over them) and offer no
-		// Include; Rejoin is the way back (the panel's reason says so).
-		const over = bm.dialMap(left, { making: true, actionWord: (a) => a });
-		assert.deepEqual(over.marks.filter((x) => x.needs).map((x) => x.column), [0, 2, 3]);
-		assert.deepEqual([over.shown, over.status?.tone, over.action], [true, "warn", null]);
-		assert.ok(over.marks.every((x) => !/include/.test(x.label)), JSON.stringify(over.marks.map((x) => x.label)));
-		// Their line, title, labels and marks name the strip this dial left,
-		// never "in this strip" (the strip being made is another one).
-		assert.deepEqual([over.status?.full, over.status?.title], ["Dial 1 is still in the strip this dial left", "Dial 1 is still in the strip this dial left"]);
-		assert.deepEqual(
-			over.marks.map((x) => [x.label, x.look]),
-			[
-				["Dial 1, still in the strip this dial left", "dot"],
-				["Dial 2, left the strip, this dial", "hollow"],
-				["Dial 3, still in the strip this dial left", "dot"],
-				["Dial 4, still in the strip this dial left", "dot"]
-			]
-		);
-		assert.equal(bm.dialMap(left, { making: true, focus: 2 }).status?.full, "Dial 3 is still in the strip this dial left", "a mark names its own dial");
-		assert.deepEqual(bm.stayedColumns(left, true), [0, 2, 3]);
-		assert.deepEqual(bm.stayedColumns(left, false), [], "only while a strip is being made");
+		// The dials still in the strip it left: no strip is made on this dial
+		// while there are any (the panel shows Rejoin instead).
+		assert.deepEqual(bm.besideColumns(left), [0, 2, 3]);
 		// A joined dial (its strip not running here) left nothing behind.
-		assert.deepEqual(bm.stayedColumns({ ...left, self: { ...left.self, joined: true } }, true), []);
+		assert.deepEqual(bm.besideColumns({ ...left, self: { ...left.self, joined: true } }), []);
+		// A dial that never held a strip's copy is beside none.
+		assert.deepEqual(bm.besideColumns({ ...left, self: { ...left.self, groupId: null } }), []);
 		// The strip it left runs with a dial outside its dials: that one stayed too.
-		assert.deepEqual(bm.stayedColumns({ ...left, slots: left.slots.map((x) => (x.column === 3 ? { ...x, state: "outside" } : x)) }, true), [0, 2, 3]);
+		assert.deepEqual(bm.besideColumns({ ...left, slots: left.slots.map((x) => (x.column === 3 ? { ...x, state: "outside" } : x)) }), [0, 2, 3]);
 	});
 
 	it("never says the plugin places a dial", () => {
@@ -1350,6 +1340,24 @@ describe("Build screens for this PC", () => {
 		assert.deepEqual([clocks.style, clocks.group, clocks.count], ["group", { from: "filter", filter: "*core ? clock*|*core ?? clock*", keys: [], view: "rows" }, 8]);
 		assert.equal(bm.buildScreenLine(clocks), "Core clocks · Group Rows · 8 readings matching *core ? clock*|*core ?? clock*");
 		assert.equal(bm.buildScreenLine(cooling), "Cooling · Group Now · 5 readings in RPM");
+	});
+
+	it("offers Every temperature on a PC whose HWiNFO reports °F, counted in °F, and not beside a screen that already draws them", () => {
+		const inF: SensorSnapshot = { ...snapshot, readings: snapshot.readings.map((r) => (r.unit === "°C" ? { ...r, unit: "°F", value: r.value * 1.8 + 32 } : r)) };
+		const list = buildSensorTree({ state: "ok", snapshot: inF, source: "shared-memory" }).groups;
+		const temps = bm.proposeScreens(list, { slots: 6 }).find((x) => x.id === "temps") as BuiltScreen;
+		assert.equal(bm.buildScreenLine(temps), "Every temperature · Ambient · 10 readings in °F");
+		assert.deepEqual(temps.group, { from: "unit", unit: "°C", keys: [], view: "auto" }, "the rule every version reads alike");
+		const first = inF.readings.find((r) => r.unit === "°F")?.key;
+		for (const unit of ["°C", "°F"]) {
+			const raw = { style: "ambient", group: { from: "unit", unit, keys: [], view: "auto" } };
+			assert.equal(bm.ruleRingsOf(raw, list), 10, unit);
+			assert.equal(bm.firstReadingOf(raw, list), first, unit);
+			assert.deepEqual(bm.buildProposal(list, { slots: 6, existing: [{ name: "Mine", raw }] }).skipped, ["Every temperature"], `a strip that draws every ${unit}`);
+		}
+		const fans = { style: "ambient", group: { from: "unit", unit: "RPM", keys: [], view: "auto" } };
+		assert.equal(bm.ruleRingsOf(fans, list), 4, "a rule for RPM takes the fans and no temperature");
+		assert.deepEqual(bm.buildProposal(list, { slots: 6, existing: [{ name: "Mine", raw: fans }] }).skipped, []);
 	});
 
 	it("skips a screen whose readings are not here", () => {
@@ -1798,13 +1806,27 @@ describe("Build screens on a strip that has screens, and names from what a scree
 });
 
 describe("Screens: the plugin and the panel name a screen alike", () => {
-	for (const fahrenheit of [false, true]) {
-		it(`over every style, every rule source, listed, unlisted and self-named readings, ${fahrenheit ? "°F" : "°C"} on the strip`, () => {
-			names(fahrenheit);
-		});
+	for (const hwinfo of ["°C", "°F"]) {
+		for (const fahrenheit of [false, true]) {
+			it(`over every style, every rule source, listed, unlisted and self-named readings, ${fahrenheit ? "°F" : "°C"} on the strip, HWiNFO in ${hwinfo}`, () => {
+				names(fahrenheit, hwinfo);
+			});
+		}
 	}
-	function names(fahrenheit: boolean): void {
-		const snapshot = censusSnapshot();
+	it("the Unit select shows the unit this PC's readings are in, the rule's own when none is listed", () => {
+		const list = (unit: string): unknown[] => [{ name: "CPU", readings: [{ key: "f", label: "Fan", unit: "RPM" }, { key: "t", label: "Temp", unit }] }];
+		for (const typed of ["°C", "°F"]) {
+			assert.equal(bm.ruleUnitIn({ from: "unit", unit: typed }, list("°F")), "°F");
+			assert.equal(bm.ruleUnitIn({ from: "unit", unit: typed }, list("°C")), "°C");
+			assert.equal(bm.ruleUnitIn({ from: "unit", unit: typed }, list("V")), typed);
+			assert.equal(bm.ruleUnitIn({ from: "unit", unit: typed }, undefined), typed, "no sensor list yet");
+		}
+		assert.equal(bm.ruleUnitIn({ from: "unit", unit: "RPM" }, list("°F")), "RPM");
+	});
+	function names(fahrenheit: boolean, hwinfo: string): void {
+		const census = censusSnapshot();
+		const readings = census.readings.map((r) => (r.unit === "°C" ? { ...r, unit: hwinfo } : r));
+		const snapshot: SensorSnapshot = { ...census, readings, byKey: new Map(readings.map((r) => [r.key, r])) };
 		const tree = buildSensorTree({ state: "ok", snapshot, source: "shared-memory" }).groups as unknown as TreeGroup[];
 		const index = new Map<string, { group: TreeGroup; label: string }>();
 		for (const group of tree) for (const r of group.readings) for (const key of [r.key, ...(r.keys ?? [])]) if (!index.has(key)) index.set(key, { group, label: r.label });
@@ -1815,14 +1837,14 @@ describe("Screens: the plugin and the panel name a screen alike", () => {
 		const keyOf = (label: string): string => (snapshot.readings.find((r) => r.label === label) as Reading).key;
 		const gpu = keyOf("GPU Temperature");
 		const cpu = keyOf("CPU (Tctl/Tdie)");
-		const rules = [undefined, { from: "folder", keys: [], view: "auto" }, { from: "filter", keys: [], view: "auto" }, { from: "filter", filter: "*gpu*temp*", keys: [], view: "auto" }, { from: "list", keys: [gpu, cpu], view: "auto" }, { from: "list", keys: ["f0099999:0:1", gpu], view: "auto" }, { from: "unit", unit: "°C", keys: [], view: "auto" }, { from: "unit", keys: [], view: "auto" }];
+		const rules = [undefined, { from: "folder", keys: [], view: "auto" }, { from: "filter", keys: [], view: "auto" }, { from: "filter", filter: "*gpu*temp*", keys: [], view: "auto" }, { from: "list", keys: [gpu, cpu], view: "auto" }, { from: "list", keys: ["f0099999:0:1", gpu], view: "auto" }, { from: "unit", unit: "°C", keys: [], view: "auto" }, { from: "unit", unit: "°F", keys: [], view: "auto" }, { from: "unit", keys: [], view: "auto" }];
 		const lists = [[], [{ key: gpu }], [{ key: gpu }, { key: cpu }], [{ key: "f0099999:0:1" }], [{ key: cpu, name: "Package" }, { key: gpu }]];
 		let compared = 0;
 		for (const style of STRIP_STYLES) {
 			for (const group of rules) {
 				for (const series of lists) {
 					const raw = { style, series, ...(group === undefined ? {} : { group }) };
-					assert.equal(s.autoName(raw, { readingOf, fahrenheit }), autoScreenName(stripPaneOf(raw), snapshot, undefined, { fahrenheit }), JSON.stringify(raw));
+					assert.equal(s.autoName(raw, { readingOf, fahrenheit, groups: tree }), autoScreenName(stripPaneOf(raw), snapshot, undefined, { fahrenheit }), JSON.stringify(raw));
 					compared++;
 				}
 			}

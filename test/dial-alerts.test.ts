@@ -1,8 +1,8 @@
 /**
  * Per-reading alerts on the Sensor Dial: the dial's side of the alert
  * store's tick contract (src/alerts/dial.ts), the critical hunt, the face,
- * the overview rows, Ember Option B, the snooze gesture and the HWiNFO
- * Control key's snooze commands, and the panel preview's reading payload.
+ * the overview rows, the snooze gesture and the HWiNFO Control key's snooze
+ * commands, and the panel preview's reading payload.
  *
  * Action-level tests construct the real SensorDialAction (its tick listener
  * sits on the poller, its command handler on the Control bus) and replace
@@ -25,7 +25,9 @@ import { SensorType, type Reading, type SensorSnapshot } from "../src/hwinfo/typ
 import { buildPreview } from "../src/pi-protocol";
 import { poller, type PollerStatus } from "../src/poller";
 import { SessionStatsStore } from "../src/stats";
-import { alertTrackFill } from "../src/ui/alert-track";
+import { ciede2000 } from "../src/ui/color-difference";
+import { ALERT_COLOR_DISTANCE } from "../src/ui/dial-alert";
+import { DIAL_BACKGROUNDS } from "../src/ui/dial-background";
 import { dialSnoozeBandSvg } from "../src/ui/dial-renderer";
 import { overviewRowColors } from "../src/ui/dial-overview";
 import { alertLevel, convertUnit, parseThreshold, thresholdsApplyTo } from "../src/ui/format";
@@ -33,6 +35,7 @@ import { applyGlobalThemeSettings } from "../src/ui/theme-store";
 import { mixToward, type TextSettings } from "../src/ui/text-colors";
 import { ZONE_BG_BLEND } from "../src/ui/gauge";
 import { alertValueColor, loadThemes, resolvePalette } from "../src/ui/themes";
+import { contrast } from "./wcag";
 
 applyGlobalThemeSettings({ theme: "void" });
 
@@ -173,6 +176,23 @@ describe("one dial's alert generation (stepDialAlerts)", () => {
 		stepDialAlerts(fresh, "g5b", legacy, ok({ [T1]: 50, [T2]: 50, [T3]: 50 }), at(0));
 		assert.equal(stepDialAlerts(fresh, "g5b", legacy, STALE, at(1)).size, 0);
 		assert.equal(fresh.size().tracks, 0);
+	});
+
+	it("an outage keeps the latched level and a snooze still in force: live data after it resumes the level at once, still snoozed until its end", () => {
+		const store = new AlertStore();
+		const settings: DialSettings = { ...legacy, alertDwellMs: "5000" };
+		const live = ok({ [T1]: 85, [T2]: 50, [T3]: 50 });
+		const shownT1 = (status: PollerStatus, n: number): ShownAlert | undefined => stepDialAlerts(store, "g5c", settings, status, at(n)).get(T1);
+		assert.deepEqual(shownT1(live, 0), NORMAL);
+		assert.deepEqual(shownT1(live, 3), WARN, "85 has stood past 80 for 6 s");
+		assert.equal(shownT1(STALE, 4), undefined, "the frozen 99 shows nothing");
+		assert.equal(shownT1(UNAVAILABLE, 5), undefined);
+		assert.deepEqual(shownT1(live, 6), WARN, "still past the limit: back at once, no new 5 s wait");
+		assert.equal(store.snoozeContext("g5c", at(6), 300_000), 1, "snoozed until at(6) + 300 s, which is at(156)");
+		assert.equal(shownT1(STALE, 7), undefined);
+		assert.deepEqual(shownT1(live, 8), { level: "normal", snoozed: "warn" }, "the outage neither ended nor restarted the snooze");
+		assert.deepEqual(shownT1(live, 155), { level: "normal", snoozed: "warn" });
+		assert.deepEqual(shownT1(live, 156), WARN, "it ends at its own end time, on a live reading");
 	});
 
 	it("a withheld reading takes a gap: nothing shows for it, and its latched level resumes without a new dwell", () => {
@@ -378,6 +398,75 @@ describe("the snoozed cue on a dial face", () => {
 	});
 });
 
+describe("a one-reading dial in alert never shows an empty calm bar", () => {
+	// A pump that ran at 2800 RPM in this session, on a floor: warn at 1200,
+	// critical at 600. A stopped pump sits at the session low, where the bar
+	// has no fill left to turn red.
+	const LOW: DialSettings = { readingKey: FAN, warnValue: "1200", critValue: "600", alertBelow: true, alertUnit: "RPM" };
+	const face = (settings: DialSettings, rpm: number, alertShown?: DialAlertView, visited: readonly number[] = [2800]): string => {
+		const stats = new SessionStatsStore();
+		for (const v of [...visited, rpm]) stats.sample(FAN, v);
+		return composeDialSvg({ settings, stats, statMode: "current", overlay: null, pinned: false, cyclePaused: false, alertShown }, ok({ [FAN]: rpm }));
+	};
+	/** The bar as painted: the color of its whole track, and its fill as
+	 * [width, color], or null while it draws none. The limit zones between
+	 * the two are shades, never a fill. */
+	const bar = (svg: string, theme = "void"): { track: string | undefined; fill: [number, string] | null } => {
+		const rects = [...svg.matchAll(/<rect x="12" y="84" width="([\d.]+)" height="6" rx="3" fill="(#[0-9A-F]{6})"\/>/g)].map((m): [number, string] => [Number(m[1]), m[2] as string]);
+		const zones = [WARN_FILL, CRIT_FILL].map((fill) => mixToward(fill, resolvePalette(CONFIG, theme, null, "normal").bg, ZONE_BG_BLEND));
+		return { track: rects.filter(([w]) => w === 176).at(-1)?.[1], fill: rects.filter(([w, color]) => w !== 176 && !zones.includes(color)).at(-1) ?? null };
+	};
+	const DARK_TRACK = "#161A21";
+	// The zone shades test/gauge.test.ts pins on black.
+	const ZONE_ON_BLACK = { warn: "#805107", crit: "#70120B" } as const;
+
+	it("at the session low the bar keeps its smallest fill in the alert color and its track lights in the level's zone shade", () => {
+		assert.deepEqual(bar(face(LOW, 0)), { track: ZONE_ON_BLACK.crit, fill: [6, CRIT_FILL] }, "a stopped pump, critical");
+		assert.deepEqual(bar(face({ ...LOW, critValue: "" }, 900)), { track: ZONE_ON_BLACK.warn, fill: [6, WARN_FILL] }, "900 RPM, the lowest yet: a warning");
+	});
+
+	it("on every theme and every background look whose face the alert does not fill, at both levels", () => {
+		for (const theme of Object.keys(CONFIG.themes)) for (const dialBackground of DIAL_BACKGROUNDS) if (theme !== "ember" && dialBackground !== "clear") for (const [rpm, fill] of [[0, CRIT_FILL], [900, WARN_FILL]] as const) {
+			const svg = face({ ...LOW, ...(rpm === 900 ? { critValue: "" } : {}), theme, dialBackground }, rpm);
+			assert.deepEqual(bar(svg, theme), { track: mixToward(fill, resolvePalette(CONFIG, theme, null, "normal").bg, ZONE_BG_BLEND), fill: [6, fill] }, `${theme} ${dialBackground} ${rpm} RPM`);
+		}
+	});
+
+	it("on a face the alert fills, the smallest fill draws in that palette, as on a key", () => {
+		for (const [rpm, palette] of [[0, CONFIG.alerts.crit], [900, CONFIG.alerts.warn]] as const) {
+			const svg = face({ ...LOW, ...(rpm === 900 ? { critValue: "" } : {}), theme: "ember" }, rpm);
+			assert.ok(svg.includes(`<rect x="12" y="84" width="6.0" height="6" rx="3" fill="${palette.accent}"/>`), `${rpm} RPM: the fill`);
+			assert.ok(svg.includes(`<rect x="12" y="84" width="176" height="6" rx="3" fill="${palette.track}"/>`), `${rpm} RPM: the track`);
+		}
+	});
+
+	it("a value under a pinned Bar from is lit too, whichever way the limit points", () => {
+		const high: DialSettings = { readingKey: FAN, warnValue: "1000", critValue: "3000", alertUnit: "RPM", barMin: "1500", barMax: "3500" };
+		assert.deepEqual(bar(face(high, 1200)), { track: ZONE_ON_BLACK.warn, fill: [6, WARN_FILL] });
+	});
+
+	it("holds still while a slow pump wobbles just above its session low", () => {
+		// 300 RPM is the lowest seen; a few RPM more draw the same smallest
+		// fill, so the track must not blink between lit and dark with them.
+		const bars = [300, 301, 304, 302].map((rpm) => bar(face(LOW, rpm, undefined, [2800, 300])));
+		for (const drawn of bars) assert.deepEqual(drawn, { track: ZONE_ON_BLACK.crit, fill: [6, CRIT_FILL] });
+	});
+
+	it("a healthy, held or snoozed reading at its session low keeps the empty bar", () => {
+		assert.deepEqual(bar(face({ readingKey: FAN }, 0)), { track: DARK_TRACK, fill: null }, "no limits: the plain track alone");
+		for (const shown of [NORMAL, { level: "normal", snoozed: "crit" }] as ShownAlert[]) {
+			assert.deepEqual(bar(face(LOW, 0, new Map([[FAN, shown]]))), { track: DARK_TRACK, fill: null }, JSON.stringify(shown));
+		}
+	});
+
+	it("a fill long enough to read keeps the ordinary track", () => {
+		// 580 RPM with 300 as the session low: 20 px of red on the plain track.
+		const { track, fill } = bar(face(LOW, 580, undefined, [2800, 300]));
+		assert.equal(track, DARK_TRACK);
+		assert.ok(fill !== null && fill[0] > 6 && fill[1] === CRIT_FILL);
+	});
+});
+
 describe("a dial's stamped Warn at and Critical at", () => {
 	const face = (settings: DialSettings, values: Values): string => composeDialSvg({ settings, stats: new SessionStatsStore(), statMode: "current", overlay: null, pinned: false, cyclePaused: false }, ok(values));
 
@@ -395,39 +484,219 @@ describe("a dial's stamped Warn at and Critical at", () => {
 	});
 });
 
-describe("the single view's bar and Ember Option B", () => {
-	const ember = resolvePalette(CONFIG, "ember", null, "normal");
-	const zone = alertTrackFill(ember.accent, "warn", CONFIG.alerts, ember.bg) as string;
-	const face = (settings: DialSettings, values: Values, alertShown?: DialAlertView): string => composeDialSvg({ settings, stats: new SessionStatsStore(), statMode: "current", overlay: null, pinned: false, cyclePaused: false, alertShown }, ok(values));
+/** The same readings as `ok`, as HWiNFO reports them once its own
+ * temperature unit is Fahrenheit: °F in the unit and in the numbers. */
+function okInF(values: Values): PollerStatus {
+	const s = snapshot(values);
+	const f = (c: number): number => c * 1.8 + 32;
+	const readings = s.readings.map((r) => (r.unit === "°C" ? { ...r, unit: "°F", value: f(r.value), valueMin: f(r.valueMin), valueMax: f(r.valueMax), valueAvg: f(r.valueAvg) } : r));
+	return { state: "ok", source: "shared-memory", snapshot: { ...s, readings, byKey: new Map(readings.map((r) => [r.key, r])) } };
+}
 
-	it("the bar fill follows the shown level, not the raw value", () => {
-		const settings: DialSettings = { readingKey: T1, warnValue: "80", critValue: "95" };
-		assert.match(face(settings, { [T1]: 85 }), new RegExp(`fill="${WARN_FILL}"`));
-		assert.doesNotMatch(face(settings, { [T1]: 85 }, new Map([[T1, NORMAL]])), new RegExp(`fill="${WARN_FILL}"`), "held back by a dwell");
-		assert.doesNotMatch(face(settings, { [T1]: 85 }, new Map([[T1, { level: "normal", snoozed: "warn" }]])), new RegExp(`fill="${WARN_FILL}"`), "snoozed");
-		assert.match(face(settings, { [T1]: 85 }, new Map([[T1, CRIT]])), new RegExp(`fill="${CRIT_FILL}"`));
+describe("a dial's limits when HWiNFO itself changes between °C and °F", () => {
+	// Typed on a dial whose reading HWiNFO reported in °C: alertUnit is that
+	// unit, alertDisplayUnit the one on the face.
+	const typedInC: DialSettings = { readingKey: T1, rotationKeys: [T1, T2, FAN], warnValue: "80", critValue: "95", alertUnit: "°C", alertDisplayUnit: "°C", alertDisplayUnitFor: { warn: "80", crit: "95" } };
+	const levelsOf = (settings: DialSettings, status: PollerStatus): (string | undefined)[] => {
+		const view = stepDialAlerts(new AlertStore(), "f", settings, status, 0);
+		return [T1, T2, FAN].map((key) => view.get(key)?.level);
+	};
+	const faceOf = (settings: DialSettings, status: PollerStatus): string => composeDialSvg({ settings, stats: new SessionStatsStore(), statMode: "current", overlay: null, pinned: false, cyclePaused: false }, status);
+
+	it("limits typed in °C judge the same temperatures in °F, and still no other unit", () => {
+		// 96 °C is 204.8 °F, 81 °C is 177.8 °F; 900 RPM is past both numbers.
+		const values: Values = { [T1]: 96, [T2]: 81, [T3]: 40, [FAN]: 900 };
+		assert.deepEqual(levelsOf(typedInC, ok(values)), ["crit", "warn", "normal"]);
+		assert.deepEqual(levelsOf(typedInC, okInF(values)), ["crit", "warn", "normal"]);
+		// 79 °C is 174.2 °F: past 80 as a number, not past 80 °C.
+		assert.deepEqual(levelsOf(typedInC, okInF({ [T1]: 79, [T2]: 94, [FAN]: 900 })), ["normal", "warn", "normal"]);
 	});
 
-	it("Ember lights the track in the warning zone shade while a warning shows on a bar in its own accent", () => {
-		assert.equal(zone, "#805107");
-		const settings: DialSettings = { readingKey: V1, theme: "ember", alertRules: { [V1]: { warn: "1.2", crit: "1.4", unit: "V" } } };
-		// The warning zone itself is drawn in the same shade, so count the
-		// shade's rectangles against the same face with nothing showing.
-		const shade = (svg: string): number => svg.split(`fill="${zone}"`).length - 1;
-		const lit = face(settings, { [V1]: 1.3 }, new Map([[V1, WARN]]));
-		const held = face(settings, { [V1]: 1.3 }, new Map([[V1, NORMAL]]));
-		assert.equal(shade(lit), shade(held) + 1, "one track rectangle more");
-		// A snooze draws its edge band in the same zone shade; the track stays dark.
-		assert.equal(shade(face(settings, { [V1]: 1.3 }, new Map([[V1, { level: "normal", snoozed: "warn" }]])).replace(dialSnoozeBandSvg(zone), "")), shade(held), "not while snoozed");
-		const crit = face(settings, { [V1]: 1.5 }, new Map([[V1, CRIT]]));
-		assert.equal(shade(crit), shade(face(settings, { [V1]: 1.5 }, new Map([[V1, NORMAL]]))), "critical's fill is far from Ember's accent");
+	it("limits typed in °F, through the dial's own °F or HWiNFO's, judge the same temperatures after the switch either way", () => {
+		const boxed: DialSettings = { ...typedInC, warnValue: "176", critValue: "203", fahrenheit: true, alertDisplayUnit: "°F", alertDisplayUnitFor: { warn: "176", crit: "203" } };
+		const inF: DialSettings = { ...boxed, fahrenheit: false, alertUnit: "°F" };
+		const values: Values = { [T1]: 96, [T2]: 81, [FAN]: 900 };
+		for (const settings of [boxed, inF]) for (const status of [ok(values), okInF(values)]) assert.deepEqual(levelsOf(settings, status), ["crit", "warn", "normal"], JSON.stringify([settings.alertUnit, settings.fahrenheit]));
 	});
 
-	it("every other theme's bar stays the established track and fill", () => {
-		for (const theme of ["void", "graphite", "ultraviolet", "midnight", "forest", "paper"]) {
-			const palette = resolvePalette(CONFIG, theme, null, "normal");
-			assert.equal(alertTrackFill(palette.accent, "warn", CONFIG.alerts, palette.bg), null, theme);
-			assert.equal(alertTrackFill(palette.accent, "crit", CONFIG.alerts, palette.bg), null, theme);
+	it("the face draws the limits where they convert to, and colors by them", () => {
+		const status = okInF({ [T1]: 81 });
+		const switched = faceOf(typedInC, status);
+		assert.equal(switched, faceOf({ ...typedInC, warnValue: "176", critValue: "203", alertUnit: "°F", alertDisplayUnit: "°F", alertDisplayUnitFor: { warn: "176", crit: "203" } }, status), "80 °C and 95 °C draw as 176 °F and 203 °F");
+		assert.match(switched, new RegExp(`fill="${WARN_FILL}"`));
+	});
+
+	it("limits with no typed unit on record, and Bar from and Bar to, keep their old reach: only the unit HWiNFO had", () => {
+		const unstamped: DialSettings = { readingKey: T1, rotationKeys: [T1, T2, FAN], warnValue: "80", critValue: "95", alertUnit: "°C" };
+		const status = okInF({ [T1]: 96, [T2]: 81, [FAN]: 900 });
+		assert.deepEqual(levelsOf(unstamped, status), ["normal", "normal", "normal"], "80 is never read as 80 °F");
+		assert.equal(faceOf(unstamped, status), faceOf({ readingKey: T1, rotationKeys: [T1, T2, FAN] }, status));
+		assert.equal(faceOf({ ...typedInC, barMin: "30", barMax: "90" }, status), faceOf(typedInC, status), "30 to 90 °C is no range for a bar in °F");
+	});
+
+	it("an edit of Bar from or Bar to made on a fan moves the bar's reach, not the limits typed on a temperature", () => {
+		// The plugin stamps alertUnit from the reading the bar was edited on.
+		const settings: DialSettings = { ...typedInC, barMax: "2000", alertUnit: "RPM" };
+		const values: Values = { [T1]: 96, [T2]: 81, [FAN]: 900 };
+		assert.deepEqual(levelsOf(settings, ok(values)), ["crit", "warn", "normal"]);
+		assert.deepEqual(levelsOf(settings, okInF(values)), ["crit", "warn", "normal"]);
+		assert.equal(faceOf(settings, ok(values)), faceOf(typedInC, ok(values)), "a temperature's bar keeps its own ends and draws the limits");
+		const onFan = { ...settings, readingKey: FAN };
+		assert.equal(faceOf(onFan, ok(values)), faceOf({ readingKey: FAN, barMax: "2000" }, ok(values)), "the fan's bar ends at 2000 and draws no limit");
+		// Limits with no typed unit on record go where alertUnit goes, as before.
+		assert.deepEqual(levelsOf({ ...settings, alertDisplayUnitFor: undefined }, ok(values)), ["normal", "normal", "crit"]);
+	});
+});
+
+describe("Bar from and Bar to are typed as the panel's help says", () => {
+	const faceOf = (settings: DialSettings, status: PollerStatus): string => composeDialSvg({ settings, stats: new SessionStatsStore(), statMode: "current", overlay: null, pinned: false, cyclePaused: false }, status);
+
+	it("in °F when the dial shows °F, whether its own °F box or HWiNFO makes it", () => {
+		const ends: DialSettings = { readingKey: T1, barMin: "86", barMax: "194" };
+		const boxed = faceOf({ ...ends, fahrenheit: true }, ok({ [T1]: 60 }));
+		assert.equal(boxed, faceOf(ends, okInF({ [T1]: 60 })), "60 °C sits half way from 86 °F to 194 °F on both");
+		assert.notEqual(boxed, faceOf({ ...ends, fahrenheit: true }, ok({ [T1]: 80 })), "and the bar moves with the reading");
+	});
+});
+
+describe("what an alert does to a dial face", () => {
+	const face = (settings: DialSettings, values: Values, alertShown?: DialAlertView): string => composeDialSvg({ settings, stats: new SessionStatsStore(), statMode: "current", overlay: null, pinned: false, cyclePaused: false, alertShown }, ok(values), () => [50, 60, 55, 70]);
+	const shown = (level: ShownAlert): DialAlertView => new Map([[T1, level]]);
+	const SNOOZED: ShownAlert = { level: "normal", snoozed: "crit" };
+	/** Each number a face draws, with its color: the 700-weight runs. */
+	const numbers = (svg: string): [string, string][] => [...svg.matchAll(/font-weight="700" fill="(#[0-9A-Fa-f]{6})">([^<]*)</g)].map((m) => [m[2] as string, m[1] as string]);
+	/** A face with every paint taken out: what stands where. */
+	const words = (svg: string): string[] => [...svg.matchAll(/<text\b[\s\S]*?<\/text>/g)].map((m) => m[0].replace(/ fill="#[0-9A-Fa-f]{6}"/g, ""));
+	const HOT = { [T1]: 90, [T2]: 54.9, [FAN]: 1180 };
+	const LIMITS: DialSettings = { readingKey: T1, warnValue: "80", critValue: "95", alertUnit: "°C" };
+	const VIEWS: [string, DialSettings][] = [["one", LIMITS], ["two", { ...LIMITS, dialView: "tworow", rotationKeys: [T1, T2, FAN] }], ["three", { ...LIMITS, dialView: "overview", rotationKeys: [T1, T2, FAN] }]];
+
+	it("the bar fill and the number follow the shown level, not the raw value", () => {
+		assert.match(face(LIMITS, HOT), new RegExp(`fill="${WARN_FILL}"/>`));
+		assert.deepEqual(numbers(face(LIMITS, HOT)), [["90.0", "#E8940D"]]);
+		assert.match(face(LIMITS, HOT, shown(CRIT)), new RegExp(`fill="${CRIT_FILL}"/>`));
+		assert.deepEqual(numbers(face(LIMITS, HOT, shown(CRIT))), [["90.0", "#FF3B30"]]);
+	});
+
+	it("the panel's Live value shows the number as the dial draws it: calm, in the alert color, or on the filled face", () => {
+		for (const [view, settings] of VIEWS) for (const theme of Object.keys(CONFIG.themes)) for (const dialBackground of ["theme", "outline", "clear"]) for (const level of [NORMAL, WARN, CRIT, SNOOZED]) {
+			const s = { ...settings, theme, dialBackground };
+			const where = `${view} ${theme} ${dialBackground} ${JSON.stringify(level)}`;
+			const panel = buildPreview(ok(HOT), s, false, { kind: "dial", alerts: shown(level) }).display;
+			assert.equal(panel?.valueColor, numbers(face(s, HOT, shown(level)))[0]?.[1], where);
+			const filled = level.level !== "normal" && (theme === "ember" || dialBackground === "clear");
+			const palette = CONFIG.themes[theme]!;
+			assert.equal(panel?.bg, filled ? CONFIG.alerts[level.level as "warn" | "crit"].bg : view === "two" ? palette.track : palette.bg, where);
+			assert.ok(contrast(panel?.statsColor as string, panel?.bg as string) >= 4.5, `${where}: the stats line`);
+		}
+		const custom = { ...LIMITS, textMode: "custom", textColor: "#12abcd" };
+		assert.equal(buildPreview(ok(HOT), custom, false, { kind: "dial", alerts: shown(NORMAL) }).display?.valueColor, "#12abcd");
+		assert.equal(buildPreview(ok(HOT), LIMITS, false, { kind: "dial" }).display?.valueColor, "#E8940D", "without the dial's own step the rule is read once, as the face does");
+	});
+
+	it("only the alerting reading changes, on every view, theme and background look, and no word moves", () => {
+		for (const [view, settings] of VIEWS) for (const theme of Object.keys(CONFIG.themes)) for (const dialBackground of DIAL_BACKGROUNDS) {
+			const s = { ...settings, theme, dialBackground };
+			const calm = face(s, HOT, shown(NORMAL));
+			for (const level of [WARN, CRIT]) {
+				const where = `${view} ${theme} ${dialBackground} ${level.level}`;
+				const alerting = face(s, HOT, shown(level));
+				assert.deepEqual(words(alerting), words(calm), `${where}: the same words in the same places`);
+				const [before, after] = [numbers(calm), numbers(alerting)];
+				const field = theme === "ember" || dialBackground === "clear";
+				assert.equal(/<rect (?:width="200" height="100"|x="0" y="(?:4|17)" width="200" height="(?:40|26)") fill="#(?:E8940D|CB2114)"\/>/.test(alerting), field, `${where}: the field`);
+				if (!field) assert.notEqual(after[0]?.[1], before[0]?.[1], `${where}: the alerting number changes color`);
+				assert.deepEqual(after.slice(1), before.slice(1), `${where}: the other readings do not`);
+			}
+		}
+	});
+
+	/** Two rows, the first one alerting, in every number color that has come
+	 * close to an alert's: the sensor type's own color, then colors a person
+	 * can pick, for the reading or for all text, that sit near an alert
+	 * color on one of the two surfaces a two-row row has. */
+	const TWO_ROWS = ["#FF3333", "#FF0000", "#FF9999", "#CC9900", "#990000"]
+		.flatMap((color): [string, DialSettings][] => [[`reading ${color}`, { readingColors: { [T1]: color } }], [`custom ${color}`, { textMode: "custom", textColor: color }]])
+		.concat([["type color", { sensorValueColors: true }]])
+		.flatMap(([name, colors]) => Object.keys(CONFIG.themes).flatMap((theme) => DIAL_BACKGROUNDS.map((dialBackground) => ({
+			where: `${name} ${theme} ${dialBackground}`,
+			settings: { ...LIMITS, dialView: "tworow", rotationKeys: [T1, T2], theme, dialBackground, ...colors } as DialSettings
+		}))));
+	const TEMPS = { [T1]: 90, [T2]: 54.9 };
+	const firstRowFilled = (svg: string): boolean => /<rect x="0" y="4" width="200" height="40" fill="#(?:E8940D|CB2114)"\/>/.test(svg);
+
+	it("a two-row row shows its alert the same way whichever row is selected, and never in a color close to its healthy one", () => {
+		for (const { where, settings } of TWO_ROWS) for (const level of [WARN, CRIT]) {
+			const [selected, unselected] = [T1, T2].map((readingKey) => {
+				const calm = face({ ...settings, readingKey }, TEMPS, shown(NORMAL));
+				const alerting = face({ ...settings, readingKey }, TEMPS, shown(level));
+				const filled = firstRowFilled(alerting);
+				if (!filled) assert.ok(ciede2000(numbers(calm)[0]?.[1] as string, numbers(alerting)[0]?.[1] as string) > ALERT_COLOR_DISTANCE, `${where} ${level.level}, ${readingKey} selected: the number stands out from its healthy color`);
+				return filled;
+			});
+			assert.equal(selected, unselected, `${where} ${level.level}: turning to the other row changes nothing`);
+		}
+		// Not a wider net than needed: on a theme's own background a sensor
+		// type's color has room beside both alert colors.
+		for (const theme of Object.keys(CONFIG.themes).filter((name) => name !== "ember")) assert.equal(firstRowFilled(face({ ...LIMITS, dialView: "tworow", rotationKeys: [T1, T2], theme, sensorValueColors: true }, TEMPS)), false, theme);
+	});
+
+	it("the panel's Live value fills where the dial fills, on every look and with every number color", () => {
+		for (const { where, settings } of TWO_ROWS) for (const dialView of ["single", "tworow", "overview"] as const) for (const level of [WARN, CRIT]) {
+			const s = { ...settings, dialView };
+			const filled = numbers(face(s, TEMPS, shown(level)))[0]?.[1] === CONFIG.alerts[level.level as "warn" | "crit"].value;
+			const panel = buildPreview(ok(TEMPS), s, false, { kind: "dial", alerts: shown(level) }).display;
+			assert.equal(panel?.bg === CONFIG.alerts[level.level as "warn" | "crit"].bg, filled, `${dialView} ${where} ${level.level}`);
+		}
+	});
+
+	it("a filled face or row reads at 4.5:1 or better in every word, and looks like the key's alert face", () => {
+		for (const [view, settings] of VIEWS) for (const [theme, dialBackground] of [["ember", "theme"], ["ember", "outline"], ["void", "clear"], ["paper", "clear"]] as const) for (const level of ["warn", "crit"] as const) {
+			const where = `${view} ${theme} ${dialBackground} ${level}`;
+			const palette = CONFIG.alerts[level];
+			const svg = face({ ...settings, theme, dialBackground }, HOT, shown({ level, snoozed: null }));
+			const field = view === "one" ? '<rect width="200" height="100"' : `<rect x="0" y="${view === "two" ? 4 : 17}" width="200" height="${view === "two" ? 40 : 26}"`;
+			assert.equal(svg.split(`${field} fill="${palette.bg}"/>`).length, 2, `${where}: one field`);
+			assert.deepEqual(numbers(svg)[0], ["90.0", palette.value], `${where}: the number`);
+			// The alerting reading's words: all of them, or the row's.
+			const row = [...svg.matchAll(/<text x="[\d.]+" y="([\d.]+)"[^>]*? fill="(#[0-9A-Fa-f]{6})">[^<]*(?:<tspan[^>]*? fill="(#[0-9A-Fa-f]{6})")?/g)].filter((m) => view === "one" || (Number(m[1]) > (view === "two" ? 4 : 17) && Number(m[1]) <= (view === "two" ? 44 : 43)));
+			assert.ok(row.length >= 3, `${where}: the label, the number and the unit`);
+			for (const color of row.flatMap((m) => [m[2], m[3]]).filter((c) => c !== undefined)) assert.ok(contrast(color, palette.bg) >= 4.5, `${where}: ${color}`);
+			// Nothing of the theme is painted back over a filled row: its rail,
+			// the window behind its number and its trend are the field's too.
+			if (view === "one") continue;
+			const over = svg.slice(svg.indexOf(field) + field.length).split(/<text x="12" y="(?:59|64\.8)"/)[0] as string;
+			const paints = [...over.matchAll(/<(?:rect|path|polyline|circle)\b[^>]*? (?:fill|stroke)="(#[0-9A-Fa-f]{6})"/g)].map((m) => m[1] as string);
+			assert.ok(paints.length >= 1, `${where}: a rail`);
+			assert.deepEqual(paints.filter((color) => ![palette.bg, palette.accent, palette.track].includes(color)), [], `${where}: only the field's own paint`);
+		}
+	});
+
+	it("a snoozed, held or cleared alert is the healthy face again, to the byte", () => {
+		for (const [view, settings] of VIEWS) for (const theme of ["void", "ember", "paper"]) for (const dialBackground of ["theme", "clear", "nebula"]) {
+			const s = { ...settings, theme, dialBackground };
+			const calm = face(s, HOT, new Map([[T1, NORMAL], [T2, NORMAL], [FAN, NORMAL]]));
+			const snoozed = face(s, HOT, shown(SNOOZED));
+			const band = dialSnoozeBandSvg(mixToward(CRIT_FILL, resolvePalette(CONFIG, theme, null, "normal").bg, ZONE_BG_BLEND));
+			assert.equal(snoozed.replace(band, ""), calm, `${view} ${theme} ${dialBackground}: the band is all a snooze draws`);
+		}
+	});
+
+	it("a Custom text color draws every healthy number exactly, and an alert outranks it", () => {
+		for (const [view, settings] of VIEWS) {
+			const s: DialSettings = { ...settings, textMode: "custom", textColor: "#12abcd" };
+			assert.ok(numbers(face(s, HOT, shown(NORMAL))).every(([, color]) => color === "#12abcd"), view);
+			const [first, ...others] = numbers(face(s, HOT, shown(CRIT)));
+			assert.equal(first?.[1], view === "two" ? alertValueColor(CONFIG, "crit", CONFIG.themes.void!.track) : "#FF3B30", view);
+			assert.ok(others.every(([, color]) => color === "#12abcd"), view);
+		}
+	});
+
+	it("a custom orange, which reads as the warning, fills instead of changing nothing a person could see", () => {
+		for (const [view, settings] of VIEWS) {
+			const svg = face({ ...settings, textMode: "custom", textColor: "#FF9F0A" }, HOT);
+			assert.deepEqual(numbers(svg)[0], ["90.0", CONFIG.alerts.warn.value], view);
+			assert.ok(numbers(svg).slice(1).every(([, color]) => color === "#FF9F0A"), view);
 		}
 	});
 
@@ -922,6 +1191,34 @@ describe("the panel preview's reading alert (dial)", () => {
 		assert.deepEqual([away({})?.applies, away({})?.unit], [false, "°C"], "80 °C on the fan, not 80 RPM");
 		assert.equal(away({ fahrenheit: true })?.unit, "°F", "unstamped on a °F dial: the unit those readings show");
 		assert.equal(away({ fahrenheit: true, alertDisplayUnit: "°C", alertDisplayUnitFor: { warn: "80" } })?.unit, "°C", "a °C stamp on a °F dial stays °C");
+	});
+
+	it("says the dial's limits apply once HWiNFO reports the other of °C and °F, in the readings' unit", () => {
+		const unstamped = { readingKey: T1, warnValue: "80", alertUnit: "°C" };
+		const typedInC = { ...unstamped, alertDisplayUnit: "°C", alertDisplayUnitFor: { warn: "80" } };
+		const alertOf = (settings: object, s: PollerStatus) => buildPreview(s, settings as never, false, { kind: "dial" }).effective;
+		const switched = alertOf(typedInC, okInF({ [T1]: 81 }));
+		assert.deepEqual(switched?.alert, { level: "warn", warn: 80, crit: null, below: false, unit: "°C", applies: true, scopeUnit: "°F" });
+		assert.deepEqual([switched?.readingAlert?.source, switched?.readingAlert?.legacyApplies, switched?.readingAlert?.level, switched?.readingAlert?.flags], ["legacy", true, "warn", []]);
+		// Without the typed unit on record they stand down, and the panel says so.
+		const off = alertOf(unstamped, okInF({ [T1]: 81 }));
+		assert.deepEqual([off?.alert.applies, off?.alert.level, off?.alert.scopeUnit, off?.readingAlert?.legacyApplies], [false, "normal", "°C", false]);
+		// Another reading on the dial is still outside them.
+		assert.equal(alertOf({ ...typedInC, readingKey: FAN }, okInF({ [FAN]: 900 }))?.alert.applies, false);
+	});
+
+	it("names the unit limits were typed in as their reach after a bar edit on a fan, so Separate limits copies them on a temperature alone", () => {
+		// Typed in °C, then Bar from edited on the fan: alertUnit follows the
+		// bar's edit, and the limits are still 80 °C.
+		const settings = { warnValue: "80", alertUnit: "RPM", alertDisplayUnit: "°C", alertDisplayUnitFor: { warn: "80" } };
+		const onReading = (readingKey: string, fahrenheit = false) => buildPreview(status, { ...settings, readingKey, fahrenheit }, false, { kind: "dial" }).effective;
+		const fan = onReading(FAN);
+		assert.deepEqual(fan?.alert, { level: "normal", warn: 80, crit: null, below: false, unit: "°C", applies: false, scopeUnit: "°C" }, "900 RPM is not past 80 °C");
+		assert.deepEqual([fan?.readingAlert?.legacyApplies, fan?.readingAlert?.level, fan?.readingAlert?.flags], [false, "normal", []]);
+		assert.equal(onReading(FAN, true)?.alert.scopeUnit, "°F", "the unit a °F dial shows those readings in");
+		const temperature = onReading(T1);
+		assert.deepEqual(temperature?.alert, { level: "warn", warn: 80, crit: null, below: false, unit: "°C", applies: true, scopeUnit: "°C" });
+		assert.equal(temperature?.readingAlert?.legacyApplies, true);
 	});
 
 	it("is a dial payload only: a key's preview carries none", () => {

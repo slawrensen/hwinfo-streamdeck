@@ -23,7 +23,7 @@ import { parseSlotBinding } from "../src/detail/slot-bindings";
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const pluginDir = path.join(repoRoot, "com.lawrensen.hwinfo.sdPlugin");
 const manifest = JSON.parse(fs.readFileSync(path.join(pluginDir, "manifest.json"), "utf8")) as {
-	Actions: Array<{ UUID: string; VisibleInActionsList?: boolean; UserTitleEnabled?: boolean; Controllers?: string[] }>;
+	Actions: Array<{ UUID: string; VisibleInActionsList?: boolean; UserTitleEnabled?: boolean; Controllers?: string[]; Encoder?: { layout: string } }>;
 	Profiles?: Array<{ Name: string; DeviceType: number; AutoInstall?: boolean; DontAutoSwitchWhenInstalled?: boolean; Readonly?: boolean }>;
 };
 
@@ -230,6 +230,14 @@ describe("manifest agreement", () => {
 		assert.equal(slot?.VisibleInActionsList, false);
 		assert.equal(slot?.UserTitleEnabled, false);
 		assert.deepEqual(slot?.Controllers, ["Keypad"]);
+	});
+
+	it("the dial's layout is one whole-segment picture, under the key the plugin sends every face with", () => {
+		const layout = manifest.Actions.find((a) => a.UUID === "com.lawrensen.hwinfo.dial")?.Encoder?.layout;
+		const { items } = JSON.parse(fs.readFileSync(path.join(pluginDir, layout as string), "utf8")) as { items: { key: string; type: string; rect: number[] }[] };
+		// Both senders, the dial's own face and a strip's slice, call
+		// setFeedback({ canvas }); under any other key the app draws nothing.
+		assert.deepEqual(items.map(({ key, type, rect }) => ({ key, type, rect })), [{ key: "canvas", type: "pixmap", rect: [0, 0, 200, 100] }]);
 	});
 });
 

@@ -1,3 +1,6 @@
+// First: the SDK opens its log file while it loads.
+import "./log-guard";
+
 import type { JsonValue } from "@elgato/utils";
 import streamDeck, { DeviceType, type Device } from "@elgato/streamdeck";
 
@@ -27,6 +30,9 @@ type GlobalSettings = {
 	/** Explicit cross-provider reading pairs: written by the plugin for the
 	 * panel's Reading links editor, or by hand through Config. */
 	readingLinks?: JsonValue;
+	/** Readings shown in place of ones HWiNFO no longer lists
+	 * (src/hwinfo/stand-ins.ts): written by the plugin on a press in the panel. */
+	readingStandIns?: JsonValue;
 	/** Plugin-side calculated readings (src/hwinfo/calculated.ts): written by
 	 * the plugin for the panel's Calculated readings editor. */
 	calculatedReadings?: JsonValue;
@@ -188,6 +194,7 @@ const detailNavigator = new DetailNavigator({
 });
 const detailController = new DetailController(detailNavigator, {
 	getStatus: () => poller.getStatus(),
+	getSourceMode: () => poller.getSourceMode(),
 	log: detailLog,
 	// The Back tile stands for the key that opened the view: it shows that
 	// key's live alert, and repaints when it changes with time alone.
@@ -202,6 +209,14 @@ onThemeChange(() => {
 	}
 });
 
+const detailSlotAction = new DetailSlotAction(detailController);
+// Before the actions register, so a key that shows the deck came back on
+// another page has ended the open detail page before its own first frame.
+streamDeck.actions.onWillAppear((ev) => {
+	if (ev.action.manifestId !== detailSlotAction.manifestId && ev.action.isKey() && ev.action.coordinates !== undefined) {
+		detailController.keyAppeared(ev.action.device.id, ev.action.coordinates);
+	}
+});
 const sensorReadingAction = new SensorReadingAction(detailNavigator);
 // Registered after the key action's own tick listener (its constructor),
 // so every key's alerts are stepped before the detail view paints: a Back
@@ -220,7 +235,7 @@ streamDeck.actions.registerAction(sensorReadingAction);
 const sensorDialAction = new SensorDialAction();
 streamDeck.actions.registerAction(sensorDialAction);
 streamDeck.actions.registerAction(new HwinfoControlAction());
-streamDeck.actions.registerAction(new DetailSlotAction(detailController));
+streamDeck.actions.registerAction(detailSlotAction);
 
 // One line per deck so support logs say exactly what hardware was involved.
 // The name is the person's own text: quoted, so it stays on its log line.
@@ -237,15 +252,18 @@ const ingestDevice = (d: Pick<Device, "id" | "type" | "size">): void => {
 streamDeck.devices.onDeviceDidConnect((ev) => {
 	ingestDevice(ev.device);
 	sensorDialAction.deviceConnected(ev.device.id);
+	detailController.deviceConnected(ev.device.id);
 	streamDeck.logger.info(`Device connected: ${describeDevice(ev.device)}`);
 });
 streamDeck.devices.onDeviceDidDisconnect((ev) => {
-	// Only this device's drill-down session dies with it; another deck's
-	// detail view keeps its own state and page untouched.
+	streamDeck.logger.info(`Device disconnected: ${describeDevice(ev.device)}`);
+	// Only this device's drill-down session waits for its deck; another
+	// deck's detail view keeps its own state and page untouched.
 	detailNavigator.deviceDisconnected(ev.device.id);
 	// The strip members on that deck leave their groups with it; the rest
 	// keep drawing (a willDisappear may never come for a gone deck).
 	sensorDialAction.deviceDisconnected(ev.device.id);
+	sensorReadingAction.deviceDisconnected(ev.device.id);
 });
 // deviceDidChange (grid resizes on Mobile/Virtual decks) is a Stream Deck
 // 7.0 API and the SDK refuses to register it while the manifest floor is
@@ -283,6 +301,7 @@ if (traceEnabled()) {
 // calculation editors): the app does not echo a plugin's own write.
 const applyGlobals = (settings: GlobalSettings): void => {
 	poller.setReadingLinks(settings.readingLinks);
+	poller.setReadingStandIns(settings.readingStandIns);
 	poller.setCalculatedReadings(settings.calculatedReadings);
 	poller.setIntervalMs(parsePollInterval(settings.pollIntervalMs));
 	poller.setSourceMode(parseSourceMode(settings.source));

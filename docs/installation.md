@@ -21,7 +21,7 @@ Devices without displays, including Pedal and Corsair G-Keys, can use **HWiNFO C
 
 ### GitHub release
 
-1. Download [com.lawrensen.hwinfo.streamDeckPlugin, version 1.8.0](https://github.com/slawrensen/hwinfo-streamdeck/releases/download/v1.8.0/com.lawrensen.hwinfo.streamDeckPlugin). [Release notes and hashes](https://github.com/slawrensen/hwinfo-streamdeck/releases/tag/v1.8.0).
+1. Download [com.lawrensen.hwinfo.streamDeckPlugin, version 1.9.0](https://github.com/slawrensen/hwinfo-streamdeck/releases/download/v1.9.0/com.lawrensen.hwinfo.streamDeckPlugin). [Release notes and hashes](https://github.com/slawrensen/hwinfo-streamdeck/releases/tag/v1.9.0).
 2. To verify the download, compare its SHA-256 with the **pack** hash in that release's notes:
 
    ```powershell
@@ -41,6 +41,7 @@ No administrator rights are required to install the plugin. If reading sensors l
 ### Updating and removing
 
 - **Update:** install the newer package from your chosen channel. Stream Deck replaces the plugin; saved readings and settings remain.
+- **Go back to a previous version (downgrade):** while a newer version is installed, Stream Deck does nothing with an older package and does not say so (seen on 7.6.1), so the plugin has to be removed first. I have not tried removing it. Before you do, back up your profiles in Stream Deck, and in any key's settings, under **Advanced → Configuration documents**, **Copy** the **Shared settings** into a file: the theme, the links, the calculated readings and the readings shown in place of missing ones are in it. Then remove the plugin and open the older package. An older version ignores settings it does not know and keeps them, so they are there again when you update.
 - **Remove:** use Stream Deck's **Preferences → Plugins** or the plugin's **Uninstall** command. HWiNFO is a separate application.
 
 ## One-time HWiNFO setup
@@ -65,7 +66,7 @@ Shared Memory supplies HWiNFO's published readings and min/max/average. **I reco
 
 HWiNFO's [license page](https://www.hwinfo.com/licenses/) lists the free version's 12-hour limit for Shared Memory Support; I have not run Gadget reporting past 12 hours to check it myself. Gadget exposes only ticked readings and current values, with no HWiNFO min/max/average or producer timestamp. The plugin shows **Age unknown** until it observes a value change, and again after 15 seconds without another. Steady values can be live or left behind by a stopped HWiNFO.
 
-Tick only the readings you use. Duplicate source-name/reading-label pairs are withheld; untick or rename the unwanted duplicate in HWiNFO. Enabling reporting without ticking a reading may leave no registry data and show **Start HWiNFO / not detected**. A present but empty store shows **Tick sensors / in Gadget**. [Data sources](data-sources.md#enabling-gadget-reporting) explains these limits.
+Tick only the readings you use. Duplicate source-name/reading-label pairs are withheld; untick or rename the unwanted duplicate in HWiNFO. Enabling reporting without ticking a reading may leave no registry data and show **Start HWiNFO / check sharing**. A present but empty store shows **Tick sensors / in Gadget**. [Data sources](data-sources.md#enabling-gadget-reporting) explains these limits.
 
 To select Gadget readings directly, choose **Advanced → Connection → Data source → Gadget registry only** first.
 
@@ -75,7 +76,7 @@ Keep the portable application running and publishing. Add it to Windows startup 
 
 ## Verify it works
 
-Drag **Sensor Reading** onto a key, choose a **Reading**, and compare its value with HWiNFO. Fresh Shared Memory data shows **Live · Shared Memory** in the settings header. Follow the [five-step guide](getting-started.md) or find the exact message in [Troubleshooting](troubleshooting.md).
+Drag **Sensor Reading** onto a key, press one of the readings its settings list, and compare the value with HWiNFO. Fresh Shared Memory data shows **Live · Shared Memory** in the settings header. Follow the [five-step guide](getting-started.md) or find the exact message in [Troubleshooting](troubleshooting.md).
 
 ## Next steps
 

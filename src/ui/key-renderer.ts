@@ -16,6 +16,7 @@ import { themeTextColors, type QuadIdentity, type TextColors } from "./text-colo
 import type { Palette } from "./themes";
 import { faceFont, isTahoma, type FaceFontProfile } from "./face-font";
 import { SEE_THROUGH_FALLBACK_ADVANCE_12 } from "./dial-background";
+import { fitName, nameFor, type ReadingLabel } from "./short-names";
 import { keyFace, keyStructureFill, keyStructurePaint, keyUnderFill, seeThrough, type KeyBackground } from "./key-background";
 import { svgOpen } from "./svg-canvas";
 import { timelineSvg } from "./timeline";
@@ -414,8 +415,7 @@ function keyRingSvg(gauge: KeyGauge, palette: Palette, look?: KeyBackground, hol
 	return parts;
 }
 
-export interface ReadingKeyOptions {
-	label: string;
+export interface ReadingKeyOptions extends ReadingLabel {
 	valueText: string;
 	unitText: string;
 	/** "MIN" | "MAX" | "AVG" badge; empty for the live value. */
@@ -532,7 +532,7 @@ export function renderReadingKey(opts: ReadingKeyOptions): string {
 	const { valueText, unitText } = exact?.rung ?? opts;
 	const exactSize = exact?.fits === true ? exactSingleValueSize(valueText, ring) : null;
 	const valueSize = exactSize ?? (ring ? ringValueFontSize(valueText) : singleValueSize(valueText));
-	const label = isTahoma() ? fitLensLabel(opts.label, LABEL_SIZES) : fitTextLadder(opts.label, labelBand(), LABEL_SIZES);
+	const label = fitName(opts, (line) => (isTahoma() ? fitLensLabel(line, LABEL_SIZES) : fitTextLadder(line, labelBand(), LABEL_SIZES)));
 	const face = keyFace(background, palette);
 	if (opts.snoozeBand !== undefined) {
 		face.structure(snoozeBandSvg(opts.snoozeBand));
@@ -753,8 +753,7 @@ function badgedValueSvg(valueText: string, fit: BadgedLine, badge: string, value
 	return `<text x="72" y="${valueY}" text-anchor="middle"${fit.spaced ? PRESERVE : ""} font-family="${fontFamily()}" font-size="${fit.size}" font-weight="700" fill="${text.value}">${escapeXml(valueText)}${unitSpan}${badgeSpan}</text>`;
 }
 
-export interface DualKeyRow {
-	label: string;
+export interface DualKeyRow extends ReadingLabel {
 	valueText: string;
 	unitText: string;
 	/** This row's own "MIN" | "MAX" | "AVG": drawn after the label while the
@@ -810,16 +809,18 @@ export function renderDualKey(opts: DualKeyOptions): string {
 		face.structure(snoozeBandSvg(opts.snoozeBand));
 	}
 	const picks = [opts.top, opts.bottom].map((row) => (row.exact === true ? dualExactRung([{ valueText: row.valueText, unitText: row.unitText }, ...(row.fallback ?? [])]) : null));
+	const ladder = (i: number): readonly number[] => (i === 0 ? DUAL_LABEL_SIZES_TOP : DUAL_LABEL_SIZES);
 	const rows = [opts.top, opts.bottom].map((row, i) => {
 		const pick = picks[i];
-		return pick === null || pick === undefined ? row : { ...row, valueText: pick.rung.valueText, unitText: pick.rung.unitText };
+		// Tahoma settles the name's words before the badge's place, below.
+		const label = isTahoma() ? nameFor(row.label, row.hwinfoName, (line) => fitLensLabel(line, ladder(i)).text === line) : row.label;
+		return { ...row, label, ...(pick === null || pick === undefined ? {} : { valueText: pick.rung.valueText, unitText: pick.rung.unitText }) };
 	});
 	const values = rows.map((row) => truncateLabel(row.valueText, DUAL_VALUE_MAX));
 	// The word space at the face font's own measured width, rounded up.
 	const gapPx = Math.ceil(((faceFont().advance12[DUAL_UNIT_GAP] as number) * 14) / 12 * 10) / 10;
 	const spaced = rows.map((row, i) => dualValueFit(values[i] as string, row.unitText, gapPx));
 	const tight = rows.map((row, i) => dualValueFit(values[i] as string, row.unitText, 0));
-	const ladder = (i: number): readonly number[] => (i === 0 ? DUAL_LABEL_SIZES_TOP : DUAL_LABEL_SIZES);
 	// Tahoma: each label fits the lens on its own first; a row's own badge
 	// rides its label line only while the label keeps that fit whole and the
 	// line stays inside the lens, else it goes after the unit, where 1.6.0
@@ -862,11 +863,13 @@ export function renderDualKey(opts: DualKeyOptions): string {
 			return;
 		}
 		const label =
-			lensFit === null || lensFit === undefined
-				? fitTextLadder(row.label, labelBand() - (badge === "" ? 0 : rowBadgeWidth(badge)), ladder(i))
-				: badge === ""
-					? lensFit
-					: fitLadderBy(row.label, ladder(i), (line, size) => inKeyLens([{ text: line, fontSize: size }, { text: inlineGap(DUAL_ROW_BADGE_SIZE) + badge, fontSize: DUAL_ROW_BADGE_SIZE, fontWeight: 700 }]));
+			lensFit !== null && lensFit !== undefined && badge === ""
+				? lensFit
+				: fitName(row, (name) =>
+						isTahoma()
+							? fitLadderBy(name, ladder(i), (line, size) => inKeyLens([{ text: line, fontSize: size }, { text: inlineGap(DUAL_ROW_BADGE_SIZE) + badge, fontSize: DUAL_ROW_BADGE_SIZE, fontWeight: 700 }]))
+							: fitTextLadder(name, labelBand() - (badge === "" ? 0 : rowBadgeWidth(badge)), ladder(i))
+					);
 		const badgeSpan = badge === "" ? "" : `<tspan font-size="${DUAL_ROW_BADGE_SIZE}" font-weight="700" fill="${text.badge}">${inlineGap(DUAL_ROW_BADGE_SIZE)}${escapeXml(badge)}</tspan>`;
 		// One middle-anchored chunk: the label and its badge center as a unit.
 		face.mark(`<text x="72" y="${labelY}" text-anchor="middle"${badge === "" ? "" : PRESERVE} font-family="${fontFamily()}" font-size="${label.fontSize}" font-weight="600" fill="${text.label}">${escapeXml(label.text)}${badgeSpan}</text>`);
@@ -944,8 +947,7 @@ const TRIPLE_LABEL_MIN_BUDGET = 16;
 const TRIPLE_BADGE_GAP_Y = 39;
 const TRIPLE_BADGE_TEXT_Y = 52;
 
-export interface TripleKeyRow {
-	label: string;
+export interface TripleKeyRow extends ReadingLabel {
 	valueText: string;
 	unitText: string;
 	/** This row's value color in place of the text value token (see
@@ -1069,10 +1071,10 @@ export function renderTripleKey(opts: TripleKeyOptions): string {
 			return { chunkWidth, chunkInk, label: null };
 		}
 		const fitsInk = (line: string, size: number): boolean => inkEdges([{ text: line, fontSize: size, fallbackAdvance12: fallback }], "start", TRIPLE.labelX).right <= chunkInk - INK_CLEAR_GAP;
-		let label = tahoma ? fitLadderBy(row.label, TRIPLE_LABEL_SIZES, fitsInk) : fitTextLadder(row.label, labelBudget, TRIPLE_LABEL_SIZES, see ? { minimumSlack: 2, fallbackAdvance12: fallback } : { minimumSlack: 2 });
-		if (tahoma && label.text !== row.label && fitsInk(row.label, TRIPLE_LABEL_WHOLE_MIN)) {
-			label = { text: row.label, fontSize: TRIPLE_LABEL_WHOLE_MIN };
-		}
+		const label = fitName(row, (name) => {
+			const fit = tahoma ? fitLadderBy(name, TRIPLE_LABEL_SIZES, fitsInk) : fitTextLadder(name, labelBudget, TRIPLE_LABEL_SIZES, see ? { minimumSlack: 2, fallbackAdvance12: fallback } : { minimumSlack: 2 });
+			return tahoma && fit.text !== name && fitsInk(name, TRIPLE_LABEL_WHOLE_MIN) ? { text: name, fontSize: TRIPLE_LABEL_WHOLE_MIN } : fit;
+		});
 		return { chunkWidth, chunkInk, label: label.text === "" || label.text === "…" ? null : label };
 	});
 	const minLabelSize = Math.min(...fitted.map((f) => (f !== null && f.label !== null ? f.label.fontSize : Number.POSITIVE_INFINITY)));
@@ -1236,9 +1238,10 @@ function quadExactCellSizes(picks: readonly ((ExactPick & { size: number }) | nu
 	return picks.map((p) => (p === null ? null : p.index === 0 && p.fits ? shared : p.size));
 }
 
-export interface QuadKeyCell {
+export interface QuadKeyCell extends ReadingLabel {
 	/** Micro-label source; drawn only in the labeled variant, hard-cut to 4
-	 * code points and uppercased. Empty draws no label. */
+	 * code points and uppercased (a name's word in its short form first).
+	 * Empty draws no label. */
 	label: string;
 	valueText: string;
 	unitText: string;
@@ -1319,7 +1322,10 @@ export function renderQuadKey(opts: QuadKeyOptions): string {
 		if (labeled) {
 			// Uppercase before the cut: locale expansions (ß to SS) must never
 			// push a micro-label past its 4-glyph budget.
-			const micro = Array.from(cell.label.trim().toUpperCase()).slice(0, QUAD_LABEL_MAX).join("").trimEnd();
+			const name = cell.label.trim();
+			const word = nameFor(name, cell.hwinfoName, (line) => Array.from(line.toUpperCase()).length <= QUAD_LABEL_MAX);
+			// "Package/Ring" reads PKG, not PKG and a slash.
+			const micro = Array.from(word.toUpperCase()).slice(0, QUAD_LABEL_MAX).join("").replace(word === name ? /\s+$/ : /\W+$/, "");
 			if (micro !== "") {
 				// The 4-code-point cut above keeps the identity budget; the fit
 				// only picks the size (four bold Tahoma W's price 49.4 at 12,
@@ -1390,6 +1396,8 @@ export interface StatusKeyOptions {
 	accent: string;
 	/** 1–3 short lines below the icon. */
 	lines: readonly string[];
+	/** The sub-line is HWiNFO's name for a reading (ReadingLabel). */
+	hwinfoName?: boolean;
 	/** Detail view's Back tile riding a status screen: keep the return
 	 * arrow visible so the way out never disappears with the data. */
 	returnMark?: boolean;
@@ -1418,15 +1426,16 @@ export function renderStatusKey(opts: StatusKeyOptions): string {
 		// a clear gap after it: centered while it clears, else centered on the
 		// hook-free span, x=37..133.
 		const hookSide = !headline && opts.returnMark === true;
-		const clears = (line: string, size: number): boolean => inksWithin([{ text: line, fontSize: size }], "middle", 72, hookSide ? STATUS_HOOK_CLEAR : LENS.first, LENS.last);
-		const x = hookSide && !clears(lines[i] as string, 13) && !clears(lines[i] as string, 12) ? 85 : 72;
-		const fit = isTahoma()
-			? fitLadderBy(lines[i] as string, headline ? [19, 18, 17, 16, 15, 14] : [13, 12], (line, size) => inksWithin([{ text: line, fontSize: size }], "middle", x, hookSide ? STATUS_HOOK_CLEAR : LENS.first, LENS.last))
-			: { text: lines[i] as string, fontSize: headline ? 19 : 13 };
+		const clears = (line: string, size: number, x = 72): boolean => inksWithin([{ text: line, fontSize: size }], "middle", x, hookSide ? STATUS_HOOK_CLEAR : LENS.first, LENS.last);
+		const fit = fitName({ label: lines[i] as string, hwinfoName: !headline && opts.hwinfoName === true }, (name): FittedText & { x: number } => {
+			if (!isTahoma()) return { x: 72, ...(headline ? { text: name, fontSize: 19 } : fitTextLadder(name, labelBand(), [13, 12])) };
+			const x = hookSide && !clears(name, 13) && !clears(name, 12) ? 85 : 72;
+			return { x, ...fitLadderBy(name, headline ? [19, 18, 17, 16, 15, 14] : [13, 12], (line, size) => clears(line, size, x)) };
+		});
 		// Hierarchy comes from size + color, not weight — both stay >=600 so the
 		// strokes survive the 0.5x downscale to the 72 px physical key.
 		parts.push(
-			`<text x="${isTahoma() ? x : 72}" y="${y}" text-anchor="middle" font-family="${fontFamily()}" font-size="${fit.fontSize}" font-weight="600" fill="${headline ? "#d6d9de" : "#6b7280"}">${escapeXml(fit.text)}</text>`
+			`<text x="${fit.x}" y="${y}" text-anchor="middle" font-family="${fontFamily()}" font-size="${fit.fontSize}" font-weight="600" fill="${headline ? "#d6d9de" : "#6b7280"}">${escapeXml(fit.text)}</text>`
 		);
 	}
 	if (opts.returnMark === true) {

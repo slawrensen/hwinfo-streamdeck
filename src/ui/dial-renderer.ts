@@ -21,10 +21,14 @@ import { dialBackgroundTraits, dialFaceOpen, HALO_CLOSE, HALO_GROUP, haloRingCol
 import { barSegment, escapeXml, fontFamily, inlineGap, PRESERVE, sparklinePoints, sparklineSvg, type DrawnZone, type ExactTexts } from "./key-renderer";
 import type { Measurement } from "./measure";
 import { noDimmerThan, themeTextColors, type TextColors } from "./text-colors";
+import { fitName, type ReadingLabel } from "./short-names";
 import type { Palette } from "./themes";
 import { timelineSvg } from "./timeline";
 
 const BAR = { x: 12, y: 84, w: 176, h: 6, r: 3 } as const;
+/** The smallest fill the bar draws, as a fraction of the track: one full
+ * round end. Shorter fractions draw this wide, except an exact zero. */
+export const DIAL_BAR_MIN_FILL = BAR.h / BAR.w;
 
 /**
  * The snoozed cue on a dial: the key's 3 px edge band (snoozeBandSvg),
@@ -147,8 +151,11 @@ export function footerFits(text: string): boolean {
 
 /**
  * Ladder fit: the largest step where every visible value stays inside the
- * shared column. Character counts quantize up to even so the most common
- * length flicker (99.9 to 100) cannot re-truncate labels every tick.
+ * shared column. Character counts quantize up to even, so the most common
+ * length flicker (99.9 to 100) cannot step the size, nor re-cut a Segoe UI
+ * label. A Tahoma label fits this row's real ink and may gain a letter at
+ * 100: holding that room free would cost every reading that rests between
+ * 100 and 999 the same letter for good.
  * Returns the chosen size and the estimated width the column books.
  */
 /** One value's booked column width at `size`. Segoe UI: the even-quantized
@@ -199,16 +206,19 @@ function wideUnitShift(units: readonly string[]): number {
 	return Math.max(0, Math.round((WIDE.unitLeft + maxW - WIDE.unitRight) * 10) / 10);
 }
 
-export interface OverviewRow {
-	label: string;
+export interface OverviewRow extends ReadingLabel {
 	valueText: string;
 	unitText: string;
 	/** The reading on the dial right now; drawn as the rail thumb. */
 	selected: boolean;
 	/** Fully resolved value color (alert tint already applied by the caller,
-	 * mirroring how the single view passes barColor). Alerts recolor the
-	 * value TEXT only; nothing else on the face tints. */
+	 * mirroring how the single view passes barColor). */
 	valueColor: string;
+	/** The palette an alerting row is filled and drawn in when its number
+	 * alone cannot show the alert (dialAlertSurface); absent, the alert
+	 * recolors the value text and nothing else. Either way every word and
+	 * mark keeps its place. */
+	surface?: Palette;
 	/** The reading has its own format: whole text, else the first of
 	 * fallback that fits, never cut. */
 	exact?: boolean;
@@ -222,6 +232,8 @@ export interface DialOverviewOptions {
 	/** The context line's left region: deduped shared name, state tags, or
 	 * a transient overlay. Yields to the stats; empty to omit. */
 	contextText: string;
+	/** The context line ends in words HWiNFO's names share (ReadingLabel). */
+	contextNamed?: boolean;
 	/** Session stats ("▼min ▲max"), right-anchored and ALWAYS in full; the
 	 * caller owns the format. Empty omits it and the context text reclaims
 	 * the width. */
@@ -255,7 +267,7 @@ export function overviewStatsFit(statsText: string): boolean {
  * paint past the left edge, exactly like the single view's stats cap. The
  * stats draw LAST so a hot name estimate paints under the numbers, and the
  * name budget keeps 2 px of slack against them. */
-function wideContextLine(baseline: number, contextText: string, statsText: string, colors: TextColors): string {
+function wideContextLine(baseline: number, { contextText, contextNamed, statsText }: DialOverviewOptions, colors: TextColors): string {
 	const stats = statsText === "" ? "" : fitFooter(statsText, WIDE.lineRight - WIDE.lineLeft);
 	const rightX = stats === "" ? WIDE.lineRight : WIDE.lineRight - estimateFooterWidth(stats) - WIDE.lineGap;
 	let out = "";
@@ -267,7 +279,7 @@ function wideContextLine(baseline: number, contextText: string, statsText: strin
 			const right = inkEdges([{ text: line, fontSize: size }], "start", WIDE.lineLeft).right;
 			return statsInk === null ? right <= DIAL_LAST_COL + INK_RIGHT_SLACK : right <= statsInk - INK_CLEAR_GAP;
 		};
-		const name = fitLadderBy(contextText, [13, 12], fits);
+		const name = fitName({ label: contextText, hwinfoName: contextNamed }, (line) => fitLadderBy(line, [13, 12], fits));
 		if (name.text !== "…") {
 			out += `<text x="${WIDE.lineLeft}" y="${baseline}" text-anchor="start" font-family="${fontFamily()}" font-size="${name.fontSize}" font-weight="600" fill="${colors.label}">${escapeXml(name.text)}</text>`;
 		}
@@ -275,9 +287,8 @@ function wideContextLine(baseline: number, contextText: string, statsText: strin
 		const maxW = rightX - WIDE.lineLeft - 2;
 		if (maxW > 8) {
 			// estimateFooterWidth is 12/600-calibrated; scale for the 13 px try.
-			const size = estimateFooterWidth(contextText) * (13 / 12) <= maxW ? 13 : 12;
-			const text = size === 13 ? contextText : fitFooter(contextText, maxW);
-			out += `<text x="${WIDE.lineLeft}" y="${baseline}" text-anchor="start" font-family="${fontFamily()}" font-size="${size}" font-weight="600" fill="${colors.label}">${escapeXml(text)}</text>`;
+			const name = fitName({ label: contextText, hwinfoName: contextNamed }, (line) => (estimateFooterWidth(line) * (13 / 12) <= maxW ? { text: line, fontSize: 13 } : { text: fitFooter(line, maxW), fontSize: 12 }));
+			out += `<text x="${WIDE.lineLeft}" y="${baseline}" text-anchor="start" font-family="${fontFamily()}" font-size="${name.fontSize}" font-weight="600" fill="${colors.label}">${escapeXml(name.text)}</text>`;
 		}
 	}
 	if (stats !== "") {
@@ -338,8 +349,13 @@ export function renderDialOverview(opts: DialOverviewOptions): string {
 		// Baseline computed (no dominant-baseline on this engine): optical
 		// center of the band plus 0.34 em.
 		const baseline = Math.round((bandTop + g.bandH / 2 + fit.size * 0.34) * 10) / 10;
+		const own = row.surface ?? palette;
+		const ink = row.surface === undefined ? text : themeTextColors(row.surface);
+		if (row.surface !== undefined) {
+			parts.push(`<rect x="0" y="${bandTop}" width="200" height="${g.bandH}" fill="${own.bg}"/>`);
+		}
 		if (row.selected) {
-			parts.push(`<rect x="0" y="${bandTop}" width="4" height="${g.bandH}" rx="2" fill="${palette.accent}"/>`);
+			parts.push(`<rect x="0" y="${bandTop}" width="4" height="${g.bandH}" rx="2" fill="${own.accent}"/>`);
 		}
 		// The label fills to ITS OWN row's value, not the widest row's, and
 		// ellipsizes only when genuinely longer. Painting order is the real
@@ -358,26 +374,28 @@ export function renderDialOverview(opts: DialOverviewOptions): string {
 		// estimate credits side bearings, so it keeps 2 px of slack.
 		const labelFits = (line: string): boolean => inkEdges([{ text: line, fontSize: 12, fallbackAdvance12: seeThrough }], "start", WIDE.labelX).right <= valueInk - INK_CLEAR_GAP;
 		const labelRoom = Math.max(0, labelRight - WIDE.labelX);
-		const tahomaLabel = isTahoma() ? fitLadderBy(row.label.toUpperCase(), [12], labelFits).text : "";
-		const label = isTahoma()
-			? traits.overflowRects || labelFits(tahomaLabel) ? tahomaLabel : ""
-			: traits.overflowRects ? fitTextLadder(row.label.toUpperCase(), labelRoom, [12], labelFit).text : fitOrDrop(row.label.toUpperCase(), labelRoom, 12, labelFit);
+		const labelOf = (line: string): string => {
+			if (!isTahoma()) return traits.overflowRects ? fitTextLadder(line, labelRoom, [12], labelFit).text : fitOrDrop(line, labelRoom, 12, labelFit);
+			const cut = fitLadderBy(line, [12], labelFits).text;
+			return traits.overflowRects || labelFits(cut) ? cut : "";
+		};
+		const label = fitName(row, (line) => ({ text: labelOf(line) }), (name) => name.toUpperCase()).text;
 		if (traits.overflowRects || label !== "") {
-			parts.push(`<text x="${WIDE.labelX}" y="${baseline}" text-anchor="start" font-family="${fontFamily()}" font-size="12" font-weight="600" fill="${row.selected ? text.label : text.unit}">${escapeXml(label)}</text>`);
+			parts.push(`<text x="${WIDE.labelX}" y="${baseline}" text-anchor="start" font-family="${fontFamily()}" font-size="12" font-weight="600" fill="${row.selected ? ink.label : ink.unit}">${escapeXml(label)}</text>`);
 		}
 		if (traits.overflowRects) {
 			// Bg-colored insurance between the label run and this row's value:
 			// invisible (rows sit on plain bg), and renderer-proof where the
 			// label estimate ran hot (clipPath is unproven on this engine).
 			// Over a picture it would be a box, so those faces cut instead.
-			parts.push(`<rect x="${labelRight.toFixed(1)}" y="${bandTop}" width="${(200 - labelRight).toFixed(1)}" height="${g.bandH}" fill="${palette.bg}"/>`);
+			parts.push(`<rect x="${labelRight.toFixed(1)}" y="${bandTop}" width="${(200 - labelRight).toFixed(1)}" height="${g.bandH}" fill="${own.bg}"/>`);
 		}
 		parts.push(`<text x="${valueRight}" y="${baseline}" text-anchor="end" font-family="${fontFamily()}" font-size="${fit.size}" font-weight="700" fill="${row.valueColor}">${escapeXml(row.valueText)}</text>`);
 		if (row.unitText !== "") {
-			parts.push(`<text x="${unitLeft}" y="${baseline}" text-anchor="start" font-family="${fontFamily()}" font-size="12" font-weight="600" fill="${text.unit}">${escapeXml(row.unitText)}</text>`);
+			parts.push(`<text x="${unitLeft}" y="${baseline}" text-anchor="start" font-family="${fontFamily()}" font-size="12" font-weight="600" fill="${ink.unit}">${escapeXml(row.unitText)}</text>`);
 		}
 	});
-	parts.push(wideContextLine(g.lineBaseline, opts.contextText, opts.statsText, text));
+	parts.push(wideContextLine(g.lineBaseline, opts, text));
 	parts.push(traits.halo ? HALO_CLOSE : "</svg>");
 	return parts.join("");
 }
@@ -411,7 +429,7 @@ export function twoRowValueFontSize(text: string): 26 | 20 | 16 {
 	return count <= 9 ? 20 : 16;
 }
 
-export interface TwoRowRow {
+export interface TwoRowRow extends ReadingLabel {
 	/** Units share the selected row's actual surface with its value. */
 	unitColor?: string;
 	/** This row's label fill when it is the selected row, resolved on the
@@ -420,12 +438,13 @@ export interface TwoRowRow {
 	 * unit token, which is the selection cue. Absent, the renderer lifts the
 	 * face label to read no dimmer than this row's unit on the band. */
 	selectedLabelColor?: string;
-	label: string;
 	valueText: string;
 	unitText: string;
 	selected: boolean;
 	/** Fully resolved value color (alert tint applied by the caller). */
 	valueColor: string;
+	/** The palette an alerting row is filled and drawn in (OverviewRow). */
+	surface?: Palette;
 	/** The reading has its own format: whole text, else the first of
 	 * fallback that fits, never cut. */
 	exact?: boolean;
@@ -529,18 +548,25 @@ export function renderDialTwoRow(opts: DialTwoRowOptions): string {
 	const parts: string[] = traits.halo ? [...dialFaceOpen(background, palette), ...band, HALO_GROUP] : [...dialFaceOpen(background, palette), ...band];
 	rows.forEach((row, i) => {
 		const top = TWO_ROW.tops[i] as number;
-		const rowBg = row.selected ? palette.track : palette.bg;
+		const own = row.surface ?? palette;
+		const ink = row.surface === undefined ? text : themeTextColors(row.surface);
+		const rowStructure = row.surface === undefined ? structure : `fill="${own.track}"`;
+		const rowBg = row.surface !== undefined || !row.selected ? own.bg : palette.track;
+		if (row.surface !== undefined) {
+			parts.push(`<rect x="0" y="${top}" width="200" height="${TWO_ROW.height}" fill="${own.bg}"/>`);
+		}
 		if (row.selected) {
 			// Over a picture with no panel the 200 x 40 band would be a slab
 			// across it; the rail and the label token mark the row there, the
-			// rail on its own track backing where the look has backings.
-			if (traits.band) {
+			// rail on its own track backing where the look has backings. A
+			// filled row needs neither: its fill is the rail's backing.
+			if (traits.band && row.surface === undefined) {
 				parts.push(`<rect x="0" y="${top}" width="200" height="${TWO_ROW.height}" ${structure}/>`);
 			}
-			if (traits.backings) {
+			if (traits.backings && row.surface === undefined) {
 				parts.push(`<rect x="1" y="${top + 3}" width="6" height="34" rx="3" fill="${palette.track}"/>`);
 			}
-			parts.push(`<rect x="2" y="${top + 4}" width="4" height="32" rx="2" fill="${palette.accent}"/>`);
+			parts.push(`<rect x="2" y="${top + 4}" width="4" height="32" rx="2" fill="${own.accent}"/>`);
 		}
 		// Tahoma: a second line only where the value leaves it readable room;
 		// otherwise one cut line, and line 2 goes to the trend.
@@ -551,23 +577,32 @@ export function renderDialTwoRow(opts: DialTwoRowOptions): string {
 		const room2 = isTahoma() ? rowInk - INK_CLEAR_GAP - 12 : valueStartEst - 20;
 		const line1Fits = (line: string): boolean => dialLineFits([{ text: line, fontSize: 13 }], 12);
 		const line2Fits = (line: string): boolean => inkEdges([{ text: line, fontSize: 13, fallbackAdvance12: seeThrough }], "start", 12).right <= rowInk - INK_CLEAR_GAP;
-		const lines = isTahoma() ? (room2 >= 40 ? wrapLabelTwoLinesBy(row.label, line1Fits, line2Fits) : [fitLadderBy(row.label, [13], line1Fits).text]) : wrapLabelTwoLines(row.label, TWO_ROW_LINE1_MAX, line2Max);
+		const linesOf = (name: string): string[] => {
+			if (isTahoma()) return room2 >= 40 ? wrapLabelTwoLinesBy(name, line1Fits, line2Fits) : [fitLadderBy(name, [13], line1Fits).text];
+			const [line1, line2] = wrapLabelTwoLines(name, TWO_ROW_LINE1_MAX, line2Max) as [string, string?];
+			// With no overflow rect Segoe UI's second line (its wrap counts code
+			// points) is cut by measured width to the room the value leaves,
+			// fallback glyphs priced wide, and left off if not even an ellipsis
+			// fits. Tahoma's ink wrap already fit line two to that room.
+			return line2 === undefined ? [line1] : [line1, traits.overflowRects ? line2 : fitOrDrop(line2, room2, 13, { fallbackAdvance12: seeThrough })];
+		};
+		const words = (line: string): string => line.replace(/\s+/g, " ").trim();
+		const { lines } = fitName(row, (name) => {
+			const lines = linesOf(name);
+			return { lines, text: words(lines.join(" ")) === words(name) ? name : "" };
+		});
 		// The label token marks the selected row; the unit token paints the
 		// other. The selected row sits on the track, where the face label
 		// can read dimmer than the row's own unit (Dim lifts units to the
 		// numeric floor), so the caller resolves the label there too; failing
 		// that, the label lifts to its unit's ratio on the band. A label that
 		// already passes (every theme in Theme mode) keeps its bytes.
-		const labelColor = row.selected ? (row.selectedLabelColor ?? noDimmerThan(text.label, row.unitColor ?? text.unit, rowBg)) : text.unit;
+		const labelColor = row.selected ? (row.selectedLabelColor ?? noDimmerThan(ink.label, row.unitColor ?? ink.unit, rowBg)) : ink.unit;
 		parts.push(
 			`<text x="12" y="${top + TWO_ROW.labelBaseline}" text-anchor="start" font-family="${fontFamily()}" font-size="13" font-weight="600" fill="${labelColor}">${escapeXml(lines[0] as string)}</text>`
 		);
 		if (lines.length > 1) {
-			// With no overflow rect Segoe UI's line (its wrap counts code
-			// points) is cut by measured width to the room the value leaves,
-			// fallback glyphs priced wide, and left off if not even an ellipsis
-			// fits. Tahoma's ink wrap already fit line two to that room.
-			const line2 = traits.overflowRects || isTahoma() ? (lines[1] as string) : fitOrDrop(lines[1] as string, room2, 13, { fallbackAdvance12: seeThrough });
+			const line2 = lines[1] as string;
 			if (traits.overflowRects || line2 !== "") {
 				parts.push(
 					`<text x="12" y="${top + TWO_ROW.valueBaseline}" text-anchor="start" font-family="${fontFamily()}" font-size="13" font-weight="600" fill="${labelColor}">${escapeXml(line2)}</text>`
@@ -581,7 +616,7 @@ export function renderDialTwoRow(opts: DialTwoRowOptions): string {
 			if (view !== undefined) {
 				// A Trend window: the row's time axis over the same box. An
 				// Outline face draws no under-fill, as below.
-				parts.push(...timelineSvg(view, { x: trend.x, y: top + TWO_ROW_SPARK.y, w: sparkW, h: TWO_ROW_SPARK.h }, 3, 3.5, palette, traits.underFill ? structure : null));
+				parts.push(...timelineSvg(view, { x: trend.x, y: top + TWO_ROW_SPARK.y, w: sparkW, h: TWO_ROW_SPARK.h }, 3, 3.5, own, traits.underFill ? rowStructure : null));
 			} else if (row.history !== undefined) {
 				// Recent samples: self-normalized over its own samples, drawn
 				// only with 2+ points.
@@ -590,7 +625,7 @@ export function renderDialTwoRow(opts: DialTwoRowOptions): string {
 				if (points.length > 0) {
 					// An Outline face draws the line and its end dot without the
 					// shaded area, which would be a dark wedge over the picture.
-					const spark = sparklineSvg(points, top + TWO_ROW_SPARK.y + TWO_ROW_SPARK.h, 3, 3.5, palette, structure);
+					const spark = sparklineSvg(points, top + TWO_ROW_SPARK.y + TWO_ROW_SPARK.h, 3, 3.5, own, rowStructure);
 					parts.push(...(traits.underFill ? spark : spark.slice(1)));
 				}
 			}
@@ -605,7 +640,7 @@ export function renderDialTwoRow(opts: DialTwoRowOptions): string {
 		}
 		parts.push(`<text x="${valueEndX.toFixed(1)}" y="${top + TWO_ROW.valueBaseline}" text-anchor="end" font-family="${fontFamily()}" font-size="${row.size}" font-weight="700" fill="${row.valueColor}">${escapeXml(row.valueText)}</text>`);
 		if (row.unitText !== "") {
-			parts.push(`<text x="${unitX.toFixed(1)}" y="${top + TWO_ROW.valueBaseline}" text-anchor="start" font-family="${fontFamily()}" font-size="13" font-weight="600" fill="${row.unitColor ?? text.unit}">${escapeXml(row.unitText)}</text>`);
+			parts.push(`<text x="${unitX.toFixed(1)}" y="${top + TWO_ROW.valueBaseline}" text-anchor="start" font-family="${fontFamily()}" font-size="13" font-weight="600" fill="${row.unitColor ?? ink.unit}">${escapeXml(row.unitText)}</text>`);
 		}
 	});
 	if (opts.footerText !== "") {
@@ -617,6 +652,8 @@ export function renderDialTwoRow(opts: DialTwoRowOptions): string {
 
 export interface DialRenderOptions {
 	title: string;
+	/** The title is HWiNFO's name for the reading (ReadingLabel). */
+	hwinfoName?: boolean;
 	valueText: string;
 	/** Rendered inline after the value; empty to omit. */
 	unitText: string;
@@ -624,17 +661,18 @@ export interface DialRenderOptions {
 	statsText: string;
 	/** Bar fill fraction 0–1; NaN hides the fill. */
 	fraction: number;
-	/** Theme tokens — dials stay themed even while alerting. */
+	/** Theme tokens, also while alerting; or the palette of a face the alert
+	 * fills (dialAlertSurface). */
 	palette: Palette;
-	/** Bar fill: accent (or type accent) normally, the alert bg when alerting. */
+	/** Bar fill: accent (or type accent) normally, the alert bg when alerting
+	 * on the theme's own face. */
 	barColor: string;
 	/** Threshold zones on the bar track, colors resolved by the caller;
 	 * absent or empty keeps the established track+fill bar untouched. */
 	zones?: readonly DrawnZone[];
-	/** The whole track's color while alerting, when the bar's normal color
-	 * is too close to the alert fill for the fill alone to show the change
-	 * (alertTrackFill, Ember's accent). Drawn over the track and under the
-	 * zones and the fill; absent keeps the bar byte for byte. */
+	/** The whole track's color while alerting with the fill at its smallest,
+	 * where the fill alone cannot show the alert. Drawn over the track and
+	 * under the zones and the fill; absent keeps the bar byte for byte. */
 	trackColor?: string;
 	/** Resolved textual fills; defaults to the palette's own text tokens. */
 	text?: TextColors;
@@ -754,8 +792,9 @@ export function renderDial(opts: DialRenderOptions): string {
 	const { palette, barColor, background } = opts;
 	const traits = dialBackgroundTraits(background);
 	const text = opts.text ?? themeTextColors(palette);
+	const title = fitName({ label: opts.title, hwinfoName: opts.hwinfoName }, (name) => ({ text: isTahoma() ? fitDialLine(name, 12, 18) : truncateLabel(name, TITLE_MAX) })).text;
 	const texts: string[] = [
-		`<text x="12" y="24" text-anchor="start" font-family="${fontFamily()}" font-size="18" font-weight="600" fill="${text.label}">${escapeXml(isTahoma() ? fitDialLine(opts.title, 12, 18) : truncateLabel(opts.title, TITLE_MAX))}</text>`
+		`<text x="12" y="24" text-anchor="start" font-family="${fontFamily()}" font-size="18" font-weight="600" fill="${text.label}">${escapeXml(title)}</text>`
 	];
 	// A reading with its own format: its exact text where it fits, else the
 	// next of its texts; the last draws by the dial's own fit.

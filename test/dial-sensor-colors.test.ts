@@ -560,11 +560,14 @@ it("Live value salvages malformed colors and respects type-accent opt-outs witho
 	}
 });
 
-it("single, malformed-view and key previews retain their existing color and alert policy", () => {
+it("single, malformed-view and key previews keep their colors: no reading color, and an alert as the face draws it", () => {
 	const fixture = dialGalleryFixture("overview", true);
 	for (const dialView of [undefined, "single", "future-view"]) {
-		Object.assign(fixture.state.settings, { dialView, textMode: "custom", textColor: "#123abc", warnValue: "70", critValue: "75", readingColors: { "31:0:1": "#FF7E8E" } });
-		assert.equal(previewOf(fixture).valueColor, "#123abc", "single dial alerts color the bar, not numeric text");
+		Object.assign(fixture.state.settings, { dialView, textMode: "custom", textColor: "#123abc", warnValue: "90", critValue: "95", readingColors: { "31:0:1": "#FF7E8E" } });
+		assert.equal(previewOf(fixture).valueColor, "#123abc", "a healthy one-reading dial draws the Custom color, not the reading's");
+		assert.equal(previewOf(fixture).bg, config.themes.void!.bg);
+		Object.assign(fixture.state.settings, { warnValue: "70", critValue: "75" });
+		assert.equal(previewOf(fixture).valueColor, "#E8940D", "live 71.4 warns: the number takes the alert color");
 		assert.equal(previewOf(fixture).bg, config.themes.void!.bg);
 	}
 	fixture.state.settings.dialView = "tworow";

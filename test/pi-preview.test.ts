@@ -15,8 +15,11 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { compose } from "../src/actions/sensor-reading";
+import { drawnOnScreen, drawnReadingKeys } from "../src/drawn-readings";
+import { globalFieldSignature } from "../src/global-writer";
+import { applyStandIns } from "../src/hwinfo/stand-ins";
 import { SensorType, type Reading, type SensorSnapshot } from "../src/hwinfo/types";
-import { buildPreview, buildThemesPayload } from "../src/pi-protocol";
+import { buildPreview, buildSensorTree, buildThemesPayload } from "../src/pi-protocol";
 import type { PollerStatus } from "../src/poller";
 import { drawnKeyLayout } from "../src/ui/key-layout";
 import { applyGlobalThemeSettings } from "../src/ui/theme-store";
@@ -195,5 +198,85 @@ describe("themes payload order", () => {
 		assert.deepEqual(payload.themeOrder, Object.keys(loadThemes().themes));
 		assert.deepEqual([...payload.themeOrder].sort(), Object.keys(payload.themes).sort());
 		assert.deepEqual(payload.themeOrder, ["void", "graphite", "ultraviolet", "midnight", "forest", "ember", "paper"]);
+	});
+});
+
+// What a guide in the panel needs to name a reading HWiNFO no longer lists
+// and to offer another in its place (optional preview fields, a tree field):
+// nothing here changes for an action whose readings are all listed.
+describe("readings this action draws that HWiNFO does not list", () => {
+	const GONE = ["e0001000:0:1000000", "e0001000:0:1000001", "e0001000:0:1000002"] as const;
+	const NEW = "e0002000:0:1000000";
+	const stripGroup = (keys: readonly string[]): unknown => ({ v: 1, id: "0".repeat(32), rev: 1, joined: true, config: { encoders: 4, panes: [{ style: "compare", series: keys.map((key) => ({ key })) }] } });
+
+	it("a healthy action carries none of the fields, and an unavailable source accuses nothing", () => {
+		const healthy = buildPreview(ok, { readingKey: "cpu:0:0" }, true, { kind: "key" });
+		const dark = buildPreview(down, { readingKey: GONE[0] }, true, { kind: "key" });
+		for (const p of [healthy, dark]) for (const field of ["missingKeys", "uses", "standIn", "standInBasis"]) assert.equal(Object.hasOwn(p, field), false, field);
+	});
+
+	it("a key lists the readings its layout draws, by their place, and not a stored one the layout hides", () => {
+		const quad = { readingKey: "cpu:0:0", secondaryReadingKey: GONE[0], quadReadingKey3: "fan:0:0", quadReadingKey4: GONE[1], keyLayout: "quad" };
+		const p = buildPreview(ok, quad, true, { kind: "key" });
+		assert.deepEqual(p.missingKeys, [{ key: GONE[0], slot: "2" }, { key: GONE[1], slot: "4" }]);
+		assert.equal(p.missing, false, "the older flag still speaks for the first reading alone");
+		assert.equal(p.standInBasis, globalFieldSignature(undefined), "the basis a press on it sends: no list stored");
+		const stored = [{ from: GONE[2], to: "cpu:0:0", unit: "°C", sensorType: 1 }];
+		assert.equal(buildPreview(ok, quad, true, { kind: "key", standIns: stored }).standInBasis, globalFieldSignature(stored), "and the stored list's, as the plugin last knows it");
+		const single = { ...quad, keyLayout: "single" };
+		assert.equal(buildPreview(ok, single, true, { kind: "key" }).missingKeys, undefined);
+		assert.deepEqual(buildPreview(stale, { readingKey: GONE[2] }, true, { kind: "key" }).missingKeys, [{ key: GONE[2], slot: "1" }], "a held list still says what it lacks");
+	});
+
+	it("a dial lists its own reading and its rotation, each key once; joined to a strip it lists the strip's readings instead", () => {
+		const dial = { readingKey: GONE[0], rotationKeys: [GONE[0], "cpu:0:0", GONE[1]], rotationGroups: [{ name: "a", keys: [GONE[1], "cpu:0:0"] }, { name: "b", keys: [GONE[2]] }] };
+		assert.deepEqual(buildPreview(ok, dial, false, { kind: "dial" }).missingKeys, [{ key: GONE[0], slot: "1" }, { key: GONE[1], slot: "rotation" }, { key: GONE[2], slot: "rotation" }]);
+		const joined = { ...dial, stripGroup: stripGroup(["cpu:0:0", GONE[2]]) };
+		const p = buildPreview(ok, joined, false, { kind: "dial", stripKeys: ["cpu:0:0", GONE[2]] });
+		assert.deepEqual(p.missingKeys, [{ key: GONE[2], slot: "strip" }]);
+		assert.deepEqual(drawnReadingKeys("dial", joined, ["cpu:0:0"]), [{ key: "cpu:0:0", slot: "strip" }]);
+	});
+
+	it("carries eight at most", () => {
+		const many = Array.from({ length: 12 }, (_unused, i) => `e0001000:0:10000${(16 + i).toString(16)}`);
+		const p = buildPreview(ok, { readingKey: "cpu:0:0", rotationKeys: many }, false, { kind: "dial" });
+		assert.deepEqual(p.missingKeys?.map((m) => m.key), many.slice(0, 8));
+		assert.equal(p.missingCount, 12, "and how many there are, once that is more");
+		assert.equal(buildPreview(ok, { readingKey: "cpu:0:0", rotationKeys: many.slice(0, 8) }, false, { kind: "dial" }).missingCount, undefined);
+	});
+
+	it("counts the keys and dials on screen that draw the first of them", () => {
+		drawnOnScreen("key", () => [drawnReadingKeys("key", { readingKey: GONE[0] }), drawnReadingKeys("key", { readingKey: "cpu:0:0", secondaryReadingKey: GONE[0], keyLayout: "dual" }), drawnReadingKeys("key", { readingKey: GONE[1] })]);
+		drawnOnScreen("dial", () => [drawnReadingKeys("dial", { readingKey: "cpu:0:0", rotationKeys: [GONE[0]] }), drawnReadingKeys("dial", { readingKey: GONE[0] }, ["cpu:0:0"])]);
+		try {
+			const dual = { readingKey: GONE[0], secondaryReadingKey: GONE[1], keyLayout: "dual" };
+			const p = buildPreview(ok, dual, true, { kind: "key" });
+			assert.deepEqual(p.uses, { keys: 2, dials: 1 });
+		} finally {
+			drawnOnScreen("key", () => []);
+			drawnOnScreen("dial", () => []);
+		}
+	});
+
+	it("names every pair in force for this action, however many", () => {
+		const many = Array.from({ length: 12 }, (_unused, i) => `e0001000:0:10000${(16 + i).toString(16)}`);
+		const listed = new Map([...snapshot.byKey, [NEW, reading(NEW, 44, "°C", "GPU Temperature")]]);
+		const shown: PollerStatus = { state: "ok", source: "shared-memory", snapshot: applyStandIns({ ...snapshot, byKey: listed }, many.map((from) => ({ from, to: NEW, unit: "°C", sensorType: 1 }))) };
+		const p = buildPreview(shown, { readingKey: "cpu:0:0", rotationKeys: many }, false, { kind: "dial" });
+		assert.deepEqual(p.standIn?.map((pair) => pair.from), many, "the row a press just made is always among them");
+	});
+
+	it("names the pairs in force for this action, and the tree names every pair apart from a row's keys", () => {
+		const shown: PollerStatus = { state: "ok", snapshot: applyStandIns({ ...snapshot, readings: [...readings, reading(NEW, 44, "°C", "GPU Temperature")], byKey: new Map([...snapshot.byKey, [NEW, reading(NEW, 44, "°C", "GPU Temperature")]]) }, [{ from: GONE[0], to: NEW, unit: "°C", sensorType: 1 }, { from: GONE[1], to: NEW, unit: "°C", sensorType: 1 }]), source: "shared-memory" };
+		const dual = { readingKey: GONE[0], secondaryReadingKey: GONE[2], keyLayout: "dual" };
+		const p = buildPreview(shown, dual, true, { kind: "key" });
+		assert.deepEqual(p.standIn, [{ from: GONE[0], to: NEW }]);
+		assert.deepEqual(p.missingKeys, [{ key: GONE[2], slot: "2" }]);
+		assert.equal(p.missing, false);
+		assert.equal(p.reading?.label, "GPU Temperature");
+		const tree = buildSensorTree(shown);
+		assert.deepEqual(tree.standIns, [{ from: GONE[0], to: NEW }, { from: GONE[1], to: NEW }]);
+		assert.deepEqual(tree.groups.flatMap((g) => g.readings).find((r) => r.key === NEW)?.keys, [NEW], "the row of the reading shown does not answer to the missing keys");
+		assert.equal(Object.hasOwn(buildSensorTree(ok), "standIns"), false);
 	});
 });

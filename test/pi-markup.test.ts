@@ -373,7 +373,11 @@ describe("Unit and decimals per reading sits under Decimals in both panels (issu
 		assert.match(readFileSync(join(UI_DIR, "sensor-reading.html"), "utf8"), /id="alerts-help">[^<]*HWiNFO's number and unit, even where the key shows another/);
 		const dial = readFileSync(join(UI_DIR, "sensor-dial.html"), "utf8");
 		assert.match(dial, /id="alerts-help">[^<]*HWiNFO's number and unit, even where the dial shows another/);
-		assert.match(dial, /id="bar-help">[^<]*HWiNFO's unit for the reading/);
+	});
+	it("the bar's help says which number its ends are compared with: HWiNFO's, or °F where the dial shows °F (test/dial-alerts.test.ts draws both)", () => {
+		const help = /id="bar-help">([^<]*)</.exec(readFileSync(join(UI_DIR, "sensor-dial.html"), "utf8"))?.[1] ?? "";
+		assert.match(help, /Type ends in HWiNFO's unit for the reading, or in °F when the dial shows °F\.$/);
+		assert.equal((help.match(/\.(\s|$)/g) ?? []).length, 2, "two sentences, as before");
 	});
 });
 
@@ -398,4 +402,29 @@ describe("the strip's Scale from and Scale to carry no standing help line", () =
 			assert.match(html.slice(row, bands), new RegExp(String.raw`id="${pane}-min"[^>]*placeholder="Auto"`));
 		});
 	}
+});
+
+describe("Advanced is written once in each sensor panel", () => {
+	/** The page from its Advanced fold to the end. */
+	const tailOf = (page: string): string => {
+		const html = readFileSync(join(UI_DIR, page), "utf8");
+		const start = html.indexOf('id="sec-advanced"');
+		assert.ok(start > 0, `${page} has its Advanced fold`);
+		return html.slice(start);
+	};
+
+	it("the dial's copy is the key's but for the words that name the action and the strip's two scripts, so an edit goes in both", () => {
+		let dial = tailOf("sensor-dial.html");
+		const swap = (theDials: string | RegExp, theKeys: string): void => {
+			assert.equal(dial.split(theDials).length, 2, `one ${theDials} on the dial's page`);
+			dial = dial.replace(theDials, theKeys);
+		};
+		swap(">This dial's settings</label>", ">This key's settings</label>");
+		swap('aria-label="Copy this dial\'s settings"', 'aria-label="Copy this key\'s settings"');
+		swap(">Replace this dial's settings</button>", ">Replace this key's settings</button>");
+		swap("Copy one to back a dial up,", "Copy one to back a layout up,");
+		swap(/\t\t<script src="pi-strip-model\.js\?v=[^"]*"><\/script>\n/, "");
+		swap(/\t\t<script src="pi-strip\.js\?v=[^"]*"><\/script>\n/, "");
+		assert.equal(dial, tailOf("sensor-reading.html"));
+	});
 });

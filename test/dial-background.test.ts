@@ -106,8 +106,15 @@ function composeScenario(s: Scenario, theme: string, textMode: "theme" | "dim" |
 	return composeDialSvg(state, s.status ?? { state: "ok", snapshot, source: "shared-memory" }, (key) => s.history?.[key] ?? []);
 }
 
-/** Every face of one look: the 63 goldens and the ten scenarios in every
- * theme and text mode, with Theme's face for the same inputs. */
+/** Whether an alert fills this face or one of its rows (src/ui/dial-alert.ts).
+ * A filled face is the alert's, not the look's: it is opaque and draws in the
+ * key's alert palette, so the look contracts below leave it out. "an alert
+ * that fills" pins exactly which faces that is and what they keep. */
+const filledByAlert = (face: string): boolean => /<rect (?:width="200" height="100"|x="0" y="\d+" width="200" height="(?:24|26|40)") fill="#(?:E8940D|CB2114)"\/>/.test(face);
+
+/** Every face of one look that no alert fills: the 63 goldens and the ten
+ * scenarios in every theme and text mode, with Theme's face for the same
+ * inputs. */
 function eachFace(font: FaceFontId, look: Look, fn: (face: string, theme: string, where: string, themeFace: string, mode: string, view: string) => void): void {
 	useFont(font);
 	for (const key of goldenKeys) {
@@ -115,7 +122,8 @@ function eachFace(font: FaceFontId, look: Look, fn: (face: string, theme: string
 		fn(composeGallery(key, look), theme, `${font} ${look} ${key}`, composeGallery(key), mode, view);
 	}
 	for (const theme of THEMES) for (const mode of ["theme", "dim", "custom"] as const) for (const s of SCENARIOS) {
-		fn(composeScenario(s, theme, mode, look), theme, `${font} ${look} ${s.id}/${theme}/${mode}`, composeScenario(s, theme, mode), mode, isStatus(s) ? "status" : s.view);
+		const face = composeScenario(s, theme, mode, look);
+		if (!filledByAlert(face)) fn(face, theme, `${font} ${look} ${s.id}/${theme}/${mode}`, composeScenario(s, theme, mode), mode, isStatus(s) ? "status" : s.view);
 	}
 }
 
@@ -194,7 +202,9 @@ describe("Glass: the theme background as a panel at 80 %", () => {
 				const bandTop = /<rect x="0" y="(4|46)" width="200" height="40" fill="url\(#i\)"\/>/.exec(face)?.[1];
 				for (const { fill, y } of textFills(face)) {
 					if (mode === "custom") {
-						assert.ok(fill.toLowerCase() === "#123abc" || fill.toLowerCase() === "#ffd60a" || !/^(single|status)$/.test(view), `${where}: custom ${fill}`);
+						// The one number of an alerting single face is the alert's.
+						const alert = /single-(warn|crit)\//.exec(where)?.[1] as "warn" | "crit" | undefined;
+						assert.ok(fill.toLowerCase() === "#123abc" || fill.toLowerCase() === "#ffd60a" || !/^(single|status)$/.test(view) || (alert !== undefined && y === 58 && fill === alertValueColor(config, alert, surface)), `${where}: custom ${fill}`);
 						continue;
 					}
 					const onBand = view === "tworow" && bandTop !== undefined && y > Number(bandTop) && y <= Number(bandTop) + 40;
@@ -354,7 +364,8 @@ describe("Words in the accent color: Glass, Tint and Outline only, word fills on
 			fn(composeGallery(key, look, ACCENT), composeGallery(key, look), theme, `${font} ${look} type accents ${typeAccents} ${key}`, mode, view);
 		}
 		for (const theme of THEMES) for (const mode of ["theme", "dim", "custom"] as const) for (const s of SCENARIOS) {
-			fn(composeScenario(s, theme, mode, look, ACCENT), composeScenario(s, theme, mode, look), theme, `${font} ${look} type accents ${typeAccents} ${s.id}/${theme}/${mode}`, mode, isStatus(s) ? "status" : s.view);
+			const face = composeScenario(s, theme, mode, look, ACCENT);
+			if (!filledByAlert(face)) fn(face, composeScenario(s, theme, mode, look), theme, `${font} ${look} type accents ${typeAccents} ${s.id}/${theme}/${mode}`, mode, isStatus(s) ? "status" : s.view);
 		}
 	}
 
@@ -462,7 +473,36 @@ describe("Words in the accent color: Glass, Tint and Outline only, word fills on
 		const head = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100" width="200" height="100">';
 		for (const theme of THEMES) for (const mode of ["theme", "dim"] as const) for (const s of SCENARIOS) {
 			const outline = composeScenario(s, theme, mode, "outline", ACCENT);
+			if (s.view === "single" && filledByAlert(outline)) continue;
 			assert.equal(composeScenario(s, theme, mode, "tint", ACCENT), `${head}${tintOpen(config.themes[theme]!)}${outline.slice(head.length)}`, `${s.id}/${theme}/${mode}`);
+		}
+	});
+});
+
+describe("an alert that fills: Clear, Ember and numbers colored like the alert", () => {
+	const ALERTING = ["single-warn", "single-crit", "three-top", "three-bottom", "two-wrap"];
+
+	it("fills exactly those faces, and every word keeps the place it has under Theme", () => {
+		for (const font of FONTS) {
+			useFont(font);
+			for (const theme of THEMES) for (const look of LOOKS) for (const mode of ["theme", "dim", "custom"] as const) for (const s of SCENARIOS) {
+				const face = composeScenario(s, theme, mode, look);
+				const where = `${font} ${look} ${s.id}/${theme}/${mode}`;
+				// three-bottom colors its numbers by sensor type: a pink
+				// temperature sits by the critical red Glass has to lighten.
+				const typed = s.id === "three-bottom" && look === "glass" && mode === "theme" && theme !== "paper";
+				assert.equal(filledByAlert(face), ALERTING.includes(s.id) && (theme === "ember" || look === "clear" || typed), where);
+				if (filledByAlert(face)) assert.deepEqual(runsOf(face), runsOf(composeScenario(s, theme, mode)), `${where}: the same words at the same places`);
+			}
+		}
+	});
+
+	it("a filled one-reading face is opaque, so the look under it costs nothing and hides nothing", () => {
+		useFont("tahoma");
+		for (const [theme, looks] of [["ember", LOOKS], ["void", ["clear"]]] as const) for (const look of looks) for (const id of ["single-warn", "single-crit"]) {
+			const face = composeScenario(SCENARIOS.find((s) => s.id === id)!, theme, "theme", look);
+			assert.doesNotMatch(face, /<defs|<g[ >]|<filter|url\(/, `${theme} ${look} ${id}`);
+			assert.equal(face, composeScenario(SCENARIOS.find((s) => s.id === id)!, "ember", "theme"), `${theme} ${look} ${id}: one alert face, whatever is under it`);
 		}
 	});
 });
@@ -554,15 +594,19 @@ describe("every look", () => {
 		for (const look of LOOKS) for (const s of SCENARIOS) assert.equal(composeScenario(s, "midnight", "dim", look), composeScenario(s, "midnight", "dim", look), `${look} ${s.id}`);
 	});
 
-	it("keeps the alert expression: the bar fill in the single view, the value color in an overview, resolved on the look's surface", () => {
+	it("keeps the alert expression: the bar fill and the number, resolved on the look's surface, or the key's number color on a filled face or row", () => {
 		for (const font of FONTS) {
 			useFont(font);
 			for (const theme of THEMES) for (const look of LOOKS) {
-				const crit = composeScenario(SCENARIOS.find((s) => s.id === "single-crit")!, theme, "theme", look);
-				assert.ok(crit.includes(`fill="${config.alerts.crit.bg}"/>`), `${font} ${theme} ${look}: the critical bar fill`);
-				const warnRow = composeScenario(SCENARIOS.find((s) => s.id === "three-top")!, theme, "theme", look);
+				const where = `${font} ${theme} ${look}`;
+				const fills = theme === "ember" || look === "clear";
 				const surface = look === "glass" ? glassTextPalette(config.themes[theme]!).bg : config.themes[theme]!.bg;
-				assert.match(warnRow, new RegExp(`font-weight="700" fill="${alertValueColor(config, "warn", surface)}">86\\.0</text>`), `${font} ${theme} ${look}: the warn row value`);
+				const number = (level: "warn" | "crit"): string => (fills ? config.alerts[level].value : alertValueColor(config, level, surface));
+				const crit = composeScenario(SCENARIOS.find((s) => s.id === "single-crit")!, theme, "theme", look);
+				assert.ok(crit.includes(`fill="${config.alerts.crit.bg}"/>`), `${where}: the critical bar fill or field`);
+				assert.match(crit, new RegExp(`font-weight="700" fill="${number("crit")}">96\\.2<`), `${where}: the critical number`);
+				const warnRow = composeScenario(SCENARIOS.find((s) => s.id === "three-top")!, theme, "theme", look);
+				assert.match(warnRow, new RegExp(`font-weight="700" fill="${number("warn")}">86\\.0</text>`), `${where}: the warn row value`);
 			}
 		}
 	});

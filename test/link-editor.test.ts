@@ -13,10 +13,12 @@ import type { JsonObject, JsonValue } from "@elgato/utils";
 import { CalcEditor } from "../src/editors/calc-editor";
 import { EditorService } from "../src/editors/editor-service";
 import { LINK_PEEK_INTERVAL_MS, LinkEditor, linkEditOf, type LinkWorkspace } from "../src/editors/link-editor";
+import { StandInEditor, standInEditOf, type StandInWorkspace } from "../src/editors/stand-in-editor";
 import { globalFieldSignature, GlobalSettingsWriter } from "../src/global-writer";
 import { ReadingCatalog } from "../src/hwinfo/link-pairing";
 import type { SnapshotSource } from "../src/hwinfo/provider";
 import { applyReadingLinks, parseReadingLinks } from "../src/hwinfo/reading-links";
+import { applyStandIns, parseStandIns } from "../src/hwinfo/stand-ins";
 import { HwinfoError, SensorType, type Reading, type SensorSnapshot } from "../src/hwinfo/types";
 import type { PollerStatus, SourceMode } from "../src/poller";
 
@@ -52,18 +54,18 @@ const GADGET_SNAPSHOT = snapshotOf([
 ]);
 
 /** The editor over a canned poller view and a fake app store. */
-function rig(options: { source?: SnapshotSource | null; mode?: SourceMode; globals?: JsonObject; peek?: (p: SnapshotSource) => SensorSnapshot } = {}) {
+function rig(options: { source?: SnapshotSource | null; mode?: SourceMode; globals?: JsonObject; peek?: (p: SnapshotSource) => SensorSnapshot; sharedMemory?: () => SensorSnapshot } = {}) {
 	const source = options.source === undefined ? "shared-memory" : options.source;
 	const catalog = new ReadingCatalog();
 	let now = 10_000;
 	const doc: { value: JsonObject } = { value: structuredClone(options.globals ?? {}) };
 	const writes: JsonObject[] = [];
 	const peeks: SnapshotSource[] = [];
-	const raw = (): { snapshot: SensorSnapshot; source: SnapshotSource } | null => (source === null ? null : { snapshot: source === "gadget" ? GADGET_SNAPSHOT : SM_SNAPSHOT, source });
+	const raw = (): { snapshot: SensorSnapshot; source: SnapshotSource } | null => (source === null ? null : { snapshot: source === "gadget" ? GADGET_SNAPSHOT : (options.sharedMemory?.() ?? SM_SNAPSHOT), source });
 	const status = (): PollerStatus => {
 		const r = raw();
 		if (r === null) return { state: "unavailable", reason: "not-running", message: "HWiNFO is not running" };
-		return { state: "ok", snapshot: applyReadingLinks(r.snapshot, parseReadingLinks(doc.value.readingLinks), 1), source: r.source };
+		return { state: "ok", snapshot: applyStandIns(applyReadingLinks(r.snapshot, parseReadingLinks(doc.value.readingLinks), 1), parseStandIns(doc.value.readingStandIns)), source: r.source };
 	};
 	const initial = raw();
 	if (initial !== null) catalog.observe(initial.snapshot, initial.source, now);
@@ -90,7 +92,8 @@ function rig(options: { source?: SnapshotSource | null; mode?: SourceMode; globa
 	});
 	const sent: JsonObject[] = [];
 	const calc = new CalcEditor({ status, linked: () => null, globals: () => doc.value, dataUnits: () => "decimal", mintId: () => "calc:AAAAAAAAAAAAAAAAAAAAAA" });
-	const service = new EditorService({ links: editor, calc, writer, send: (p) => sent.push(structuredClone(p)) });
+	const standIns = new StandInEditor({ status, catalog, globals: () => doc.value });
+	const service = new EditorService({ links: editor, standIns, calc, writer, send: (p) => sent.push(structuredClone(p)) });
 	return { editor, catalog, writes, peeks, sent, service, doc, advance: (ms: number) => (now += ms) };
 }
 
@@ -316,5 +319,105 @@ describe("link-editor: an explicit press commits one row-scoped write", () => {
 		assert.equal(linkEditOf({ ...base, op: "relink" }), undefined);
 		assert.equal(linkEditOf({ ...base, op: "replace" }), undefined);
 		assert.equal(linkEditOf({ op: "link", sharedMemory: 4, gadget: G_CPU }), undefined);
+	});
+});
+
+// A reading shown in place of one HWiNFO no longer lists: the same service,
+// the same writer, a field of its own (readingStandIns).
+describe("stand-in editor: Set and Remove commit one row-scoped write of readingStandIns", () => {
+	/** The old card's temperature (not listed) and a fan of another kind. */
+	const GONE = "e0001000:0:1000000";
+	const SM_FAN = "f0001234:0:3000001";
+	const ROW = { from: GONE, to: SM_GPU, unit: "°C", sensorType: 1 };
+	const basisOf = (value: unknown): string => globalFieldSignature(value);
+	const listOf = (message: JsonObject | undefined): StandInWorkspace => (message?.standIns as unknown as StandInWorkspace);
+	const answer = async (r: ReturnType<typeof rig>, payload: Record<string, JsonValue>): Promise<JsonObject> => {
+		r.service.handle({ event: "editStandIn", requestId: "req", opId: "op-1", ...payload });
+		for (let i = 0; i < 4; i++) await settle();
+		return r.sent.at(-1) as JsonObject;
+	};
+
+	it("Set: one write that keeps every other field, answered as a link edit is, in force in the same answer", async () => {
+		const globals = { theme: "void", readingLinks: [{ sharedMemory: SM_CPU, gadget: G_CPU, unit: "°C", sensorType: 1 }], futureField: { keep: [1] } };
+		const r = rig({ globals });
+		const reply = await answer(r, { op: "set", from: GONE, to: SM_GPU, baseSignature: basisOf(undefined) });
+		assert.deepEqual(r.writes, [{ ...globals, readingStandIns: [ROW] }]);
+		const { standIns, ...rest } = reply;
+		assert.deepEqual(rest, { event: "standInEdited", requestId: "req", opId: "op-1", ok: true, reasonText: "", op: "set", field: "readingStandIns", previous: null, previousPresent: false, next: [ROW], signature: basisOf([ROW]) });
+		assert.deepEqual(standIns, {
+			signature: basisOf([ROW]),
+			rows: [{ index: 0, from: GONE, to: SM_GPU, fromText: "Temperature, saved as e0001000:0:1000000", toText: "GPU Temperature (GPU [#0]: Test)", state: "in-force", stateText: "In use: it shows wherever the missing reading was saved.", removable: true }]
+		});
+	});
+
+	it("a press from a basis that is no longer the stored list is refused in words and writes nothing", async () => {
+		const r = rig({ globals: { readingStandIns: [ROW] } });
+		const reply = await answer(r, { op: "set", from: "e0001000:0:1000002", to: SM_GPU, baseSignature: basisOf(undefined) });
+		assert.equal(r.writes.length, 0);
+		assert.deepEqual([reply.ok, reply.reason, reply.field, reply.signature], [false, "stale-basis", "readingStandIns", basisOf([ROW])]);
+		assert.match(String(reply.reasonText), /changed in another panel/);
+		assert.equal(Object.hasOwn(reply, "next"), false, "a refusal carries nothing to splice");
+	});
+
+	it("the commit checks again: a missing reading HWiNFO lists, a reading to show it does not list, another kind", async () => {
+		const r = rig({ globals: {} });
+		const basis = basisOf(undefined);
+		const refused: [Record<string, JsonValue>, string, RegExp][] = [
+			[{ op: "set", from: SM_CPU, to: SM_GPU, baseSignature: basis }, "listed", /lists that reading again/],
+			[{ op: "set", from: GONE, to: "e0001000:0:1000009", baseSignature: basis }, "to-missing", /does not list the reading to show/],
+			[{ op: "set", from: GONE, to: G_GPU, baseSignature: basis }, "malformed", /two different Shared Memory readings/],
+			[{ op: "set", from: GONE, baseSignature: basis }, "malformed", /two different Shared Memory readings/],
+			[{ op: "set", from: GONE, to: SM_GPU }, "malformed", /two different Shared Memory readings/],
+			[{ op: "remove", from: GONE, to: SM_GPU, baseSignature: basis }, "not-stored", /no longer stored/]
+		];
+		for (const [payload, reason, words] of refused) {
+			const reply = await answer(r, payload);
+			assert.deepEqual([reply.event, reply.opId, reply.ok, reply.reason], ["standInEdited", "op-1", false, reason], JSON.stringify(payload));
+			assert.match(String(reply.reasonText), words);
+		}
+		// This session saw the missing reading: a fan cannot show for it.
+		const fan = snapshotOf([{ key: SM_FAN, label: "GPU Fan", unit: "RPM", type: SensorType.Fan, sensor: "GPU [#0]: Test", value: 1200 }]);
+		const seen = rig({ globals: {}, sharedMemory: () => fan });
+		seen.catalog.observe(snapshotOf([{ key: GONE, label: "GPU Temperature", unit: "°C", type: SensorType.Temperature, sensor: "GPU [#0]: Old card", value: 60 }]), "shared-memory", 9_000);
+		const kind = await answer(seen, { op: "set", from: GONE, to: SM_FAN, baseSignature: basis });
+		assert.deepEqual([kind.ok, kind.reason], [false, "kind"]);
+		assert.match(String(kind.reasonText), /different kinds of reading/);
+		assert.equal(r.writes.length + seen.writes.length, 0);
+	});
+
+	it("Shared Memory is not the live source: Set is refused, Remove still works", async () => {
+		const r = rig({ source: "gadget", globals: { readingStandIns: [ROW], theme: "void" } });
+		const set = await answer(r, { op: "set", from: "e0001000:0:1000002", to: SM_GPU, baseSignature: basisOf([ROW]) });
+		assert.deepEqual([set.ok, set.reason], [false, "not-live"]);
+		const removed = await answer(r, { op: "remove", from: GONE, to: SM_GPU, baseSignature: basisOf([ROW]) });
+		assert.deepEqual(r.writes, [{ readingStandIns: [], theme: "void" }]);
+		assert.deepEqual([removed.ok, removed.op, removed.previous, removed.previousPresent, removed.next], [true, "remove", [ROW], true, []]);
+	});
+
+	it("opening the list writes nothing, and names each end by what HWiNFO called it or by its kind and key", () => {
+		const stored = [ROW, { from: SM_CPU, to: SM_GPU, unit: "°C", sensorType: 1 }, { from: "e0001000:0:1000002", to: "e0001000:0:1000009", unit: "°C", sensorType: 1 }, { from: "e0001000:0:1000003", to: SM_GPU, unit: "%", sensorType: 1 }, "junk"];
+		const r = rig({ globals: { readingStandIns: stored } });
+		r.catalog.observe(snapshotOf([{ key: GONE, label: "GPU Temperature", unit: "°C", type: SensorType.Temperature, sensor: "GPU [#0]: Old card", value: 60 }]), "shared-memory", 9_000);
+		r.service.handle({ event: "getLinks", requestId: "open" });
+		const list = listOf(r.sent.at(-1));
+		assert.equal(r.writes.length, 0);
+		assert.equal(list.signature, basisOf(stored));
+		assert.deepEqual(list.rows.map((row) => [row.state, row.fromText, row.removable]), [
+			["in-force", "GPU Temperature (GPU [#0]: Old card)", true],
+			["resting", "CPU Package (CPU [#0]: Test)", true],
+			["waiting", "Temperature, saved as e0001000:0:1000002", true],
+			["changed", "Temperature, saved as e0001000:0:1000003", true],
+			["ignored", "not a reading key", false]
+		]);
+		assert.equal(list.rows[2]?.toText, "Temperature, saved as e0001000:0:1000009");
+		// With no HWiNFO data nothing can be judged, and nothing is claimed.
+		const dark = rig({ source: null, globals: { readingStandIns: [ROW] } });
+		assert.deepEqual(dark.service.handle({ event: "getLinks", requestId: "dark" }) && listOf(dark.sent.at(-1)).rows.map((row) => row.state), ["unknown"]);
+	});
+
+	it("reads an edit out of a panel message strictly", () => {
+		assert.deepEqual(standInEditOf({ op: "set", from: GONE, to: SM_GPU }), { op: "set", from: GONE, to: SM_GPU });
+		assert.deepEqual(standInEditOf({ op: "remove", from: GONE }), { op: "remove", from: GONE });
+		for (const bad of [{ op: "set", from: GONE }, { op: "set", from: 4, to: SM_GPU }, { op: "replace", from: GONE, to: SM_GPU }, { op: "remove", to: SM_GPU }]) assert.equal(standInEditOf(bad), undefined, JSON.stringify(bad));
 	});
 });

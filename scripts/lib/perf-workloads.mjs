@@ -81,6 +81,21 @@ export function stripCopy(name, layout, encoders, look, series) {
 	return { v: 1, id: groupId(name), rev: 1, joined: true, config: { layout, encoders, window: STRIP_WINDOW, background: look, panes } };
 }
 
+/**
+ * The densest strip 1.8 draws, in one copy: a split of six encoders, Ambient
+ * on a custom list at its cap (AMBIENT_DRAW_MAX, 48 moving readings of any
+ * unit) beside Group at its cap (GROUP_DRAW_MAX, 32 moving temperatures; a
+ * Group pane draws one unit and counts the rest as left out). No reading sits
+ * in both panes. Covers split slicing and both rule styles at their caps.
+ */
+function denseStripCopy(readings) {
+	const groupKeys = movingPick(readings, 32, "°C").map((r) => r.key);
+	const used = new Set(groupKeys);
+	const ambientKeys = movingPick(readings.filter((r) => !used.has(r.key)), 48).map((r) => r.key);
+	const pane = (style, keys) => ({ style, series: [], group: { from: "list", keys, view: "auto" } });
+	return { v: 1, id: groupId("strip-split-dense-xl"), rev: 1, joined: true, config: { layout: "split", encoders: 6, window: STRIP_WINDOW, background: "theme", panes: [pane("ambient", ambientKeys), pane("group", groupKeys)] } };
+}
+
 /** Power readings of the list (calculated sums hold one unit). */
 function powerReadings(readings) {
 	return readings.filter((r) => r.unit === "W");
@@ -167,6 +182,18 @@ export const WORKLOADS = {
 			}
 		}];
 	})))),
+	"strip-split-dense-xl": {
+		description: `+ XL: 6 dials joined as an equal split on a ${STRIP_WINDOW} window, Ambient on 48 readings of mixed units beside Group on 32 temperatures (1.7.1 draws the same documents as 6 independent dials)`,
+		fillS: WINDOW_SECONDS[STRIP_WINDOW],
+		build: (readings) => {
+			const copy = denseStripCopy(readings);
+			return {
+				devices: [XL],
+				globals: BASE_GLOBALS,
+				contexts: spread(readings.slice().reverse(), 6).map((r, c) => dial(`d${c}`, XL, c, { readingKey: r.key, stripGroup: copy }))
+			};
+		}
+	},
 	"trend-none": {
 		description: "+ XL: 36 sparkline keys and six two-row dials, no Trend window",
 		build: (readings) => trendDeck(readings, undefined)

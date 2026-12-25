@@ -1,7 +1,8 @@
 {
-	"name": "a pinned dial cannot be rotated off its reading until unpinned",
+	"name": "a pinned dial cannot be turned or tapped off its reading until unpinned",
 	"contexts": {
-		"ctx1": { "settings": { "readingKey": "a:0:1", "controlPreset": "custom", "gestureShortPress": "pin" }, "device": "devA" }
+		"ctx1": { "settings": { "readingKey": "a:0:1", "controlPreset": "custom", "gestureShortPress": "pin" }, "device": "devA" },
+		"ctxTaps": { "settings": { "readingKey": "a:0:1", "controlPreset": "custom", "gestureShortPress": "pin", "touchZones": "two" }, "device": "devA" }
 	},
 	"events": [
 		{ "context": "ctx1", "event": "dialDown", "mono": 1000 },
@@ -9,9 +10,16 @@
 		{ "context": "ctx1", "event": "dialRotate", "mono": 1500, "ticks": 2, "pressed": false },
 		{ "context": "ctx1", "event": "dialDown", "mono": 2000 },
 		{ "context": "ctx1", "event": "dialUp", "mono": 2100 },
-		{ "context": "ctx1", "event": "dialRotate", "mono": 2500, "ticks": 1, "pressed": false }
+		{ "context": "ctx1", "event": "dialRotate", "mono": 2500, "ticks": 1, "pressed": false },
+		{ "context": "ctxTaps", "event": "dialDown", "mono": 3000 },
+		{ "context": "ctxTaps", "event": "dialUp", "mono": 3100 },
+		{ "context": "ctxTaps", "event": "touchTap", "mono": 3500, "hold": false, "tapX": 190 },
+		{ "context": "ctxTaps", "event": "dialDown", "mono": 4000 },
+		{ "context": "ctxTaps", "event": "dialUp", "mono": 4100 },
+		{ "context": "ctxTaps", "event": "touchTap", "mono": 4500, "hold": false, "tapX": 190 }
 	],
 	"expect": {
-		"ctx1": { "commands": ["pin", "pin", "step:1"], "selection": "a:0:2", "pinned": false }
+		"ctx1": { "commands": ["pin", "pin", "step:1"], "selection": "a:0:2", "pinned": false },
+		"ctxTaps": { "commands": ["pin", "step:1", "pin", "step:1"], "selection": "a:0:2", "pinned": false }
 	}
 }

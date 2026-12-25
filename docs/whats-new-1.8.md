@@ -1,6 +1,6 @@
 ---
 title: What's new in 1.8
-nav_order: 1.5
+nav_order: 1.55
 description: Strip display, backgrounds for keys and the whole deck, a unit and limits for each reading, and what an upgrade changes.
 ---
 
@@ -26,7 +26,7 @@ A [strip display](strip-display.md) joins the Sensor Dials of a Stream Deck + or
 - **Meters** has a **Look**: **Thin bar**, **Full bar** or **Liquid**. **CPU and RAM usage**, the first pair, is a **Liquid** of each.
 - **Brief gaps** sets how a strip draws a reading missed for a moment.
 
-<a class="image-link" data-image-viewer href="{{ '/assets/img/strip-graphs-1.8.png' | relative_url }}" aria-label="Enlarge image"><img src="{{ '/assets/img/strip-graphs-1.8.png' | relative_url }}" width="1920" height="2536" loading="lazy" decoding="async" alt="Eleven whole Stream Deck + XL strips, one under the other, each named: Trend with two temperature lines; Area with one filled line; Compare with three temperatures on one scale; Lanes with a temperature, a load and a power reading in three lanes; Heat as colored time bins with an amber cap where the reading passed its warn limit; Group with one large value and eight thin lines; Group in its Tiles view with sixteen small graphs; Ambient as many colored lines; Meters with six large values and bars; Events with amber bars where a Yes/No reading said Yes; and an Equal split with a Liquid meter of CPU usage in one half and memory usage in the other."></a>
+<a class="image-link" data-image-viewer href="{{ '/assets/img/strip-graphs-1.8.png' | relative_url }}" aria-label="Enlarge image"><img src="{{ '/assets/img/strip-graphs-1.8.png' | relative_url }}" width="1920" height="2536" loading="lazy" decoding="async" alt="Eleven whole Stream Deck + XL strips, one under the other, each named: Trend with two temperature lines; Area with one filled line; Compare with three temperatures on one scale; Lanes with a temperature, a load and a power reading in three lanes; Heat as colored time bins with an amber cap where the reading passed its warn limit; Group with one large value and eight thin lines; Group in its Tiles view with sixteen small graphs; Ambient as many colored lines; Meters with six large values and bars; Events with amber bars where a Yes/No reading said Yes; and an Equal split with a Liquid meter of CPU usage in one half and RAM usage in the other."></a>
 
 *The nine graphs, Group's Tiles view and an Equal split, each across a whole + XL strip on the Void theme.*
 
@@ -80,10 +80,10 @@ An [HWiNFO Control key](controls.md#the-hwinfo-control-key-action) can **Snooze 
 
 ## Upgrading and going back
 
-- 1.8 only adds settings. **Use it everywhere** (**Advanced → Shared defaults**) is the one button that removes fields: each key's, dial's and strip's own **Background** and **Words in the accent color**.
-- Going back to 1.7.1 ignores the new fields. Keys draw Recent samples and alert only from the first reading's **Warn at** and **Critical at**, at once and with no snooze. An HWiNFO Control key set to **Snooze alerts**, **End alert snooze** or a **Strip** command shows the Stream Deck alert when pressed. Joined dials show their own readings. Every key, and a dial on **Default**, **Stars**, **Dusk** or **Nebula**, draws the theme's background. Calculated readings show **Sensor missing**.
+- 1.8 only adds settings. **Use it everywhere** (**Advanced → Shared defaults**) is the one button that removes fields: each key's, dial's and strip's own **Background**, with its **Stars** and **Sky color**, and **Words in the accent color**.
+- Going back to 1.7.1 takes [one step more](installation.md#updating-and-removing), because Stream Deck puts no older version over a newer one. 1.7.1 ignores the new fields ([docs for plugin 1.7.1]({{ '/legacy/' | relative_url }})). Keys draw Recent samples and alert only from the first reading's **Warn at** and **Critical at**, at once and with no snooze. An HWiNFO Control key set to **Snooze alerts**, **End alert snooze** or a **Strip** command shows the Stream Deck alert when pressed. Joined dials show their own readings. Every key, and a dial on **Default**, **Stars**, **Dusk** or **Nebula**, draws the theme's background. Calculated readings show **Sensor missing**.
 - A dial's **Background** picked on 1.7.1 after **Use it everywhere** can go back to **Default** on the way back to 1.8. Pick it again.
-- A known gap: a Sensor Dial pasted from a second copy of a strip's profile can bring that copy's setup to the whole strip without asking. [Copies and other decks](strip-display.md#copies-and-other-decks) says how to undo it.
+- A known gap in 1.8: a Sensor Dial pasted from a second copy of a strip's profile can bring that copy's setup to the whole strip without asking. 1.9 asks first, in the cases it can tell; [Copies and other decks](strip-display.md#copies-and-other-decks) names them.
 - Requirements are unchanged.
 
 The [hardware page](hardware.md) lists what ran on which device, and [PERF.md](https://github.com/slawrensen/hwinfo-streamdeck/blob/main/PERF.md) has the soak and timing records.

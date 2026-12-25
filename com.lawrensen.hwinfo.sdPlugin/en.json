@@ -37,7 +37,7 @@
 			},
 			"notRunning": {
 				"title": "Start HWiNFO",
-				"hint": "not detected"
+				"hint": "check sharing"
 			},
 			"busy": {
 				"title": "Source busy",
@@ -87,7 +87,7 @@
 			},
 			"notRunning": {
 				"title": "Start HWiNFO",
-				"value": "not detected"
+				"value": "check sharing"
 			},
 			"busy": {
 				"title": "Source busy",
@@ -139,10 +139,10 @@
 			"sharedStale": "No new Shared Memory measurement evidence for {seconds}s. Check HWiNFO and Shared Memory Support; a busy connection can also prevent reads.",
 			"gadgetWithheldNames": "Gadget rows with an incomplete name are withheld, and so are two ticked readings that share a source name and label (HWiNFO lists some twice, such as a fan in RPM and in percent). Untick or relabel one of the two in HWiNFO and the other comes back on its own.",
 			"gadgetContradictory": "A Gadget row whose formatted value contradicts its raw value is withheld; the plugin log names the slot.",
-			"notRunning": "The plugin could not open a sensor feed. Check that HWiNFO is running in Sensors-only mode with Shared Memory Support enabled, or enable Gadget reporting and tick the sensors you need.",
+			"notRunning": "HWiNFO is closed, or it is not sharing its sensors.",
 			"busy": "The sensor source was busy or changed during a read. The plugin retries automatically. If this persists, choose \"Copy support report\" under Advanced, Support.",
 			"gadgetEmpty": "The Gadget registry is present but has no readable sensor rows. In HWiNFO, open Configure Sensors and the HWiNFO Gadget tab. Check Enable reporting to Gadget and tick \"Report value in Gadget\" for the readings you need.",
-			"disabled": "HWiNFO reports Shared Memory Support as disabled. Re-enable it in HWiNFO Settings; the free version switches it off after 12 hours.",
+			"disabled": "HWiNFO says Shared Memory Support is off. Tick it again in HWiNFO's Settings. The free version stops it after 12 hours.",
 			"accessDenied": "Windows denied access needed to read the sensor source. Choose \"Copy support report\" under Advanced, Support. This error alone does not identify which access rule failed.",
 			"unsupported": "This plugin needs 64-bit (x64) Windows: HWiNFO's interfaces aren't readable on this system (macOS and Windows-on-ARM are unsupported).",
 			"bridgeFailed": "The native HWiNFO bridge (bin/hwsm.node) could not load. Reinstall the plugin from its release package. If Windows or security software reports a block, keep that report and the package hash for support. A load failure alone does not identify the cause.",
@@ -184,6 +184,16 @@
 				"matchesNothing": "Matches nothing in HWiNFO's list right now",
 				"listEmpty": "Tick readings for this graph in the dial settings"
 			},
+			"kind": {
+				"temperature": "Temperature",
+				"voltage": "Voltage",
+				"fan": "Fan",
+				"current": "Current",
+				"power": "Power",
+				"clock": "Clock",
+				"usage": "Usage",
+				"reading": "Reading"
+			},
 			"ambient": {
 				"mark": "{window}",
 				"stale": "stale",
@@ -193,6 +203,30 @@
 				"place": "{n} of {count}",
 				"more": "{name} +{count}",
 				"everyUnit": "Every {unit}"
+			}
+		},
+		"standin": {
+			"unnamed": "{kind}, saved as {key}",
+			"notAKey": "not a reading key",
+			"state": {
+				"inForce": "In use: it shows wherever the missing reading was saved.",
+				"resting": "Resting: HWiNFO lists the missing reading again, so it shows itself.",
+				"waiting": "Waiting: HWiNFO does not list the reading to show right now.",
+				"changed": "Not applied: the reading to show now reports another unit or type.",
+				"ignored": "Ignored by the plugin: not a valid row, a missing reading in two rows, or more than 128 rows. Kept as stored.",
+				"unknown": "No HWiNFO data to check it against right now."
+			},
+			"refused": {
+				"malformed": "This needs two different Shared Memory readings.",
+				"unreadableList": "The stored readingStandIns value is not a list. Fix or remove it in Configuration documents first.",
+				"cap": "The list holds 128 of these, the most it can hold. Remove one first.",
+				"notStored": "That one is no longer stored.",
+				"notLive": "This needs live Shared Memory readings to check against. Nothing changed.",
+				"listed": "HWiNFO lists that reading again, so it shows itself. Nothing changed.",
+				"toMissing": "HWiNFO does not list the reading to show right now. Nothing changed.",
+				"kind": "The two are different kinds of reading, so one cannot show in place of the other.",
+				"staleBasis": "The list changed in another panel or document since it was shown. Check it and press again.",
+				"failed": "The Stream Deck app did not take the change. Nothing changed; try again."
 			}
 		}
 	}

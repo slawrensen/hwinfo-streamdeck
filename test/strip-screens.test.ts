@@ -16,7 +16,7 @@ import { IDLE_GESTURE } from "../src/gestures";
 import { routeStripInput, screensTriggerDescriptions, stripTriggerDescriptions, type StripRouting } from "../src/strip/input";
 import { tidyRungs } from "../src/strip/patterned";
 import { fitNameRung, nameRungs, phraseRungs } from "../src/strip/readout";
-import { autoScreenName, screenCritical, screenLabelOf, screenStep, screensColumnOf, wipeOrder } from "../src/strip/screens";
+import { autoScreenName, screenCritical, screenHasData, screenLabelOf, screenStep, screensColumnOf, wipeOrder } from "../src/strip/screens";
 import { MAX_SCREENS, screenCountOf, screenKeysOf, screensOf, stripConfigOf, stripConfigToJson, stripPaneOf, type StripConfigV1, type StripPaneV1 } from "../src/strip/settings";
 import type { StripSceneInput } from "../src/strip/scene";
 import { SLICE_PAYLOAD_LIMIT, sliceStrip, svgBytes } from "../src/strip/slicer";
@@ -333,6 +333,19 @@ describe("screens: the effective config and the steps", () => {
 		assert.deepEqual(screenLabelOf(unit("°C"), 0, 2, snap, undefined, f), { name: "Every °F", place: "1 of 2" }, "the window words say it the same way");
 	});
 
+	it("a unit rule names the unit its readings are in now, the rule's own while HWiNFO lists none", () => {
+		const every = (unit: string) => stripConfigOf({ panes: [{ style: "group", group: { from: "unit", unit, keys: [], view: "auto" } }] }).panes[0];
+		const listed = (unit: string) => snap([{ sensor: "Board", label: "CPU Fan", unit: "RPM", value: 900 }, { sensor: "CPU", label: "CPU Package", unit, value: 90, type: SensorType.Temperature }]);
+		for (const typed of ["°C", "°F"]) {
+			assert.equal(autoScreenName(every(typed), listed("°F")), "Every °F", `${typed} rule, HWiNFO in °F`);
+			assert.equal(autoScreenName(every(typed), listed("°C")), "Every °C", `${typed} rule, HWiNFO in °C`);
+			assert.equal(autoScreenName(every(typed), listed("°C"), undefined, { fahrenheit: true }), "Every °F", `${typed} rule, the strip's °F`);
+			assert.equal(autoScreenName(every(typed), snap([])), `Every ${typed}`);
+			assert.equal(autoScreenName(every(typed), null), `Every ${typed}`);
+		}
+		assert.equal(autoScreenName(every("RPM"), listed("°F")), "Every RPM");
+	});
+
 	it("an automatic name keeps its +N however much it shortens", () => {
 		const snap = { pollTime: 1, version: 1, revision: 1, sensors: [], readings: [], byKey: new Map() } as SensorSnapshot;
 		const pane = stripConfigOf({ panes: [{ style: "meters", series: ["a", "b", "c", "d"].map((key, i) => ({ key, name: `Core ${i >> 1} T${i & 1} Effective Clock` })) }] }).panes[0];
@@ -504,6 +517,13 @@ describe("screens: the critical mark reads limits as the scene draws them", () =
 	it("Group limits typed under °C mark at 90 °C with the strip in °F", () => {
 		assert.equal(screenCritical(group(typedC), status(45), true, [KEY]), false);
 		assert.equal(screenCritical(group(typedC), status(95), true, [KEY]), true);
+	});
+
+	it("a Group of every temperature keeps its data and its mark once HWiNFO itself reads °F", () => {
+		assert.equal(screenHasData(group(typedC), status(200, "°F")), true, "the automatic cycle still shows it");
+		assert.equal(screenCritical(group(typedC), status(200, "°F"), false), true, "200 °F is past 90 °C");
+		assert.equal(screenCritical(group(typedC), status(180, "°F"), false), false);
+		assert.equal(screenHasData(group(typedC), status(1200, "RPM")), false);
 	});
 
 	it("an unstamped band keeps its number in the unit on view, as before the stamp", () => {

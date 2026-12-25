@@ -23,10 +23,10 @@ import { HistoryStore } from "../src/history/store";
 import { SensorType, type Reading, type SensorSnapshot } from "../src/hwinfo/types";
 import type { PollerStatus } from "../src/poller";
 import { StripController, type StripDialHandle, type StripHost } from "../src/strip/controller";
-import { paneExtents, SLICE_W, type StripEncoders, type StripLayout } from "../src/strip/geometry";
-import { GROUP_TURN_PICKS_READING, groupDrawOf } from "../src/strip/group";
+import { paneExtents, SLICE_W, type PaneExtent, type StripEncoders, type StripLayout } from "../src/strip/geometry";
+import { GROUP_TURN_PICKS_READING, groupColumns, groupDrawOf, groupPlotOf } from "../src/strip/group";
 import { routeStripInput, stripTriggerDescriptions, type StripRouting } from "../src/strip/input";
-import { emitPrim, type CellsPrim, type Prim, type SkeinPrim, type Word, type WordsPrim } from "../src/strip/prims";
+import { emitPrim, type CellsPrim, type Prim, type SkeinPrim, type TextPrim, type Word, type WordsPrim } from "../src/strip/prims";
 import { nameRungs } from "../src/strip/readout";
 import { buildStripScene, type LogicalScene, type StripSceneInput } from "../src/strip/scene";
 import { MIN_FRAME_MS, type SchedulerClock } from "../src/strip/scheduler";
@@ -37,7 +37,7 @@ import { hexToLab } from "../src/ui/color-difference";
 import { INK_CLEAR_GAP, inkEdges, inkSpan, type DecimalsSetting } from "../src/ui/format";
 import { ART_PIECE_LIMIT } from "../src/ui/deck-art";
 import { setFaceFont } from "../src/ui/face-font";
-import { formatMeasurement } from "../src/ui/measure";
+import { formatMeasurement, isDataUnit } from "../src/ui/measure";
 
 setFaceFont("tahoma");
 
@@ -82,15 +82,21 @@ const seamsIn = (x0: number, x1: number): number[] => {
  * (Auto decimals, a percentage in whole numbers), by brute force: 4000
  * steps across it, the values just under each power of ten (9.997 prints
  * 10.00, 99.97 prints 100.0, 9999.6 prints 10000) and every run of one
- * digit at each size and place (4444, 44.4, 44.4k). */
-const printedOn = (unit: string, lo: number, hi: number): string[] => {
+ * digit at each size and place (4444, 44.4, 44.4k). A byte amount or a rate
+ * prints its unit too, beside its number ("44.4 GB") or, "parts", under it. */
+const printedOn = (unit: string, lo: number, hi: number, unitAt: "beside" | "parts" = "beside"): string[] => {
 	const decimals: DecimalsSetting = unit === "%" ? "0" : "auto";
 	const values = new Set<number>([lo, hi]);
 	for (let i = 0; i <= 4000; i++) values.add(lo + ((hi - lo) * i) / 4000);
 	for (let p = 10; p <= 1e9; p *= 10) for (const k of [0.9996, 0.99996, 0.999996, 0.9999996]) values.add(p * k);
 	for (let digits = 1; digits <= 7; digits++) for (let d = 1; d <= 9; d++) for (let e = -3; e <= 4; e++) values.add((d * (10 ** digits - 1)) / 9 * 10 ** e);
 	const texts = new Set<string>();
-	for (const v of values) if (v >= lo && v <= hi) texts.add(formatMeasurement(v, unit, { decimals, fahrenheit: false, dataUnits: "decimal" }).valueText);
+	for (const v of values) {
+		if (v < lo || v > hi) continue;
+		const m = formatMeasurement(v, unit, { decimals, fahrenheit: false, dataUnits: "decimal" });
+		if (!isDataUnit(unit)) texts.add(m.valueText);
+		else for (const text of unitAt === "beside" ? [`${m.valueText} ${m.unitText}`] : [m.valueText, m.unitText]) texts.add(text);
+	}
 	return [...texts];
 };
 
@@ -396,6 +402,8 @@ describe("Tiles: every word inside its own tile and clear of every other word, o
 	const RAILS = ["CPU Package Power", "CPU Core Power", "CPU SoC Power", "CPU PPT", "GPU Power", "GPU Core (NVVDD) Input Power", "GPU FBVDD Input Power", "GPU PCIe +12V Input Power"];
 	const counters = (n: number): string[] => Array.from({ length: n }, (_, i) => `Pump Counter ${i}`);
 	const temperatures = (n: number): string[] => Array.from({ length: n }, (_, i) => `CPU CCD${i + 1} (Tdie)`);
+	const memory = (n: number): string[] => Array.from({ length: n }, (_, i) => `${["Physical Memory Available", "Virtual Memory Committed", "GPU D3D Memory Dedicated", "GPU Memory Allocated", "Page File Usage"][i % 5] as string}${i >= 5 ? ` ${i}` : ""}`);
+	const drives = (n: number): string[] => Array.from({ length: n }, (_, i) => `Drive ${i} ${i % 2 === 0 ? "Read" : "Write"} Rate`);
 	/** A set's readings all print `value` now; with `lo` and `hi`, two
 	 * earlier polls of the minute read those, so the scale holds them. */
 	type SweepSet = { readonly id: string; readonly unit: string; readonly labels: readonly string[]; readonly value: number; readonly lo?: number; readonly hi?: number };
@@ -432,7 +440,11 @@ describe("Tiles: every word inside its own tile and clear of every other word, o
 		]),
 		...Array.from({ length: 30 }, (_, k) => ({ id: `${k + 3} counters at 44.4k on 0 to 150k`, unit: "RPM", labels: counters(k + 3), value: 44_444, lo: 0, hi: 150_000 })),
 		...[3, 5, 8, 12, 16, 21, 25, 29, 32].map((n) => ({ id: `${n} counters at 9999.6 on 0 to 44.4k`, unit: "RPM", labels: counters(n), value: 9999.6, lo: 0, hi: 44_444 })),
-		...[6, 8, 16, 27].map((n) => ({ id: `${n} temperatures at 44.4 °C on 31 to 95 °C`, unit: "°C", labels: temperatures(n), value: 44.4, lo: 31, hi: 95 }))
+		...[6, 8, 16, 27].map((n) => ({ id: `${n} temperatures at 44.4 °C on 31 to 95 °C`, unit: "°C", labels: temperatures(n), value: 44.4, lo: 31, hi: 95 })),
+		// A unit beside each number: 44.4 GB on a scale of TB, and 444 Mbps
+		// (55.5 MB/s) on one of Gbps, the widest digits in every size step.
+		...Array.from({ length: 30 }, (_, k) => ({ id: `${k + 3} memory sizes at 44.4 GB on 0 to 2 TB`, unit: "MB", labels: memory(k + 3), value: 44_400, lo: 0, hi: 2_000_000 })),
+		...[2, 4, 6, 8, 11, 16, 24, 32].map((n) => ({ id: `${n} rates at 444 Mbps on 0 to 12 Gbps`, unit: "MB/s", labels: drives(n), value: 55.5, lo: 0, hi: 1500 }))
 	];
 	const DECKS = [
 		{ id: "+ XL whole", layout: "whole", encoders: 6 },
@@ -447,9 +459,11 @@ describe("Tiles: every word inside its own tile and clear of every other word, o
 	 * runs short (a measured 1.72 px on "150k" and 1.63 px on "Clock", through
 	 * librsvg); Tahoma's matches within 0.1 px. */
 	const shortOf = (font: string): number => (font === "segoe-ui" ? 2 : 0);
+	/** A unit on its own line, under its number. */
+	const UNIT_WORD = /^(?:[KMGT]?B|[kMGT]?bps)$/;
 	/** A tile word as its ink: the words' boxes are their ink and half a pixel. */
-	type Ink = { readonly text: string; readonly value: boolean; readonly size: number; readonly y: number; readonly top: number; readonly x0: number; readonly x1: number };
-	const inksOf = (scene: LogicalScene, short = 0): Ink[] => scene.prims.filter((p): p is WordsPrim => p.k === "words").flatMap((p) => p.words.map((w) => ({ text: w.text, value: p.weight === 700, size: w.size, y: w.y, top: w.y - 0.75 * w.size, x0: w.bx0 + 0.5 - (w.anchor === "end" ? short : w.anchor === "middle" ? short / 2 : 0), x1: w.bx1 - 0.5 + (w.anchor === "start" ? short : w.anchor === "middle" ? short / 2 : 0) })));
+	type Ink = { readonly text: string; readonly value: boolean; readonly name: boolean; readonly size: number; readonly y: number; readonly top: number; readonly x0: number; readonly x1: number };
+	const inksOf = (scene: LogicalScene, short = 0): Ink[] => scene.prims.filter((p): p is WordsPrim => p.k === "words").flatMap((p) => p.words.map((w) => ({ text: w.text, value: p.weight === 700, name: p.weight === 600 && !UNIT_WORD.test(w.text), size: w.size, y: w.y, top: w.y - 0.75 * w.size, x0: w.bx0 + 0.5 - (w.anchor === "end" ? short : w.anchor === "middle" ? short / 2 : 0), x1: w.bx1 - 0.5 + (w.anchor === "start" ? short : w.anchor === "middle" ? short / 2 : 0) })));
 	const within = (t: Tile, w: Ink): boolean => w.y > t.y0 && w.y < t.y1 && w.x0 >= t.x0 - OVER - 0.01 && w.x1 <= t.x1 + OVER + 0.01;
 	/** Whether `ink` px of ink fit in a tile's reach, SEAM px clear of every seam. */
 	const canHold = (t: Tile, ink: number): boolean => {
@@ -491,9 +505,10 @@ describe("Tiles: every word inside its own tile and clear of every other word, o
 		const inks = inksOf(scene, short);
 		for (const w of inks) for (const s of seamsIn(0, input.encoders * SLICE_W)) if (!(w.x1 <= s - SEAM_INK + 0.01 || w.x0 >= s + SEAM_INK - 0.01)) out.seam.push(`${id}: "${w.text}" inks ${w.x0.toFixed(1)} to ${w.x1.toFixed(1)} by the seam at ${s}`);
 		for (const p of deck.layout === "split" ? ([0, 1] as const) : ([0] as const)) {
-			// The small size's widest ink of any value the pane's scale prints.
+			// The small size's widest ink of any value the pane's scale prints, a
+			// number and its unit on two lines where one line cannot hold both.
 			const held = scene.scales[p]?.held.group;
-			const small = short + (held === undefined ? 0 : Math.max(...printedOn(set.unit, held.lo, held.hi).map((text) => ((e) => e.right - e.left)(inkEdges([{ text, fontSize: SMALL, fontWeight: 700 }], "start", 0)))));
+			const small = short + (held === undefined ? 0 : Math.max(...printedOn(set.unit, held.lo, held.hi, "parts").map((text) => ((e) => e.right - e.left)(inkEdges([{ text, fontSize: SMALL, fontWeight: 700 }], "start", 0)))));
 			const names = (input.panes[p]?.series ?? []).map((s) => s.name);
 			const shape = tileShapeOf(names);
 			const tiles = tilesOfInput(input, p);
@@ -515,7 +530,9 @@ describe("Tiles: every word inside its own tile and clear of every other word, o
 				if (t.slots < 3) continue;
 				for (const w of mine) if (within(t, w) && (w.y > BOTTOM_ROW_TOP || w.top < t.y0 + 0.5)) out.bottom.push(`${id}: "${w.text}" at baseline ${w.y}, its top at ${w.top.toFixed(1)}, in the tile from ${t.y0} to ${t.y1}`);
 			}
-			const valued = asked && mine.some((w) => w.value);
+			// A pane too narrow for its numbers prints none; a number with a unit is
+			// never let go in tiles that hold each of the two (3 px a side).
+			const valued = asked && (mine.some((w) => w.value) || (isDataUnit(set.unit) && Math.min(...tiles.map((t) => t.x1 - t.x0)) >= small + 7));
 			for (const t of tiles) {
 				const values = mine.filter((w) => w.value && within(t, w));
 				if (valued && values.length !== 1 && canHold(t, small)) out.lost.push(`${id}: the tile of ${names[t.index]} (${t.x0} to ${t.x1}) holds ${values.length} values`);
@@ -535,14 +552,16 @@ describe("Tiles: every word inside its own tile and clear of every other word, o
 			// all, a shorter ladder at its own last rung.
 			const shown: { readonly rungs: readonly string[]; readonly text: string }[] = [];
 			for (const w of mine) {
-				if (w.value) continue;
+				if (!w.name) continue;
 				const t = tiles.find((k) => within(k, w));
 				if (t === undefined || shape.cores[t.column] !== null) continue;
 				shown.push({ rungs: nameRungs(names[t.index] as string, names), text: w.text });
 			}
 			const depth = Math.max(0, ...shown.map((s) => s.rungs.length));
 			const one = Array.from({ length: depth }, (_, k) => k).some((k) => shown.every((s) => s.rungs[Math.min(k, s.rungs.length - 1)] === s.text));
-			if (shown.length > 0 && !one) out.rungs.push(`${id}, pane ${p}: names take rungs ${[...new Set(shown.map((s) => s.rungs.indexOf(s.text)))].sort().join(", ")}`);
+			// Numbers with a unit beside them leave less room: there a tile keeps
+			// its own longest form rather than share a word with another reading.
+			if (shown.length > 0 && !one && !isDataUnit(set.unit)) out.rungs.push(`${id}, pane ${p}: names take rungs ${[...new Set(shown.map((s) => s.rungs.indexOf(s.text)))].sort().join(", ")}`);
 			// With values at their full size (the tier that names tiles), a tile
 			// clear of every seam with room for its shortest name beside the
 			// small value (tiles.ts withName: INSET 4 a side, LABEL_GAP 6) shows a
@@ -553,7 +572,7 @@ describe("Tiles: every word inside its own tile and clear of every other word, o
 					if (shape.cores[t.column] !== null || seamsIn(t.x0 - OVER - 1, t.x1 + OVER + 1).length > 0) continue;
 					const shortest = short + Math.min(...nameRungs(names[t.index] as string, names).map((rung) => inkSpan([{ text: rung, fontSize: 11, fontWeight: 600 }]).advance));
 					const room = t.x1 - t.x0 - 6 - (smallSlot + 6);
-					if (shortest + 0.5 <= room && !mine.some((w) => !w.value && within(t, w))) out.unnamed.push(`${id}: the tile of ${names[t.index]} (${t.x0} to ${t.x1}) shows no name though ${room.toFixed(1)} px hold its ${shortest.toFixed(1)} px shortest one beside the small value`);
+					if (shortest + 0.5 <= room && !mine.some((w) => w.name && within(t, w))) out.unnamed.push(`${id}: the tile of ${names[t.index]} (${t.x0} to ${t.x1}) shows no name though ${room.toFixed(1)} px hold its ${shortest.toFixed(1)} px shortest one beside the small value`);
 				}
 			}
 		}
@@ -676,7 +695,9 @@ describe("Tiles: every word inside its own tile and clear of every other word, o
 			{ id: "clocks on 4300 to 4500 MHz (4444 in Segoe UI)", unit: "MHz", labels: threadLabels(16, 2, "Core", "Effective Clock"), lo: 4300, hi: 4500 },
 			{ id: "counters on 0 to 150k (10000, 44.4k)", unit: "RPM", labels: counters(8), lo: 0, hi: 150_000 },
 			{ id: "temperatures on 31 to 95 °C (44.4)", unit: "°C", labels: temperatures(8), lo: 31, hi: 95 },
-			{ id: "usage on 0 to 100 %", unit: "%", labels: CORES16, lo: 0, hi: 100 }
+			{ id: "usage on 0 to 100 %", unit: "%", labels: CORES16, lo: 0, hi: 100 },
+			{ id: "memory on 0 to 50 GB (888 MB, 44.4 MB)", unit: "MB", labels: memory(6), lo: 0, hi: 48_000 },
+			{ id: "rates on 0 to 12 Gbps (44.4 Mbps)", unit: "MB/s", labels: drives(6), lo: 0, hi: 1500 }
 		];
 		try {
 			for (const font of FONTS) {
@@ -1153,6 +1174,207 @@ describe("Tiles: the highlight, inspect, limits and a missing reading", () => {
 	});
 });
 
+// ---- a byte amount's and a rate's own unit ------------------------------------------
+
+describe("Tiles and Now: a byte amount or a transfer rate prints its unit beside its number", () => {
+	// What one of each unit is, in bytes or in bits per second, written here
+	// and never asked of the formatter: Decimal steps by 1000 and prints a
+	// rate in bits, Binary steps by 1024 and prints it in bytes.
+	const FACTOR: Readonly<Record<string, number>> = { B: 1, KB: 1e3, MB: 1e6, GB: 1e9, TB: 1e12, KiB: 1024, MiB: 1024 ** 2, GiB: 1024 ** 3, TiB: 1024 ** 4, bps: 1, kbps: 1e3, Mbps: 1e6, Gbps: 1e9 };
+	const NUMBER = /^(\d+(?:\.\d+)?)(?: ?([KMGT]?i?B|[kMGT]?bps))?$/;
+	const isUnit = (text: string): boolean => Object.hasOwn(FACTOR, text);
+	const MEMORY = ["4090 free", "3060 free"];
+	const flat = (values: readonly number[]): TilesFixtureParams["samples"] => tilesSamples(values.length, (i, t) => (values[i] as number) * (t >= 70_000 ? 1 : 0.9 + 0.1 * Math.sin(t / 9000 + i)));
+	const inTileOf = (t: Tile, w: Word): boolean => w.bx0 >= t.x0 - 4 && w.bx1 <= t.x1 + 4 && w.y > t.y0 && w.y < t.y1;
+	/** Each reading's number as the pane prints it, in the Group's order: the
+	 * word in its tile with the unit on the line under it when it has one there,
+	 * or the text over its column; and every other text. */
+	const shownOf = (params: TilesFixtureParams): { numbers: (string | undefined)[]; units: string[]; room: number[]; scene: LogicalScene } => {
+		const input = tilesFixture(params).input;
+		const scene = buildStripScene(input);
+		const texts = scene.prims.filter((p): p is TextPrim => p.k === "text");
+		const n = params.labels.length;
+		if (params.view === "now") {
+			const extent = paneExtents(input.config.layout, input.encoders)[0] as PaneExtent;
+			const cols = groupColumns(groupPlotOf({ overlays: { current: true } }, extent, "now", 2), n);
+			const over = texts.filter((p) => p.size === 11 && p.weight === 700 && p.anchor === "middle" && NUMBER.test(p.text));
+			return { numbers: cols.map((c) => over.find((p) => p.x >= c.x0 && p.x <= c.x1)?.text), units: texts.map((p) => p.text).filter(isUnit), room: cols.map((c) => c.x1 - c.x0), scene };
+		}
+		const numbers = tilesOfInput(input).sort((a, b) => a.index - b.index).map((t) => {
+			const number = wordsOf(scene, 700).find((w) => inTileOf(t, w));
+			const under = wordsOf(scene, 600).find((w) => isUnit(w.text) && inTileOf(t, w));
+			return number === undefined || under === undefined ? number?.text : `${number.text} ${under.text}`;
+		});
+		return { numbers, units: texts.map((p) => p.text).filter(isUnit), room: [], scene };
+	};
+	/** What a face says a reading is, in the base unit: its number with the
+	 * unit beside it, else with the pane's one unit word. */
+	const saysOf = (text: string, units: readonly string[]): { base: number; within: number } | null => {
+		const m = NUMBER.exec(text);
+		const unit = m?.[2] ?? (new Set(units).size === 1 ? units[0] : undefined);
+		if (m === null || unit === undefined) return null;
+		const places = (m[1] as string).split(".")[1]?.length ?? 0;
+		return { base: Number(m[1]) * (FACTOR[unit] as number), within: 0.5001 * 10 ** -places * (FACTOR[unit] as number) };
+	};
+
+	const CASES: readonly { readonly id: string; readonly labels: readonly string[]; readonly unit: string; readonly values: readonly number[]; readonly base: number; readonly dataUnits?: "decimal" | "binary"; readonly readingFormats?: Record<string, unknown> }[] = [
+		{ id: "14880 MB and 453 MB", labels: MEMORY, unit: "MB", values: [14_880, 453], base: 1e6 },
+		{ id: "the smaller listed first", labels: MEMORY, unit: "MB", values: [453, 14_880], base: 1e6 },
+		{ id: "under Binary, HWiNFO's MB as MiB", labels: MEMORY, unit: "MB", values: [14_880, 453], base: 1024 ** 2, dataUnits: "binary" },
+		{ id: "one fixed to GB, the other on Auto", labels: MEMORY, unit: "MB", values: [14_880, 453], base: 1e6, readingFormats: { [tilesKeyOf(0)]: { unit: "GB" } } },
+		{ id: "one fixed to GB, the other to MB", labels: MEMORY, unit: "MB", values: [14_880, 453], base: 1e6, readingFormats: { [tilesKeyOf(0)]: { unit: "GB", decimals: "2" }, [tilesKeyOf(1)]: { unit: "MB" } } },
+		{ id: "two rates, 12000 KB/s and 80 KB/s, in bits", labels: ["Current DL rate", "Current UP rate"], unit: "KB/s", values: [12_000, 80], base: 8000 },
+		{ id: "three sizes in three steps", labels: ["Total Host Writes A", "Total Host Writes B", "Total Host Writes C"], unit: "GB", values: [30_200, 812, 0.5], base: 1e9 }
+	];
+	for (const view of ["tiles", "now"] as const) {
+		for (const encoders of [4, 6] as const) {
+			it(`${view} on ${encoders} dials: every number, read with the unit the face gives it, is the reading's quantity`, () => {
+				for (const c of CASES) {
+					const { numbers, units } = shownOf({ labels: c.labels, unit: c.unit, samples: flat(c.values), encoders, view, ...(c.dataUnits === undefined ? {} : { dataUnits: c.dataUnits }), ...(c.readingFormats === undefined ? {} : { readingFormats: c.readingFormats }) });
+					c.values.forEach((v, i) => {
+						const text = numbers[i];
+						assert.ok(text !== undefined, `${c.id}: reading ${i} has its number (${numbers.join(" | ")})`);
+						const says = saysOf(text, view === "now" ? [] : units);
+						assert.ok(says !== null && Math.abs(says.base - v * c.base) <= says.within, `${c.id}: "${text}" under ${units.join(", ") || "no word"} says ${says?.base}, the reading is ${v * c.base}`);
+					});
+					if (view === "tiles") assert.deepEqual(units, [], `${c.id}: no word at the bottom stands for every tile`);
+				}
+			});
+		}
+	}
+
+	it("readings all fixed to one unit keep the one word and their bare numbers, one of them missing or not", () => {
+		const labels = [...MEMORY, "Shared"];
+		const readingFormats = Object.fromEntries([0, 1, 2].map((i) => [tilesKeyOf(i), { unit: "GB", decimals: "2" }]));
+		const samples = flat([14_880, 453, 2048]);
+		for (const params of [{}, { missing: [2] }, { samples: samples.map((s) => ({ ...s, values: [s.values[0], s.values[1], undefined] })) }]) {
+			const tiles = shownOf({ labels, unit: "MB", samples, readingFormats, ...params });
+			assert.deepEqual(tiles.numbers.slice(0, 2), ["14.88", "0.45"]);
+			assert.deepEqual(tiles.units, ["GB"]);
+			const now = shownOf({ labels, unit: "MB", samples, readingFormats, view: "now", ...params });
+			assert.deepEqual(now.numbers.slice(0, 2), ["14.88", "0.45"], "Now's scale and readout say GB");
+		}
+	});
+
+	it("any other kind keeps bare numbers and its one word; with the unit box off a byte amount is bare too", () => {
+		for (const [unit, values] of [["°C", [61, 48]], ["W", [120, 31]], ["RPM", [1450, 900]], ["MHz", [4200, 3100]]] as const) {
+			const { numbers, units, scene } = shownOf({ labels: MEMORY, unit, samples: flat(values) });
+			assert.ok(numbers.every((t) => t !== undefined && /^\d[\d.]*$/.test(t)), `${unit}: ${numbers.join(" | ")}`);
+			assert.deepEqual(units, []);
+			assert.equal(scene.prims.filter((p) => p.k === "text" && p.text === unit).length, 1, `${unit} once, at the bottom`);
+		}
+		for (const view of ["tiles", "now"] as const) {
+			const off = shownOf({ labels: MEMORY, unit: "MB", samples: flat([14_880, 453]), view, overlays: { unit: false } });
+			assert.deepEqual(off.numbers, ["14.9", "453"], view);
+			assert.deepEqual(off.units, []);
+		}
+	});
+
+	it("nothing moves as a reading crosses a size step: 999 MB, 1001 MB and 4 MB beside 14.9 GB, Decimal and Binary (999 MiB, 1001 MiB)", () => {
+		const drives = (n: number): string[] => Array.from({ length: n }, (_, i) => `Drive ${i + 1} Total Host Writes`);
+		for (const [encoders, dataUnits] of [[4, "decimal"], [6, "decimal"], [4, "binary"], [6, "binary"]] as const) {
+			// Now, from columns wide enough for every number to too narrow for any.
+			// Tiles on half a strip too, whose units go under their numbers.
+			for (const [view, set, layout] of [["tiles", drives(12), "whole"], ["tiles", MEMORY, "whole"], ["tiles", drives(8), "split"], ["tiles", drives(11), "split"], ...Array.from({ length: 23 }, (_, k) => ["now", drives(k + 2), "whole"] as const)] as const) {
+				const at = (last: number): { names: string[]; printed: boolean[] } => {
+					const values = set.map((_, i) => (i === set.length - 1 ? last : 14_880));
+					const { numbers, room, scene } = shownOf({ labels: set, unit: "MB", samples: tilesSamples(set.length, (i) => values[i]), encoders, layout, view, dataUnits });
+					// Now says all its numbers where each fits its column, unit and all,
+					// else the highlighted one and the highest.
+					const said = numbers.flatMap((text, i) => (text === undefined ? [] : [inkSpan([{ text, fontSize: 11, fontWeight: 700 }]).advance - (room[i] ?? 0)]));
+					if (view === "now" && said.length > 2) assert.ok(Math.max(...said) <= 2, `${numbers.join(" | ")} over columns of ${room.join(", ")}`);
+					return { names: wordsOf(scene, 600).map((w) => `${isUnit(w.text) ? "a unit" : w.text}@${w.x}`), printed: numbers.map((t) => t !== undefined) };
+				};
+				const before = at(999);
+				for (const v of [1001, 4]) assert.deepEqual(at(v), before, `${view}, ${set.length} readings on ${encoders} dials at ${v} MB, ${dataUnits}`);
+			}
+		}
+	});
+
+	it("a name keeps the word that tells its tile from another: six memory readings on a + XL, Decimal and Binary, both face fonts", () => {
+		const labels = ["Physical Memory Available", "Virtual Memory Available", "GPU D3D Memory Dedicated", "GPU D3D Memory Dynamic", "GPU Memory Available", "Page File Usage Committed"];
+		const samples = flat([21_504, 34_100, 9216, 96, 453, 4]);
+		// A word another tile's reading could be called too names neither.
+		const tellsApart = (scene: LogicalScene, of: readonly string[], where: string): void => {
+			const names = wordsOf(scene, 600).map((w) => w.text);
+			assert.equal(names.length, of.length, where);
+			names.forEach((name, i) => of.forEach((other, j) => assert.ok(i === j || !nameRungs(other, of).includes(name), `${where}: "${name}" could be ${other} as well as ${of[i] as string}`)));
+		};
+		for (const font of ["tahoma", "segoe-ui"] as const) {
+			setFaceFont(font);
+			try {
+				for (const dataUnits of ["decimal", "binary"] as const) {
+					const { numbers, scene } = shownOf({ labels, unit: "MB", samples, dataUnits });
+					assert.ok(numbers.every((t) => t !== undefined && / [KMG]i?B$/.test(t)), numbers.join(" | "));
+					tellsApart(scene, labels, `${font}, ${dataUnits}`);
+				}
+			} finally {
+				setFaceFont("tahoma");
+			}
+		}
+		// On a + no tile can say which GPU reading it is on either layout: the unit stays beside its number.
+		const plus = shownOf({ labels, unit: "MB", samples, encoders: 4 });
+		assert.ok(plus.numbers.every((t) => t !== undefined) && !wordsOf(plus.scene, 600).some((w) => isUnit(w.text)), "no second line where it keeps nothing more");
+		// Four on a + have room for "Physical Mem Available" only beside the small value.
+		const four = ["Physical Memory Used", "Physical Memory Available", "Virtual Memory Committed", "Virtual Memory Available"];
+		const { scene } = shownOf({ labels: four, unit: "MB", samples: flat([21_504, 10_240, 34_100, 453]), encoders: 4 });
+		tellsApart(scene, four, "four on a +");
+		assert.ok(wordsOf(scene, 700).every((w) => w.size === 11), "every value at the one small size");
+	});
+
+	it("half of a strip keeps the numbers and the names bare numbers have there: the unit goes under its number where a line cannot hold both", () => {
+		const rates = ["Drive C: Read Rate", "Drive C: Write Rate", "Drive D: Read Rate", "Drive D: Write Rate", "Ethernet Current DL rate", "Ethernet Current UP rate", "Wi-Fi Current DL rate", "Wi-Fi Current UP rate"];
+		const sizes = ["Physical Memory Used", "Physical Memory Available", "Virtual Memory Committed", "Virtual Memory Available", "GPU Memory Allocated", "GPU Memory Available", "Page File Usage", "Drive C: Total Host Writes"];
+		for (const [all, unit, base] of [[rates, "MB/s", 8e6], [sizes, "MB", 1e6]] as const) {
+			for (const [layout, encoders, n] of [4, 5, 6, 7, 8].flatMap((n) => [["split", 4, n], ["split", 6, n], ["whole", 4, n]] as const)) {
+				const labels = all.slice(0, n);
+				const values = labels.map((_, i) => 4.44 * 3 ** i);
+				const params = { labels, unit, samples: tilesSamples(n, (i) => values[i]), layout, encoders };
+				const { numbers, units, scene } = shownOf(params);
+				const bare = shownOf({ ...params, overlays: { unit: false } }).scene;
+				const where = `${n} in ${unit} on ${layout} ${encoders}`;
+				assert.deepEqual(units, [], where);
+				for (const t of tilesOfInput(tilesFixture(params).input)) {
+					const v = values[t.index] as number;
+					const says = saysOf(numbers[t.index] ?? "", []);
+					assert.ok(says !== null && Math.abs(says.base - v * base) <= says.within, `${where}: reading ${t.index} says "${numbers[t.index]}"`);
+					const mine = (of: LogicalScene): Word[] => wordsOf(of).filter((w) => inTileOf(t, w));
+					const pair = mine(scene).filter((w) => /^\d/.test(w.text) || isUnit(w.text));
+					assert.equal(new Set(pair.map((w) => Math.floor((w.bx0 + w.bx1) / 2 / SLICE_W))).size, 1, `${where}: reading ${t.index}'s number and unit stand on one side of a seam`);
+					if (seamsIn(t.x0, t.x1).length === 0) assert.equal(new Set(pair.map((w) => `${w.anchor} at ${w.x}`)).size, 1, `${where}: reading ${t.index}'s unit lines up with its number`);
+					const named = (of: LogicalScene): boolean => mine(of).some((w) => !/^\d/.test(w.text) && !isUnit(w.text));
+					if (named(bare) && seamsIn(t.x0, t.x1).length === 0) assert.ok(named(scene), `${where}: reading ${t.index} keeps a name`);
+				}
+			}
+		}
+		const four = shownOf({ labels: rates.slice(0, 4), unit: "MB/s", samples: tilesSamples(4, (i) => 4.44 * 3 ** i), layout: "split", encoders: 4 }).scene;
+		assert.deepEqual(wordsOf(four, 600).filter((w) => w.x < 400 && !isUnit(w.text)).map((w) => w.text), ["C: Read", "C: Write", "D: Read", "D: Write"]);
+	});
+
+	it("each reading's name is worked out as often with 32 readings as with 8: keeping names apart never compounds into a slow frame", () => {
+		// The strip draws in the plugin's one thread, up to ten frames a second
+		// while a dial turns, so a count stands for the time.
+		const readsEach = (n: number): number => {
+			const { input } = tilesFixture({ labels: Array.from({ length: n }, (_, i) => `Drive ${i + 1} Total Host Writes`), unit: "MB", samples: tilesSamples(n, (i) => 14_880 / (i + 1)) });
+			let reads = 0;
+			const panes = input.panes.map((pane) => ({
+				...pane,
+				series: pane.series.map((s) => ({
+					...s,
+					get name(): string {
+						reads++;
+						return s.name;
+					}
+				}))
+			}));
+			buildStripScene({ ...input, panes });
+			return reads / n;
+		};
+		const [few, many] = [readsEach(8), readsEach(32)];
+		assert.ok(few > 0 && many <= 2 * few, `${few} reads a reading with 8, ${many} with 32`);
+	});
+});
+
 // ---- gestures --------------------------------------------------------------------
 
 describe("Tiles: gestures as Group has them, a touch inspects", () => {
@@ -1439,6 +1661,27 @@ describe("Tiles: every slice within the payload bound through the slicer's ladde
 			}
 			assert.equal(sliceStrip(frame(0), held, true).maxBytes, calm.maxBytes, `${window}: calm again is the calm frame`);
 		}
+	});
+
+	it("units on their own lines never cost byte readings their graph: at the bound the pane goes back to one line, and stays there until the setup changes", () => {
+		// Drives swinging past their limits and back every few polls.
+		const swing = (i: number, t: number): number => 15_000 + 14_000 * Math.sin(t / 3000 + i) + ((t * (i + 3)) % 977);
+		const quiet = (i: number): number => 40 * (i + 1);
+		const unitLines = (r: StripSlices): number => wordsOf(r.scene, 600).filter((w) => /^[KMGT]?B$/.test(w.text)).length;
+		const at = (n: number, layout: StripLayout, value: (i: number, t: number) => number): StripSceneInput => tilesFixture({ labels: Array.from({ length: n }, (_, i) => `Drive ${i} Total Host Writes`), unit: "MB", samples: tilesSamples(n, value, 300), window: "5m", layout, encoders: 4, background: "nebula", theme: "ember", ...(layout === "whole" ? { screens: 6 } : {}), limits: { warn: 10_000, crit: 20_000 } }).input;
+		let gaveUp = 0;
+		for (const [n, layout] of [[14, "split"], [22, "split"], [32, "whole"]] as const) {
+			const loud = sliceStrip(at(n, layout, swing));
+			assert.ok(loud.maxBytes <= limitOf("nebula") && loud.reduced !== true && skeinsOf(loud.scene).length > 0, `${n}: ${loud.maxBytes} B${loud.reduced === true ? ", without its graph" : ""}`);
+			const calm = at(n, layout, quiet);
+			const first = sliceStrip(calm);
+			assert.ok(unitLines(first) > 0, `${n}: a quiet strip has room for its units' lines`);
+			// The next frame gets the widths the last one held, as the runtime passes them.
+			const next = sliceStrip({ ...calm, panes: calm.panes.map((pane) => ({ ...pane, scale: { slots: loud.scene.scales[0]?.slots ?? {} } })) });
+			assert.equal(unitLines(next) > 0, unitLines(loud) > 0, `${n}: the unit lines do not come and go`);
+			if (unitLines(loud) === 0) gaveUp++;
+		}
+		assert.ok(gaveUp > 0, "one of them reached the bound");
 	});
 
 	it("a tile cut by a seam is square at the slice's bleed, outside its view: no corner where the tile goes on", () => {

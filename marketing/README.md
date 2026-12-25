@@ -48,6 +48,7 @@ Paper and unknown categories keep normal text.
 | `shot-10-strip.png` | Strip display: Trend, Lanes, Heat and Meters across a whole strip | 1920x960 |
 | `shot-11-deck-backgrounds.png` | Stars, Dusk and Nebula, each across a whole Stream Deck + XL (Elgato's device image) | 1920x960 |
 | `shot-12-key-backgrounds.png` | Keys on Tint over a page picture (Elgato's device image) | 1920x960 |
+| `shot-13-fill.png` | An empty key's settings beside the page one press fills (Elgato's device image) | 1920x960 |
 | `hwinfo-streamdeckxlplus.png` | Photo master: Camera Raw develop of the Sony A7 III capture | source |
 | `hwinfo-streamdeckxlplus-squared.png` | Photo master as the board consumes it; the board's default source | source |
 

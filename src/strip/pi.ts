@@ -32,7 +32,7 @@ import { isStripEncoders, type StripEncoders } from "./geometry";
 import { hasSeriesChoice, screensTriggerDescriptions, stripTriggerDescriptions } from "./input";
 import { screensColumnOf } from "./screens";
 import { stripGroupKey, type StripGroupState, type StripMember, type StripRegistry } from "./registry";
-import { activePanes, isRuleStyle, isStripLayout, MAX_READING_FORMATS, newStripConfig, paneWindowOf, screenCountOf, stripConfigToJson, stripReadingKeysOf, stripSeedOf, type StripConfigV1 } from "./settings";
+import { activePanes, isRuleStyle, isStripLayout, MAX_READING_FORMATS, newStripConfig, paneWindowOf, screenCountOf, stripConfigToJson, stripReadingFormatsToJson, stripReadingKeysOf, stripSeedOf, type StripConfigV1 } from "./settings";
 
 /** A draft: a layout and an optional patch over the group's config (or,
  * for a dial with no group, over a new config seeded from this dial).
@@ -167,6 +167,14 @@ function storedOf(port: StripPiPort, context: string): JsonValue {
 	return raw === undefined ? null : (JSON.parse(JSON.stringify(raw)) as JsonValue);
 }
 
+/** A config as the panel gets it: the stored form, with each reading's
+ * format in the fields this build reads. The panel sends the whole map back
+ * as one edit, which takes those fields alone; the write puts back what a
+ * newer version stored beside them (edits.ts readingFormats). */
+export function panelConfigOf(config: StripConfigV1): JsonValue {
+	return { ...stripConfigToJson(config), ...(config.readingFormats === undefined ? {} : { readingFormats: stripReadingFormatsToJson(config.readingFormats) }) };
+}
+
 /** The config a draft describes, or why it cannot be drawn. Pure. */
 export function draftConfigOf(port: StripPiPort, context: string, draft: StripDraftSpec): { readonly ok: true; readonly config: StripConfigV1 } | { readonly ok: false; readonly error: string } {
 	const member = port.registry.member(context);
@@ -237,7 +245,7 @@ export function buildStripState(port: StripPiPort, context: string, options: { r
 			live: authority !== null,
 			health: state?.health ?? "ok",
 			conflict: state?.conflict === null || state?.conflict === undefined ? null : { kind: state.conflict.kind, columns: state.conflict.contexts.map(columnOf) },
-			config: stripConfigToJson(config) as JsonValue,
+			config: panelConfigOf(config),
 			// The window each half shows now: rotation's choice for this
 			// session over the saved default.
 			panes: activePanes(config).map((_, i) => {
@@ -270,7 +278,7 @@ export function buildStripState(port: StripPiPort, context: string, options: { r
 	// strip's draft applies to group.config, which this state already
 	// carries, so its base is null.
 	const liveBase = copy?.joined === true ? baseOf(state) : null;
-	const base: JsonValue = liveBase !== null ? null : encoders > 0 && isStripEncoders(encoders) ? (stripConfigToJson(newStripConfig("whole", encoders, stripSeedOf(port.settingsOf(context)))) as JsonValue) : null;
+	const base: JsonValue = liveBase !== null ? null : encoders > 0 && isStripEncoders(encoders) ? panelConfigOf(newStripConfig("whole", encoders, stripSeedOf(port.settingsOf(context)))) : null;
 	let preview: StripPreview = { kind: "none", slices: [] };
 	const draft = port.draftOf(context);
 	if (draft !== undefined) {
@@ -313,7 +321,7 @@ function result(context: string, opId: string, op: Op, outcome: { ok: boolean; r
 		...(outcome.detail === undefined ? {} : { detail: outcome.detail }),
 		rev: outcome.rev,
 		groupId: outcome.groupId,
-		config: outcome.config === null ? null : (stripConfigToJson(outcome.config) as JsonValue),
+		config: outcome.config === null ? null : panelConfigOf(outcome.config),
 		...(outcome.unwritten === undefined || outcome.unwritten.length === 0 ? {} : { unwritten: outcome.unwritten }),
 		...(outcome.offscreen === undefined || outcome.offscreen === 0 ? {} : { offscreen: outcome.offscreen }),
 		stored
@@ -329,6 +337,12 @@ const OPS: Readonly<Record<string, Op>> = {
 	stripResolve: "resolve",
 	stripReid: "reid"
 };
+
+/** Whether a panel request is of a kind that may write to a strip's dials
+ * (looking and showing a screen never do; an unknown event does nothing). */
+export function mayWriteStrip(payload: unknown): boolean {
+	return isObject(payload) && typeof payload.event === "string" && Object.hasOwn(OPS, payload.event);
+}
 
 /** One panel request from the Sensor Dial panel of `context`. */
 export function handleStripRequest(port: StripPiPort, context: string, payload: unknown): void {

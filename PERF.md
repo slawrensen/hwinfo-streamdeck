@@ -953,7 +953,7 @@ The soak this release rests on is the 2026-09-02 entry below: 48 h on
 the 2026-08-30 pack (`54913122…`), whose runtime differs from this
 candidate by the Gadget provider's scan loop (src/hwinfo/gadget-
 registry.ts), the custom-list key parser (src/detail/detail-settings.ts:
-a Gadget key is "g:<source>:<label>" and carries spaces, and the parser
+a Gadget key is `g:<source>:<label>` and carries spaces, and the parser
 cut it at the first one, a defect introduced on the density branch and
 never released), a poller comment, and three user-facing strings. The
 shared-memory poller, the renderers and the native bytes the soak

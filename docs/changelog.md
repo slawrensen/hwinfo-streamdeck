@@ -52,7 +52,8 @@ Alerts:
   when the key later shows a fan, and the panel says so under **Warn at**
   until you type the limits again. That includes a key whose limits you typed
   in 1.8 before you moved it to a reading in another unit: its alert is off
-  after this update.
+  after this update. A key's limits saved by 1.7.1 or earlier have no unit and
+  are compared as before until you edit one of them.
 - A dial's limits typed in 1.8 or later apply to the readings they were typed
   for. In 1.8, typing **Bar from** or **Bar to** on a reading in another unit
   moved them there.
@@ -459,7 +460,7 @@ fixes in one release.
   changes therefore costs two skipped polls before the new unit shows.
   Sparse slots and names containing spaces keep working.
 - Most Gadget selections saved by 1.6.0 keep working after the upgrade.
-  HWiNFO's standard source names ("CPU [#0]: <model>") carry a colon, and
+  HWiNFO's standard source names (`CPU [#0]: <model>`) carry a colon, and
   1.7 stores readings with a colon or tilde in the name under a new key
   format, so the provider republishes the 1.6 spelling as a checked alias
   when exactly one current reading renders to it and no live reading owns

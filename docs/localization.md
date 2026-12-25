@@ -40,8 +40,8 @@ A language is ready when all of these hold:
    320 px (a select cuts a long option, and its open list shows it whole).
    With the Segoe UI face font, two places must be fixed before a longer
    language ships, and the test records them so they cannot be forgotten:
-   - the status lines on a key (such as "Start HWiNFO") have a fixed size
-     and no fit, so longer text runs off the key;
+   - the first status line on a key (such as "Start HWiNFO") has a fixed
+     size and no fit, so longer text runs off the key;
    - a dial status face's title and value line are cut by character count
      rather than width, so longer text can run past the touchscreen's edge.
 
@@ -76,7 +76,7 @@ three-reading keys; I have not yet looked at one on a deck.
 - `en.json` repeats the manifest's English word for word. A language file
   replaces the manifest's text in its language, so a test holds the two
   equal.
-- The settings panels load `ui/pi-strings.js` before their other scripts.
+- The settings panels load `ui/pi-strings.js` right before `ui/pi-shell.js`.
   It follows the panel's browser language, the way the Elgato panel library
   does, and falls back to English. In English it changes nothing on the
   page.
@@ -92,14 +92,15 @@ settings panels' status sentences, the live preview's words, the strip's
 empty-pane messages, the empty key's card, the card that shows another reading
 in place of a missing one, and the fixed labels of the panel sections new in
 1.8: Strip, the alerts' Timing, Reading links, Calculated readings, Unit and
-decimals per reading, and the key's Background and Words in the accent
-color.
+decimals per reading, the key's Background and Words in the accent color, and
+the same two under Shared defaults. It also holds the strip's captions and
+dial states, and the status lines of readings shown in place of missing ones.
 
 Still English-only in the code, to move before a first language ships:
 
-- every other panel section's text, and the strings the panels build at run
-  time (the strip's notes and captions, the links' status lines and the
-  calculated readings' messages);
+- every other panel section's text, and other strings the panels build at
+  run time (some of the strip's notes, the reading links' status lines and
+  the calculated readings' messages);
 - the strip's LIVE and PAUSED marks and its missing-dial notes, and the
   Yes and No of a Gadget on/off reading;
 - the support report, the plugin log and `npm run probe`, which stay in

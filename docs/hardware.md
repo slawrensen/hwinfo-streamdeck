@@ -27,6 +27,8 @@ Check your device and the evidence behind its support. The dated records disting
 
 **Strip display (1.8)** is SDK simulated, with a whole strip run on one physical deck: `npm run e2e:strip` drives the whole-strip and equal-split layouts on a mock + XL and a mock +, and a whole strip has run on my + XL since 2026-10-25, through the 13-hour 1.8 soak (PERF.md, 2026-10-27). The equal split and the + have not run on a physical deck, and slice seams, input latency and slice-update skew are not yet measured on one. See [Strip display limits](strip-display.md#limits).
 
+**1.9** was looked at in the Stream Deck app (7.6.1) with my + XL connected, in the app's window and not on the deck itself; the 1.9.0.0 entry of the [changelog](changelog.md) lists what was checked. Of the 1.8 backgrounds, **Stars**, **Dusk** and **Nebula** ran on my + XL ([Deck backgrounds](themes.md#deck-backgrounds-stars-dusk-and-nebula)); a see-through key has not run on a physical deck.
+
 Stream Deck software floor is **6.9**. Features from newer apps are detected at runtime and degrade: dynamic gesture hints use a 6.4-era API, `deviceDidChange` (7.0) falls back to connect-time device info, Key Logic (7.0) appears when the app supports it. Basic monitoring depends on none of them.
 
 ## Sensor details (drill-down) support
@@ -35,7 +37,7 @@ The [sensor detail view](sensor-details.md) ships one bundled profile per deck t
 
 <a class="image-link" data-image-viewer href="{{ '/assets/img/plusxl-dials.png' | relative_url }}" aria-label="Enlarge image"><img src="{{ '/assets/img/plusxl-dials.png' | relative_url }}" width="2526" height="360" loading="lazy" decoding="async" alt="Six dial faces side by side, one per encoder of a Stream Deck + XL: CPU temperature, GPU temperature, a pinned CPU fan, CPU power, CPU load, and a GPU hot spot at a critical value with a red number and bar, with drawn knob markers beneath."></a>
 
-Hardware photograph: a Stream Deck + XL running the validation page in July 2026, with 36 keys and six dial readouts from HWiNFO. This is an earlier plugin version; some 1.7 faces differ. Captured on a Sony A7 III, 85 mm at f/2.5, developed once in Camera Raw without compositing.
+Hardware photograph: a Stream Deck + XL running the validation page in July 2026, with 36 keys and six dial readouts from HWiNFO. This is an earlier plugin version; some faces have changed since. Captured on a Sony A7 III, 85 mm at f/2.5, developed once in Camera Raw without compositing.
 
 <a class="image-link" data-image-viewer href="{{ '/assets/img/plusxl-photo.jpg' | relative_url }}" aria-label="Enlarge image"><img src="{{ '/assets/img/plusxl-photo.jpg' | relative_url }}" width="1600" height="1452" loading="lazy" decoding="async" alt="Photograph of a Stream Deck + XL on a desk running HWiNFO Sensors: 36 keys showing live temperatures, clocks, usage and voltages with sparklines, amber warn and red critical demo keys, the touchstrip showing six per-dial readouts including physical memory, DIMM temperatures and CPU package power, and six metal knobs below."></a>
 
@@ -63,7 +65,7 @@ To verify a device and have it listed as community verified:
 3. Perform, in order: two slow turns each way, one fast spin, a short press, a half-second press, press+turn, a tap, a long touch, a page swipe away and back.
 4. Note what the dial did for each step (the [controls page](controls.md) says what it should do for your preset).
 5. Collect `logs/trace-<pid>.jsonl` from the plugin folder (`%APPDATA%\Elgato\StreamDeck\Plugins\com.lawrensen.hwinfo.sdPlugin\logs`) and the "Copy support report" output from the settings panel (*Advanced → Support*).
-6. Open a GitHub issue titled "Hardware report: <device>" with the notes, the trace and the report.
+6. Open a GitHub issue titled `Hardware report: <device>` with the notes, the trace and the report.
 
 The trace is redacted at the source: device identifiers are hashed, and no sensor values, sensor names, computer names or file paths are recorded. It exists so a capture from your hardware can be replayed, event for event, through the same state machine the test suite uses (`test/traces/` holds the synthetic versions a real capture can replace).
 

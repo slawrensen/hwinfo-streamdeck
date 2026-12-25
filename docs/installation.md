@@ -41,7 +41,7 @@ No administrator rights are required to install the plugin. If reading sensors l
 ### Updating and removing
 
 - **Update:** install the newer package from your chosen channel. Stream Deck replaces the plugin; saved readings and settings remain.
-- **Go back:** while a newer version is installed, Stream Deck does nothing with an older package and does not say so (seen on 7.6.1), so the plugin has to be removed first. I have not tried removing it. Before you do, back up your profiles in Stream Deck, and in any key's settings, under **Advanced → Configuration documents**, **Copy** the **Shared settings** into a file: the theme, the links and the calculated readings are in it. Then remove the plugin and open the older package. An older version ignores settings it does not know and keeps them, so they are there again when you update.
+- **Go back to a previous version (downgrade):** while a newer version is installed, Stream Deck does nothing with an older package and does not say so (seen on 7.6.1), so the plugin has to be removed first. I have not tried removing it. Before you do, back up your profiles in Stream Deck, and in any key's settings, under **Advanced → Configuration documents**, **Copy** the **Shared settings** into a file: the theme, the links, the calculated readings and the readings shown in place of missing ones are in it. Then remove the plugin and open the older package. An older version ignores settings it does not know and keeps them, so they are there again when you update.
 - **Remove:** use Stream Deck's **Preferences → Plugins** or the plugin's **Uninstall** command. HWiNFO is a separate application.
 
 ## One-time HWiNFO setup

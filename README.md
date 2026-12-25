@@ -87,7 +87,7 @@ One reading or several on each Stream Deck + and + XL touchscreen segment, in an
 <img src=".github/readme/dials.png" width="100%" alt="Nine dial faces with sample values across all seven themes: Void with one CPU temperature reading, Ultraviolet with two power readings and trend lines, Forest with three fan rows, Midnight with three temperature rows, Ember with PSU power, Graphite with memory and CPU usage trends, Paper with a core clock, Graphite at a warn value with an amber number and bar, and Void at a critical value with a red number and bar">
 
 - **View**: one reading with a range bar, three compact rows, or two rows with big values and a trend line.
-- At warn and critical the number and the bar turn amber or red; in the two- and three-row views, which have no bar, the alerting row's number does. The rest of the face keeps its theme, except on Ember and on the Clear background, where the face or the row is filled.
+- At warn and critical the number and the bar turn amber or red; in the two- and three-row views, which have no bar, the alerting row's number does. The rest of the face keeps its theme, except on Ember, on the Clear background and where a color you chose sits close to amber or red: there the face or the row is filled.
 - **Reading colors**: give each reading on a two- or three-row dial its own number color, or start from the Signal, Pairs or Uniform presets.
 - **Background**: Glass, Tint, Outline or Clear show the touch strip picture set in the Stream Deck app behind the dial. **Words in the accent color** colors the words on Glass, Tint and Outline.
 
@@ -137,7 +137,7 @@ When a key can't show a reading, it names the problem, and its settings the fix.
 | --- | --- |
 | **Start HWiNFO** | Start HWiNFO with Shared Memory Support or Gadget reporting on. |
 | **Source busy** | Momentary; the plugin retries on the next poll. |
-| **Shared Memory off** | Turn it back on in HWiNFO Settings; the free version switches it off after 12 hours. |
+| **Shared Memory is off** | Turn it back on in HWiNFO Settings; the free version switches it off after 12 hours. In Auto, a reading saved on Shared Memory also says this while the plugin reads Gadget. |
 | **Tick sensors in Gadget** | In HWiNFO: *Configure Sensors → HWiNFO Gadget*, tick *Report value in Gadget* per reading. |
 | **Not updating** | Reopen HWiNFO's Sensors window; restart HWiNFO if it repeats. |
 | **Age unknown** | Gadget cannot prove HWiNFO is still updating. Check HWiNFO and Gadget reporting. |

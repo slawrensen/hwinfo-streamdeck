@@ -65,7 +65,7 @@ These show after the update without a press.
 | A **Bar** or **Ring** key in an alert | The zone of the limit it had passed was lost in the alert color. | The zone stays in sight. |
 | A key whose limits were typed in 1.8 and whose reading now has another unit, such as a fan in place of a temperature | The limits were compared anyway. | They are off until you type them again. The key's settings say so under **Warn at**. °C and °F convert. |
 | A dial's limits typed in 1.8, when HWiNFO switches between °C and °F | They turned off. | They convert. |
-| A dial whose **Bar from** or **Bar to** was typed later, on a reading in another unit | Its limits moved to that reading's unit. | They apply to the readings they were typed for. |
+| A dial with limits typed in 1.8, whose **Bar from** or **Bar to** was typed later on a reading in another unit | Its limits moved to that reading's unit. | They apply to the readings they were typed for. |
 | **Alert after** on a key | Sleep and a closed HWiNFO counted as waiting. | Only time in which the plugin read HWiNFO counts. |
 | **Auto** decimals just under a step | 99.97 read 100.0, and 9.996 read 10.00. | 100 and 10.0 |
 | **Recent samples** after one missed read | Every graph started again from empty. | The line goes on. |

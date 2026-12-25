@@ -44,8 +44,9 @@ Alerts:
   until you type the limits again. That includes a key whose limits you typed
   in 1.8 before you moved it to a reading in another unit: its alert is off
   after this update.
-- A dial's limits apply to the readings they were typed for. In 1.8, typing
-  **Bar from** or **Bar to** on a reading in another unit moved them there.
+- A dial's limits typed in 1.8 or later apply to the readings they were typed
+  for. In 1.8, typing **Bar from** or **Bar to** on a reading in another unit
+  moved them there.
 - A dial's limits typed in 1.8 or later convert when HWiNFO itself is switched
   between °C and °F. Older ones turn off at that switch, and the dial's
   settings say so.

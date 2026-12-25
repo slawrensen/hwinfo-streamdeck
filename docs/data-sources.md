@@ -222,8 +222,8 @@ instead**.
 
 - **How far it reaches.** The new reading shows wherever the old one was
   saved: every key, dial and strip, on every page, profile and deck. The panel
-  counts the keys and dials on screen now. It does not reach a key saved under
-  a linked Gadget name: pick that key's reading again.
+  counts the keys and dials on screen now. It does not reach what is saved
+  under a linked Gadget name: pick the reading again there.
 - **What stays.** No key, dial or strip is changed. The labels, colors,
   limits, units, decimals and detail lists you set for the old reading apply to
   the new one.

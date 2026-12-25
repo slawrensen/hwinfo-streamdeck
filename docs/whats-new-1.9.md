@@ -59,6 +59,7 @@ These show after the update without a press.
 | --- | --- | --- |
 | No data from HWiNFO | **Start HWiNFO** / not detected | **Start HWiNFO** / check sharing. The plugin cannot tell a closed HWiNFO from one that shares nothing. |
 | A key with a missing reading | **Sensor missing** / pick again | The second line is the key's label, or the reading's name when the plugin knows it. |
+| HWiNFO's name of a reading, too long for a key, a details tile or a dial | It was cut: **CPU Package…**, **GPU Tempera…** | It takes short words first: **CPU Pkg Power**, **GPU Temp**. A label you typed keeps its words. |
 | A reading saved on Shared Memory, while Auto reads Gadget | **Sensor missing** | **Shared Memory** / is off |
 | A one-reading dial in an alert | Only the bar changed color, and at the lowest value of the session it was empty. | The number and the bar take the color, or the face is filled. |
 | A two- or three-row dial in an alert, on **Ember**, on **Clear** or with number colors close to amber or red | The number took the color. | The row is filled. |

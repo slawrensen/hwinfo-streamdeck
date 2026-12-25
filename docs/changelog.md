@@ -38,6 +38,10 @@ shows both.
   shares nothing. Under **Sensor missing** a key names the reading when it can.
   While **Auto** reads Gadget, a reading saved on Shared Memory says **Shared
   Memory is off** (before: **Sensor missing**).
+- **A reading's own name from HWiNFO** that does not fit a key, a details tile
+  or a dial takes short words before it is cut: **CPU Pkg Power** (before:
+  **CPU Package…**), **GPU Temp**, **Virt Mem Load**. Tags such as (SVI3 TFN)
+  go first. A label you typed keeps its words.
 - The reading search takes everyday words: **cpu temp**, **ram**,
   **gpu usage**, **graphics card**, **fps**, **fan speed**.
 

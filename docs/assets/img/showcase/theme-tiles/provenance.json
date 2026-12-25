@@ -3,14 +3,14 @@
   "release": "v1.7.1",
   "releaseCommit": "bb4aedecbce499e199df8af63793a1490c0fb6ed",
   "source": "docs/assets/img/themes-contact-sheet.png",
-  "sourceGitBlob": "4a19ef5b0fba315b61ee70aa73110b503ef8a832",
-  "sourceSha256": "68925c97f75f1429f0bf1d297e25e049ac2347702d5a7066c51fbb27c4e28091",
+  "sourceGitBlob": "14773489aecbe09abc46451118c97354107aee11",
+  "sourceSha256": "c433117f08c8f208eb1b8dc19927bcf1d2a74fa77e8a6e8c8fe243650cccba53",
   "sourceSize": [
     1072,
     799
   ],
   "intermediate": "docs/assets/img/showcase/themes-key-strip.png",
-  "intermediateSha256": "913c19f2cfea05e1b8a6ac83c774441caf6661328af51bb673458461e01782dd",
+  "intermediateSha256": "215f80b99524f18765fc9d985990ab914c9f50e4d78d2862a5a76c3563007793",
   "intermediateSize": [
     1072,
     168
@@ -191,16 +191,16 @@
           "file": "ember.png",
           "width": 144,
           "height": 144,
-          "bytes": 5924,
-          "sha256": "6680267d21ace1713f625ebb79cf4c4e3f1954a280fae98bf9a6c51a0c83cee6",
+          "bytes": 4942,
+          "sha256": "15645c95735997bb6a3323931f39d2c9951920f71181e01c76ed8d5a1ca2bcb1",
           "pixelExact": true
         },
         {
           "file": "ember.webp",
           "width": 144,
           "height": 144,
-          "bytes": 3376,
-          "sha256": "36828bfcc9b3a4837448b3aede9d31b60346fcce9f9d47c4ec940bbcd99790b1",
+          "bytes": 3414,
+          "sha256": "8248346c70f9404db4fca92527200d9bce79798613f1ec08f021c9e0ebf8c8d0",
           "pixelExact": true
         }
       ]

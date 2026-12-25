@@ -300,16 +300,16 @@
 			"file": "docs/assets/img/filled-page-1.9.jpg",
 			"width": 1600,
 			"height": 1432,
-			"sha256": "1df5f10ae931655a70ffc5017690f83266686807d1c2ef2c4fcf4f41ea6f8793",
+			"sha256": "857da5488079c037d7b107d067ec986cebece473b7b323a2a74beb3fa13867c9",
 			"kind": "production-renderer board",
 			"sampleData": true,
 			"shows": "Elgato's Stream Deck + XL image with eight Sensor Reading keys as Fill leaves them (the reading and nothing else, on the default look) and the first of the screens Build screens makes, a Lanes graph of the CPU's temperature, usage and power.",
 			"faces": [
 				"6cd9847ba2fc44ea4e750d89823971005fdef413c6679e93584263afbfbf40de",
 				"8794f137edaea6b6329941e546f8e68e99f0683656ccde1c666d85b2f51c43fd",
-				"1ac8b861ef21482c39b20cb8f562758d89c48569bd759d6bb4c0e4d829aebf87",
-				"eee7e609763b8da73df439060a8c51eda9a0b7a53f1d29c73b5452ce5b312339",
-				"fe3f5779277877fd856dcfac52aed90df3981f61e63ca09c4602ea02f3a2d15d",
+				"f2e00494653ba8ed5a4f87cb944eb8d4f4146faabdd31f75696648d200ec4e16",
+				"858dfe4eefc7c8c195e12b7eb96e735a8a0266b1b0a604136b1e8568e1c089e2",
+				"c751d256c78b2a15b92013c7395bf4c9cbf059a529b9b29a41852f7f6a9d12bc",
 				"e7693a8e3a710642db9c725e18f7c0d47be3dd2bc9d15838ad05d3cec1afe8d1",
 				"d13835fa883bf850041d4a3025c02f5314d1d7d08833fd68d997f835fdfa60e6",
 				"ba0af4974a8de648405469d95c7e7f6a989a410b8e597eac5701339cbad627fd",
@@ -404,7 +404,7 @@
 			"file": "docs/assets/img/strip-graphs-1.8.png",
 			"width": 1920,
 			"height": 2536,
-			"sha256": "f8ef15a38320659b183744b4328c772bd64fd15746bb399917d555abf51346dc",
+			"sha256": "289f94fb75c1811224e42ce8ace7445be6ef2666439c5407ad32b001e75a5886",
 			"kind": "production-renderer board",
 			"sampleData": true,
 			"shows": "The nine Strip display graph styles, Group's Tiles view and an Equal split, each across a whole Stream Deck + XL strip on Void.",
@@ -471,10 +471,10 @@
 				"a822d440ea512c4b6b6f059577efa05d6ccb35d9fea36f78a4edf6b0330a2e27",
 				"59c82c1badde647cc8f7d2873eccc187ab0c0c9d0f030908c870aba60a242772",
 				"7abf338fef0285dbb52b2a99307af8ea4981eb14fe8d1ef81e7e845cbc5b7344",
-				"e9a0af60debf37a29d2722a325cc16dcb1a9967d17985f2c61173f91f83f15c8",
+				"0f4889a2ad644fad454058f1e5f828924a1139bf9c9e858e5bc2709f390b0b3a",
 				"39e40c9788f6f4b3caa7c08e9d36039754386a9eddaed70e2f798ab1045febd5",
 				"938ca8e021987644730d1437b583932e4aeb4410fad6d66e64e8db1c591b0691",
-				"f963222caad4bc731fa819e15dff0e5a0eb5caef8ea4aec68cfe1e3caba3833e"
+				"ab1adfd51cfffa19a91d9c72315db33db21bdba98a12dec138c63e6872efbc9e"
 			]
 		},
 		{

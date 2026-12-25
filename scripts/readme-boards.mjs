@@ -94,7 +94,7 @@ function history(seed, from, to, n = 36) {
 	});
 }
 
-const spark = (palette, label, valueText, unitText, seed, from, to) => renderReadingKey({ label, valueText, unitText, statBadge: "", history: history(seed, from, to), palette });
+const spark = (palette, label, valueText, unitText, seed, from, to) => renderReadingKey({ label, hwinfoName: true, valueText, unitText, statBadge: "", history: history(seed, from, to), palette });
 const gauge = (palette, label, valueText, unitText, kind, fraction) => renderReadingKey({ label, valueText, unitText, statBadge: "", gauge: { kind, fraction, zones: drawnZones(ZONES, config.alerts, palette.bg) }, palette });
 const single = (palette, title, value, unit, min, max, fraction, level) =>
 	renderDial({ title, valueText: value, unitText: unit, statsText: `▼ ${min}   ▲ ${max}   session`, fraction, palette, barColor: level ? config.alerts[level].bg : palette.accent, ...(level ? { text: dialAlertText(config, level, palette) } : {}) });

@@ -47,7 +47,7 @@ async function statusBoard() {
 		stale("shared-memory"),
 		stale("gadget"),
 		noSelectionScreen(),
-		missingReadingScreen("GPU Temperature")
+		missingReadingScreen("", false, "GPU Temperature")
 	];
 
 	const KEY = 288; // 144 * 2

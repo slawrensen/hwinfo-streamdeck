@@ -227,12 +227,12 @@ const FILLED_OK: Extract<PollerStatus, { state: "ok" }> = { ...OK, snapshot: FIL
 export const FILLED_STRIP = { panes: [{ style: "lanes", series: ["cpu", "cpuLoad", "cpuPower"] }], screens: 5 } as const;
 
 /** One Strip display scene from the sample series: one pane across the strip, or two with Equal split. */
-export function stripScene(p: { panes: readonly PaneSpec[]; encoders: StripEncoders; background: string; theme: string; window?: HistoryWindowId; accent?: boolean; names?: Readonly<Record<string, string>>; screens?: number }): StripScene {
+export function stripScene(p: { panes: readonly PaneSpec[]; encoders: StripEncoders; background: string; theme: string; window?: HistoryWindowId; accent?: boolean; names?: Readonly<Record<string, string>>; decimals?: string; screens?: number }): StripScene {
 	const layout: StripLayout = p.panes.length === 1 ? "whole" : "split";
 	const paneOf = (spec: PaneSpec): StripPaneV1 =>
 		(stripConfigOf({ panes: [{ style: spec.style, series: spec.series.map((id) => ({ key: (STRIP_SERIES[id] as SeriesSpec).key })), overlays: spec.overlays ?? {}, bands: spec.bands ?? [], ...(spec.meterLook === undefined ? {} : { meterLook: spec.meterLook }) }] }).panes[0] ?? EMPTY_PANE) as StripPaneV1;
 	const panes = p.panes.map(paneOf);
-	const base = stripConfigOf({ layout, encoders: p.encoders, window: p.window ?? "5m", background: p.background, accentWords: p.accent === true, theme: p.theme });
+	const base = stripConfigOf({ layout, encoders: p.encoders, window: p.window ?? "5m", background: p.background, accentWords: p.accent === true, theme: p.theme, ...(p.decimals === undefined ? {} : { decimals: p.decimals }) });
 	const config: StripConfigV1 = { ...base, panes: [panes[0] as StripPaneV1, panes[1] ?? EMPTY_PANE] };
 	const themes = loadThemes();
 	const palette = resolvePalette(themes, p.theme, null, "normal");
@@ -435,7 +435,7 @@ export const STRIP_ROWS: readonly { readonly name: string; readonly note: string
 	{ name: "Ambient", note: "many readings as colored lines, with no numbers or scale", scene: ambientScene(12, 6, "theme", "void") },
 	{ name: "Meters", note: "current values in large digits, each with a bar against its limits", scene: stripScene({ panes: [{ style: "meters", series: ["cpu", "gpu", "hot", "gpuLoad", "gpuPower", "pump"], bands: [{ key: "f0:0:3", warn: 85, crit: 95 }] }], encoders: 6, background: "theme", theme: "void" }) },
 	{ name: "Events", note: "when a Yes/No reading said Yes or a reading passed a limit", scene: stripScene({ panes: [{ style: "events", series: ["throttle", "powerLimit", "hot"], bands: [{ key: "f0:0:3", warn: 80, crit: 90 }] }], encoders: 6, background: "theme", theme: "void" }) },
-	{ name: "Equal split", note: "two graphs side by side: here the CPU and RAM usage pair, a Liquid meter in each half", scene: stripScene({ panes: [{ style: "meters", series: ["cpuLoad"], meterLook: "liquid" }, { style: "meters", series: ["memory"], meterLook: "liquid" }], encoders: 6, background: "theme", theme: "void" }) }
+	{ name: "Equal split", note: "two graphs side by side: here the CPU and RAM usage pair, a Liquid meter in each half", scene: stripScene({ panes: [{ style: "meters", series: ["cpuLoad"], meterLook: "liquid" }, { style: "meters", series: ["memory"], meterLook: "liquid" }], encoders: 6, background: "theme", theme: "void", names: { cpuLoad: "CPU usage", memory: "RAM usage" }, decimals: "0" }) }
 ];
 
 const KEY_LOOKS = ["theme", "glass", "tint", "outline", "clear"] as const;

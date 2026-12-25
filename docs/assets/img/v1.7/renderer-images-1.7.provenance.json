@@ -314,7 +314,7 @@
 			"file": "reading-status-1.7.png",
 			"width": 1360,
 			"height": 704,
-			"sha256": "2b9baa9ed6d19cb6a0a239a6c2087c41078f20cd5cdc937403242494885a53b3",
+			"sha256": "d78cfd51978f921e9e7cc711b3e56594478b09ea959b8d37f85ae3fc04ccd160",
 			"kind": "production-renderer board",
 			"source": [
 				"src/ui/state-screens.ts: statusScreen",

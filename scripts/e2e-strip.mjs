@@ -59,7 +59,7 @@ const check = makeCheck((name) => results.errors.push(name));
 const feedback = []; // { context, at, uri, svg }
 const writes = []; // { context, settings }
 const hints = []; // { context, descriptions }
-const panel = []; // { context, payload }
+const panel = []; // { context, payload, frames: how many came before it }
 const images = []; // { context, image }
 const alerts = []; // context
 /** What the app holds for each context: the last document written. */
@@ -107,7 +107,7 @@ wss.on("connection", (ws) => {
 				hints.push({ context: msg.context, descriptions: msg.payload });
 				break;
 			case "sendToPropertyInspector":
-				panel.push({ context: msg.context, payload: msg.payload });
+				panel.push({ context: msg.context, payload: msg.payload, frames: feedback.length });
 				break;
 			case "setImage":
 				images.push({ context: msg.context, image: msg.payload?.image });
@@ -425,12 +425,18 @@ async function scenario(send) {
 	check("+ XL: the returning member resyncs every slice", !/missing/.test(frameText(xl)) && framesOf("x2") > x2Frames);
 
 	// G. A page swap right after an input: no late paint on departed contexts.
+	// The plugin takes its messages in order, so its answer to a request sent
+	// after the four disappears says it has handled them. A frame that comes
+	// before that answer was on its way when the page left.
 	encoder(send, "dialDown", "p1");
 	encoder(send, "dialUp", "p1");
 	for (const c of plus) disappearDial(send, c);
-	const gone = new Map(plus.map((c) => [c, framesOf(c)]));
+	await ask(send, "x0", { event: "stripGet", requestId: "plus-left", frame: false });
+	const handled = panel.find((p) => p.payload?.requestId === "plus-left")?.frames;
 	await sleep(1800);
-	check("+: no frame reaches a dial after its page left", plus.every((c) => framesOf(c) === gone.get(c)), JSON.stringify(plus.map((c) => framesOf(c) - gone.get(c))));
+	const late = plus.map((c) => feedback.slice(handled).filter((f) => f.context === c).length);
+	check("+: no frame reaches a dial after its page left", handled !== undefined && late.every((n) => n === 0), JSON.stringify(late));
+	const gone = new Map(plus.map((c) => [c, framesOf(c)]));
 	for (const c of plus) appearDial(send, c, stored.get(c));
 	await waitUntil(() => plus.every((c) => framesOf(c) > gone.get(c)), 1500);
 	check("+: the page coming back gets its frames again", plus.every((c) => framesOf(c) > gone.get(c)));

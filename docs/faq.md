@@ -56,7 +56,7 @@ After the timer expires:
 2. Enable **Gadget reporting** on the sensors you use, then explicitly [link each reading](data-sources.md#link-readings-across-providers) so its selection survives a provider change.
 3. Buy [HWiNFO Pro](https://www.hwinfo.com/licenses/) to remove the limit entirely.
 
-> Since 1.7, Shared Memory shows **Not updating / check sharing** after about 15 seconds without an advancing producer timestamp or observed value evidence. Gadget has no producer timestamp: before its first observed change, or after 15 seconds without another, it shows **Age unknown / check Gadget**. A steady registry value does not prove that HWiNFO stopped.
+> Since 1.7, Shared Memory shows **Not updating / check sharing** after about 15 seconds without an advancing producer timestamp or observed value evidence, or longer when HWiNFO is set to update less often (since 1.9). Gadget has no producer timestamp: before its first observed change, or after 15 seconds without another, it shows **Age unknown / check Gadget**. A steady registry value does not prove that HWiNFO stopped.
 
 ## Data sources
 
@@ -91,18 +91,18 @@ They're two different things:
 
 ### Why do my sparklines fill in slowly when a graph starts from empty?
 
-The line holds 36 samples. Collection continues for subscribed readings while a Sensor Reading key or Sensor Dial is visible anywhere. HWiNFO Control keys do not keep polling alive. With no reading action visible, polling stops and the samples stay in memory; returning can append to them. The line is spaced by samples, so it does not measure the duration of that pause.
+With **Time window** on **Recent samples**, the default, the line holds 36 samples. A window of 1, 5 or 15 minutes draws by time instead ([Time window](sensor-reading.md#time-window)). Collection continues for subscribed readings while a Sensor Reading key or Sensor Dial is visible anywhere. HWiNFO Control keys do not keep polling alive. With no reading action visible, polling stops and the samples stay in memory; returning can append to them. A **Recent samples** line is spaced by samples, so it does not measure the duration of that pause.
 
 Since 1.7, the plugin collects subsecond value changes as well as advancing producer timestamps. It does not count repeated held frames. How quickly the line fills depends on HWiNFO, the plugin's poll interval and the observed changes. With one accepted point every two seconds, 36 samples take about 72 seconds.
 
-A missing or non-finite reading, stale data (once the 15-second window opens), a source transition or a native-unit/type change clears the affected segment. A read the plugin has to skip because HWiNFO is busy keeps the samples and adds none for the miss. A poll-interval change clears all segments; a pairing edit clears only a segment whose saved key now stands for a different measurement. A plugin restart also starts fresh. See [collection rules](data-sources.md#freshness-and-local-history).
+A missing or non-finite reading, stale data (once the key shows **Not updating** or **Age unknown**), a source transition or a native-unit/type change clears the affected segment. A read the plugin has to skip because HWiNFO is busy keeps the samples and adds none for the miss. A poll-interval change clears every **Recent samples** line; a pairing edit clears only a segment whose saved key now stands for a different measurement. A plugin restart also starts fresh. See [collection rules](data-sources.md#freshness-and-local-history).
 
 Two more sparkline behaviors:
 
 - Toggling **°C/°F** no longer resets the graph: it stores native values and just relabels.
-- A **frozen** HWiNFO holds the line's last shape for up to 15 seconds instead of flattening it. Once the key reports **Not updating** the line is cleared, and it restarts when data resumes.
+- A **frozen** HWiNFO holds the line's last shape until the key reports **Not updating**, usually after 15 seconds, instead of flattening it. Then the line is cleared, and it restarts when data resumes.
 
-Changing the plugin's **Read every** interval (Advanced, Connection) *does* clear the line: the history is index-spaced, not time-stamped, so it does not preserve elapsed time across a cadence change.
+Changing the plugin's **Read every** interval (Advanced, Connection) *does* clear a **Recent samples** line: its history is index-spaced, not time-stamped. A **Time window** of 1, 5 or 15 minutes keeps its line.
 
 ## Performance and resource use
 
@@ -158,7 +158,7 @@ Under **Legacy**, push the dial. Under **Elite**, hold the push for half a secon
 
 ### Why isn't "Default" the same as Void?
 
-"Default" (called *Deck default* before this release) isn't a theme; it's a **link**. It means "this key follows whatever the shared theme is set to," which you set under **Advanced → Shared defaults → Theme**. It happens to *resolve* to Void on a fresh install because Void is the default shared theme, but they're not the same choice:
+"Default" (called *Deck default* before 1.7) isn't a theme; it's a **link**. It means "this key follows whatever the shared theme is set to," which you set under **Advanced → Shared defaults → Theme**. It happens to *resolve* to Void on a fresh install because Void is the default shared theme, but they're not the same choice:
 
 - Pick the **Void** chip → this key is pinned to Void forever, even if you later change the shared theme.
 - Pick the **Default** chip → this key changes whenever you change the shared theme.
@@ -202,7 +202,11 @@ Yes. The free version has the Shared Memory limit described above; [HWiNFO Pro](
 
 ### Do keys survive reboots, HWiNFO restarts, or reordering sensors in HWiNFO?
 
-Yes. On Shared Memory a key stores HWiNFO's **stable identity** for the reading (`sensor-id : instance : reading-id`), not a position in a list; on the Gadget registry, which carries no ids, it stores the source name and reading label as HWiNFO writes them. Unique Gadget names keep working across restarts and reordering. Two ticked Gadget readings that share a source name and label are both withheld while both are ticked (in HWiNFO, untick or relabel the one your key should not show, and the other comes back on its own), and most Gadget selections saved by 1.6.0 keep working after the 1.7 upgrade; see the [identity limits](data-sources.md#enabling-gadget-reporting) for the ones that need a reselection. If a saved sensor genuinely disappears (hardware/driver change, a renamed sensor profile, or a source or reading renamed in HWiNFO while on the Gadget source), the key shows `Sensor missing` and its settings name the reading. On Shared Memory they offer [another to show in its place](data-sources.md#replace-a-reading-hwinfo-no-longer-lists), on every key and dial at once; on Gadget, pick the reading again.
+Yes. On Shared Memory a key stores HWiNFO's **stable identity** for the reading (`sensor-id : instance : reading-id`), not a position in a list; on the Gadget registry, which carries no ids, it stores the source name and reading label as HWiNFO writes them. Unique Gadget names keep working across restarts and reordering. Two ticked Gadget readings that share a source name and label are both withheld while both are ticked (in HWiNFO, untick or relabel the one your key should not show, and the other comes back on its own), and most Gadget selections saved by 1.6.0 keep working after the 1.7 upgrade; see the [identity limits](data-sources.md#enabling-gadget-reporting) for the ones that need a reselection. If a saved sensor genuinely disappears (hardware/driver change, a renamed sensor profile, or a source or reading renamed in HWiNFO while on the Gadget source), the key shows `Sensor missing` and its settings name the reading. The next answer says what to do then.
+
+### I replaced my graphics card. Do I have to set up every key again?
+
+Not on Shared Memory, where the settings offer the new card's reading. Open the settings of one key that says **Sensor missing** and press **Show this instead** beside it: it then shows wherever the old one was saved ([how it works](data-sources.md#replace-a-reading-hwinfo-no-longer-lists)). Do that once for each missing reading. On Gadget, or where nothing is offered, pick the reading again.
 
 ### Can I use Stream Deck + dials without HWiNFO Pro?
 

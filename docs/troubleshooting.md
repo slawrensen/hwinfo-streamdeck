@@ -4,7 +4,7 @@ nav_order: 11
 description: Find an exact status message and the action that can resolve it.
 ---
 
-Start with the exact message on your key, dial or settings header. HWiNFO must be running locally with **Shared Memory Support** or **Gadget reporting** enabled.
+Start with the exact message on your key, dial, strip or settings header. HWiNFO must be running locally with **Shared Memory Support** or **Gadget reporting** enabled.
 
 | What you see | Go to |
 | --- | --- |
@@ -15,6 +15,7 @@ Start with the exact message on your key, dial or settings header. HWiNFO must b
 | Sensor missing / pick again, or the reading's name | [Check the saved reading](#keys-show-sensor-missing) |
 | Access denied | [Collect the access evidence](#keys-show-access-denied) |
 | Bridge failed | [Check for a blocked file](#a-scanner-or-smart-app-control-blocks-a-file) |
+| On a strip: stale, unavailable, or a name with **not found** | [What a strip says](strip-display.md#show-on-the-graph-bands-and-looks) |
 
 For first-time setup, follow [Get started](getting-started.md).
 
@@ -36,6 +37,7 @@ When a key cannot show a reading, it shows a two-line status message. A dial sho
 | **Needs x64** / Windows | Needs x64 Windows | 32-bit or Windows-on-ARM: unsupported. |
 | **Source error** / open settings | Source error / open settings | The sensor source could not be opened or validated. Open settings and choose **Copy support report** for support. |
 | **Bridge failed** / reinstall | Bridge failed / reinstall it | The native HWiNFO bridge (`bin/hwsm.node`) could not load; this does not identify the cause. Reinstall the plugin from its release package. If Windows or security software reports a block, keep that report and the package hash for support. A checksum identifies bytes; it does not establish safety. |
+| A dash in place of the number | A dash in place of the number | The reading has no number right now or, on a key with several readings, is missing. For a [calculated reading](data-sources.md#calculated-readings), the list under **Advanced → Calculated readings** says why. |
 
 <a class="image-link" data-image-viewer href="{{ '/assets/img/reading-status-1.7.png' | relative_url }}" aria-label="Enlarge image"><img src="{{ '/assets/img/reading-status-1.7.png' | relative_url }}" width="1360" height="665" loading="lazy" decoding="async" alt="Key and dial faces for three source states: Source busy / retrying on both; Not updating / check sharing on both for Shared Memory; and Age unknown / check Gadget on both for Gadget."></a>
 
@@ -122,7 +124,7 @@ Open the key or dial settings and choose **Copy support report** for support. Re
 
 A sensor *is* selected, but it isn't in HWiNFO's current output. The saved identity (`sensor-id : instance : reading-id`) no longer resolves.
 
-**Fix:** if the part was replaced, open the settings of one key or dial that shows it and press **Show this instead** beside a reading. [Replace a reading HWiNFO no longer lists](data-sources.md#replace-a-reading-hwinfo-no-longer-lists) says how far that reaches and how to take it back. For one key alone, use **Pick another for this key only**.
+**Fix:** if the part was replaced and the plugin reads Shared Memory, open the settings of one key or dial that shows it and press **Show this instead** beside a reading. [Replace a reading HWiNFO no longer lists](data-sources.md#replace-a-reading-hwinfo-no-longer-lists) says how far that reaches and how to take it back. For one key alone, on Gadget, or when no reading is offered, use **Pick another for this key only**.
 
 Causes:
 
@@ -133,6 +135,7 @@ Causes:
 5. **An old Gadget selection with no alias** after the 1.7 upgrade: a label spelled exactly `Reading 0` through `Reading 1023`, any literal tilde (`~`) in the source name or reading label (including a unique name such as `Hot~Spot`), or a key carrying the old `~n` duplicate suffix needs one reselection. An old spelling that now matches two readings also stays unresolved while it is ambiguous. Most 1.6.0 Gadget selections keep working; see [Data sources](data-sources.md#enabling-gadget-reporting).
 6. **Two ticked Gadget readings share a source name and label** (1.7). Both are withheld while both are ticked: the key and the settings panel call the reading missing, and the panel's note under **Advanced → Connection** says that names are withheld. A key saved on the first of the two comes back once the second is unticked or relabelled; one saved on a 1.6.0 `~1` copy needs one reselection. See [below](#only-some-of-the-readings-i-ticked-in-gadget-show-up).
 7. **Shared Memory reports an ambiguous or ownerless identity** (1.7). Rows sharing the same `sensor-id : instance : reading-id`, or pointing to a missing sensor owner, are withheld. A saved unique identity recovers when the producer repairs it. An older selection carrying a duplicate suffix (`~n`) or an ownerless key (`?:...`) needs reselection once a valid unique reading is available. See [Data sources](data-sources.md#enabling-shared-memory).
+8. **A calculated reading that was deleted**, or that came with another computer's settings. It does not come back by itself: press **Pick another reading**. One you make again under **Calculated readings** is a new reading: pick it for the key.
 
 The settings panel tells this apart from HWiNFO being down: the box under its header names the reading HWiNFO no longer lists, or its kind when it has no saved name. While HWiNFO itself is unavailable the panel never calls a reading missing. Either way the reading and every setting stay saved.
 
@@ -187,11 +190,14 @@ Byte quantities and transfer rates follow a separate, shared control: **Advanced
 
 ## Thresholds (warn/critical) don't fire
 
-Check these three first:
+Check these first:
 
-1. **Check the threshold unit.** The warn/critical fields compare the **live** reading in the unit the face shows. Limits typed in 1.8 keep the unit they were typed in, so ticking **°F** converts them (`80` typed in °C fires at 176 °F). Limits saved by 1.7.1 or earlier and not edited since compare in the unit the face shows: with **°F** ticked, type them again in °F (`176`, not `80`). For byte and rate readings, use HWiNFO's original number and unit before **Data units** changes the display scale: `12000000 B/s` compares as `12000000` even when the key shows `96.0 Mbps`. See [Thresholds & alerts](thresholds-alerts.md#how-the-comparison-works).
+1. **Check the threshold unit.** The warn/critical fields compare the **live** reading in the unit the face shows. Limits typed in 1.8 or later keep the unit they were typed in, so ticking **°F** converts them (`80` typed in °C fires at 176 °F). Limits saved by 1.7.1 or earlier and not edited since compare in the unit the face shows: with **°F** ticked, type them again in °F (`176`, not `80`). For byte and rate readings, use HWiNFO's original number and unit before **Data units** changes the display scale: `12000000 B/s` compares as `12000000` even when the key shows `96.0 Mbps`. See [Thresholds & alerts](thresholds-alerts.md#how-the-comparison-works).
 2. **Wrong direction.** By default the key alerts when the value goes **at or above** the threshold. For things where *low* is bad (fan RPM, free disk space, remaining battery), tick **Alerts → Alert when the value drops to or below these numbers**.
 3. **A dial rotated to a different unit.** Warn/critical values are anchored to the unit they were typed against, so `80` typed while a °C reading was on screen stands down on the 3000 RPM fan you rotate to; the manual **Bar from** / **Bar to** stand down with it and the bar falls back to the session low/high. Edit the threshold while the reading you want is on screen and it re-anchors to that reading's unit. Thresholds saved before this behavior existed keep their old apply-everywhere reach until you next edit one. See [Dial controls & presets](controls.md#thresholds-and-mixed-units).
+4. **A key that now shows another kind of reading.** Since 1.9, limits typed in 1.8 or later are off while the key's reading has another unit, such as a fan in place of a temperature. The settings say so under **Warn at**; type the limits again there.
+5. **Another reading on the same key.** With two to four readings on a key, **Warn at** and **Critical at** are the first reading's. Each other reading has [its own row](thresholds-alerts.md#limits-for-each-reading-on-a-key) under them.
+6. **A wait is set, or the dial is in a strip.** **Alerts → Timing → Alert after** holds an alert back for up to 30 seconds. A dial in a [strip](strip-display.md) shows the strip's alert bands, not its own limits.
 
 Other notes:
 - Alerts always track the **live** value, even while the key is showing MIN/MAX/AVG (a key press cycles the *displayed* stat, not what's tested).
@@ -204,10 +210,12 @@ The yellow Stream Deck alert cue on a drill-down press means entry was refused, 
 
 - **This deck type has no bundled detail view** (Mobile, Studio, Galleon, pedals, G-keys, or a Virtual Stream Deck smaller than 3x2). The key's settings panel says so under Press. Check [Hardware compatibility](hardware.md) for the other actions supported on that model.
 - **HWiNFO is not publishing data** and the detail list is set to *Every reading from this reading's sensor* or *Readings matching a filter*: with no snapshot there is nothing to resolve or match. Fix the data (see the status screens above) and press again. Only *A custom list* opens while HWiNFO is down.
-- **The selected sensor is missing** from HWiNFO's current output, so its source cannot be identified. Reopen settings and pick it again.
+- **The selected sensor is missing** from HWiNFO's current output and the list is *Every reading from this reading's sensor*, so its source cannot be identified. Open the settings and press **Show this instead** where it is offered, or pick another reading.
 - **The filter pattern is empty** (*Readings matching a filter*), or holds only `|` and spaces: there is nothing to list until you type a pattern. The panel shows a live match count under the field, so you can see what a pattern gathers before pressing the key.
 
 If instead nothing at all happens on the first press: the Stream Deck app shows an install prompt for the deck's detail profile the first time, and until it is accepted the deck stays put. The plugin drops the attempt after 30 seconds, without a message; accepting later than that returns you to where you were, and the next press opens the view directly (the profile is installed now, so there is no second prompt).
+
+On an **HWiNFO Control** key the alert cue means the command reached nothing: no dial has its **Link ID**, or the dial is in a strip, which only the **Strip** commands reach. See [The HWiNFO Control key action](controls.md#the-hwinfo-control-key-action).
 
 ## The detail view says "No detail / selected"
 
@@ -218,6 +226,7 @@ The detail profile is visible but the plugin was restarted underneath it (plugin
 1. **You're on a plain Stream Deck, not a Stream Deck + or + XL.** The **Sensor Dial** action needs a Stream Deck + or Stream Deck + XL encoder (dial + touchscreen). Regular keys use the **Sensor Reading** action instead.
 2. **No sensor picked yet**: a fresh dial shows **Pick a sensor** / **rotate to pick**. Turn the dial to select a reading, or pick one under **On the dial now** in the settings panel.
 3. **Turns specifically do nothing**: check whether **Ignore turns** is on, whether the dial is **pinned** (it shows "pinned" where it normally says "session"; unpin with the gesture or an HWiNFO Control key), whether its reading is missing (**Sensor missing / waiting** holds the saved pick until the sensor returns), and on Custom whether **Turn** is set to **Do nothing**. The line under **On the dial now** in the settings panel names what changes the reading on this dial, and the list under **Gestures** (Controls) says what each gesture does now.
+4. **The dial is in a strip.** There it controls the graph, and its own gestures wait. See [Controls in a strip](strip-display.md#controls-in-a-strip).
 
 Dial gesture reference (Legacy preset, the default): a **turn** cycles your rotation set if you built one, otherwise the readings of the same sensor source · **push** resets session min/max/avg · **touch** cycles current/min/max/avg · **long touch** returns to the live value. The Elite and Custom presets remap these; see [Dial controls & presets](controls.md).
 

@@ -50,7 +50,7 @@ Until a Sensor Reading key has a reading, its settings list up to eight of this 
 
 ### Label on the key
 
-Custom text for the key. Leave it blank to use the sensor's own (HWiNFO-renamed) label. Labels size themselves to the key: a short name like `CCD1` renders large, a longer one steps down through smaller sizes. A name from HWiNFO, renamed there or not, that still does not fit drops tags such as `(SVI3 TFN)` and takes short words, such as `GPU Temp` for `GPU Temperature`; it is cut with an ellipsis only when those are too wide as well. A label you typed keeps its words. A stat badge (MIN / MAX / AVG) sits in its own gap under the label, so it never costs the label any width.
+Custom text for the key. Leave it blank to use the sensor's own (HWiNFO-renamed) label. Labels size themselves to the key: a short name like `CCD1` renders large, a longer one steps down through smaller sizes. A name from HWiNFO, renamed there or not, that still does not fit drops tags such as `(SVI3 TFN)` and takes short words, such as `GPU Temp` for `GPU Temperature`; it is cut with an ellipsis only when those are too wide as well. A label you typed keeps its words, and is cut where it does not fit. A stat badge (MIN / MAX / AVG) sits in its own gap under the label, so it never costs the label any width.
 
 ### Theme
 

@@ -38,7 +38,7 @@ drawing, a device or the settings panels, and this is not a soak.
 `e2a0cede…`, 651,855 B). `hwsm.node` is the same file in both
 (`7aa0d75a…`). After that pack the settings panels, the docs, the short
 names on faces and the rules for a reading shown in place of a missing one
-changed. No key or dial here shows one.
+changed. No key or dial here shows a reading in place of a missing one.
 
 **Method.** `npm run perf:plugin`, as in the 2026-10-25 comparison: one
 mock Stream Deck app with a simulated + XL, the same settings documents

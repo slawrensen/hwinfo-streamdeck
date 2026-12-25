@@ -207,7 +207,7 @@ On a Trend, Area or Heat graph of one reading, with no **Scale from** or **Scale
 
 On a **Group** graph a turn picks the reading (past the first, back to the group's highest) and a pressed turn does what a turn does above. A touch on Rows or Now highlights the reading under your finger, and on the first dial slot goes back to the group's highest. A long touch goes back to the group's highest, and to live. On **Tiles** a touch on any dial inspects, a long touch clears the highlight, and a turn past the first reading leaves nothing highlighted.
 
-On a meter, on an Events legend or on large values, a touch inspects the newest moment. Inspecting freezes only the view: the plugin keeps recording, and the strip shows **PAUSED**.
+On a meter, on an Events legend or on large values, a touch inspects the newest moment. On **Meters** and **Ambient** a pressed turn does nothing. Inspecting freezes only the view: the plugin keeps recording, and the strip shows **PAUSED**.
 
 The dial's own gestures, auto cycle, alerts and Link ID wait while it is in a strip. [HWiNFO Control](controls.md) keys reach a strip with the **Strip** commands, by its **Strip Link ID**, which starts as the Link ID of the dial that made the strip.
 

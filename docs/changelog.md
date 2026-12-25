@@ -131,11 +131,10 @@ Checked so far:
   two of them with a whole strip. On a test page, **Fill 8 empty keys on this
   page**, **Show this instead** and the **Undo** of each did what this entry
   says. The missing reading there was made up; no graphics card was changed.
-- The update from 1.8.0 in the same app: every saved key and dial kept its
-  settings, 2,995 of them.
+- The update from 1.8.0 in the same app, with an earlier build of this
+  version: every saved key and dial kept its settings, 2,995 of them.
 - Next to 1.8.0 under a mock Stream Deck app, CPU and memory are the same
-  within the noise of the runs, and so are the pictures the plugin sends
-  (PERF.md, 2026-12-24).
+  within the noise of the runs (PERF.md, 2026-12-24).
 - Stream Deck 8.0 and HWiNFO 8.70 are untested.
 - `hwsm.node` is the 1.8.0 file, byte for byte.
 

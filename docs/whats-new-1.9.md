@@ -10,7 +10,7 @@ another in its place on every page.** A dial's alert colors its number, and a
 strip's numbers carry their unit. The [changelog](changelog.md) lists every
 change.
 
-<a class="image-link" data-image-viewer href="{{ '/assets/img/filled-page-1.9.jpg' | relative_url }}" aria-label="Enlarge image" data-image-credit="Device image: Elgato."><img src="{{ '/assets/img/filled-page-1.9.jpg' | relative_url }}" width="1600" height="1432" decoding="async" alt="A Stream Deck + XL with eight filled keys in two rows of four, under HWiNFO&#x27;s own names: CPU temperature, usage and power and memory load, then GPU temperature, usage and power and the pump. The other keys are dark. The touch strip shows one graph with a lane each for the CPU&#x27;s temperature, usage and power."></a>
+<a class="image-link" data-image-viewer href="{{ '/assets/img/filled-page-1.9.jpg' | relative_url }}" aria-label="Enlarge image" data-image-credit="Device image: Elgato."><img src="{{ '/assets/img/filled-page-1.9.jpg' | relative_url }}" width="1600" height="1432" decoding="async" alt="A Stream Deck + XL with eight filled keys in two rows of four, each under HWiNFO&#x27;s name for its reading, the long ones in short words (CPU Pkg Power, Memory Load, GPU Temp): CPU temperature, usage and power and memory load, then GPU temperature, usage and power and the pump. The other keys are dark. The touch strip shows one graph with a lane each for the CPU&#x27;s temperature, usage and power."></a>
 
 *The eight readings **Fill 8 empty keys on this page** sets, on a Stream Deck + XL. The strip is from **Build screens**. Device image: Elgato.*
 
